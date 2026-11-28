@@ -154,7 +154,8 @@ Messages worth alerting or searching on:
 | `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |
 | `track resolved`                                    | info         | YouTube lookup finished after `lookupMs`                           |
 | `voice channel joined`                              | info         | Voice became ready after `joinMs`                                  |
-| `audio started`                                     | info         | First audio of a track played `startMs` after its stream opened    |
+| `audio started`                                     | info         | First audio of a track played `startMs` after `play`; `preloaded`  |
+| `track preload failed`                              | warn         | The next track's early stream failed; it is opened again on start  |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
 | `shutting down`, `shutdown complete`                | info         | Shutdown reason and exit code                                      |
@@ -214,6 +215,7 @@ process is needed.
 | `startup failed` with `EADDRINUSE`                            | Port 8080 is taken.                                                                                                                                                                                        |
 | Commands missing in Discord                                   | Bot invited without `applications.commands`, or synchronization failed (see `startup failed`). Reload the Discord client to refresh its command list.                                                      |
 | `Something went wrong while searching your song`              | YouTube refused or the video is unavailable. `command failed` shows the code, e.g. `BOT_CHECK` ([sign in](#youtube-sign-in)), `AUTH_FAILED` (export a fresh cookie), `PRIVATE`, or `timed out` after 20 s. |
+| `No YouTube video matches your search`                        | The search found no video that can play now. Try other words, or paste the video's link.                                                                                                                   |
 | `…trying to join the party`                                   | User not in a voice channel, or voice did not become ready within 15 s.                                                                                                                                    |
 | `I need permission to connect and speak…`                     | Grant the bot View Channels, Connect and Speak in that channel. Stage, AFK and full channels have their own replies.                                                                                       |
 | `You need to be in my voice channel…`                         | The member is not in the bot's voice channel. Only listeners control playback; disconnect the bot through Discord to stop it from elsewhere.                                                               |

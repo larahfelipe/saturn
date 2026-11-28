@@ -11,6 +11,7 @@ import {
   QueueFullError,
   QueuePositionError,
   RateLimitedError,
+  TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
   VoiceChannelUnusableError,
@@ -49,7 +50,7 @@ const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const EPHEMERAL = MessageFlags.Ephemeral;
 
 function playInteraction(id = 'aaaaaaaaaaa', guildId = GUILD_ID): FakeCommandInteraction {
-  return new FakeCommandInteraction('play', { guildId, options: { url: trackUrl(id) } });
+  return new FakeCommandInteraction('play', { guildId, options: { query: trackUrl(id) } });
 }
 
 describe(InteractionHandler, () => {
@@ -144,7 +145,7 @@ describe(InteractionHandler, () => {
         slow.resolve(undefined);
         await Promise.all(handled);
 
-        expect(resolver.calls.map(({ request }) => request.url)).toEqual([
+        expect(resolver.calls.map(({ request }) => request.query)).toEqual([
           trackUrl('aaaaaaaaaaa'),
           trackUrl('bbbbbbbbbbb'),
         ]);
@@ -160,7 +161,9 @@ describe(InteractionHandler, () => {
         const handled = handler.handle(first.asInteraction());
         await handler.handle(playInteraction('bbbbbbbbbbb', OTHER_GUILD_ID).asInteraction());
 
-        expect(resolver.calls.map(({ request }) => request.url)).toEqual([trackUrl('bbbbbbbbbbb')]);
+        expect(resolver.calls.map(({ request }) => request.query)).toEqual([
+          trackUrl('bbbbbbbbbbb'),
+        ]);
         slow.resolve(undefined);
         await handled;
         expect(resolver.calls).toHaveLength(2);
@@ -179,7 +182,9 @@ describe(InteractionHandler, () => {
         failing.reject(new Error('Unknown interaction'));
         await Promise.all(handled);
 
-        expect(resolver.calls.map(({ request }) => request.url)).toEqual([trackUrl('bbbbbbbbbbb')]);
+        expect(resolver.calls.map(({ request }) => request.query)).toEqual([
+          trackUrl('bbbbbbbbbbb'),
+        ]);
         expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
 
         await handler.handle(playInteraction('ccccccccccc').asInteraction());
@@ -203,7 +208,9 @@ describe(InteractionHandler, () => {
         slow.resolve(undefined);
         await Promise.all(handled);
 
-        expect(resolver.calls.map(({ request }) => request.url)).toEqual([trackUrl('aaaaaaaaaaa')]);
+        expect(resolver.calls.map(({ request }) => request.query)).toEqual([
+          trackUrl('aaaaaaaaaaa'),
+        ]);
       });
     });
 
@@ -220,7 +227,7 @@ describe(InteractionHandler, () => {
 
     it('passes the requester and voice channel to the command', async () => {
       const interaction = new FakeCommandInteraction('play', {
-        options: { url: trackUrl('aaaaaaaaaaa') },
+        options: { query: trackUrl('aaaaaaaaaaa') },
         voiceChannelId: null,
       });
 
@@ -367,7 +374,7 @@ describe(InteractionHandler, () => {
       const interaction = new FakeCommandInteraction('play', {
         cached: false,
         guildId: null,
-        options: { url: trackUrl('aaaaaaaaaaa') },
+        options: { query: trackUrl('aaaaaaaaaaa') },
       });
 
       await handler.handle(interaction.asInteraction());
@@ -536,6 +543,7 @@ describe(InteractionHandler, () => {
 describe(userErrorMessage, () => {
   it.each([
     [new InvalidTrackUrlError(), 'Invalid YouTube URL. Please provide a valid YouTube link'],
+    [new TrackNotFoundError(), 'No YouTube video matches your search. Please, try other words'],
     [new NoAudioFormatError(), 'No suitable audio track was found for this video'],
     [
       new TrackUnavailableError('private'),

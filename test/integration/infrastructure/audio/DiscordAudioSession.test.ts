@@ -202,6 +202,120 @@ describe(DiscordAudioSession, () => {
     });
   });
 
+  describe('preload', () => {
+    it('starts a preloaded track without buffering', async () => {
+      const session = createSession();
+      const signal = new AbortController().signal;
+      const first = session.play(new StreamSource(oggOpus(25)), signal);
+      const next = new StreamSource(oggOpus(5));
+      session.preload(next, new AbortController().signal);
+      await vi.waitFor(() => {
+        expect(next.stream?.readableLength).toBe(0);
+      });
+      await first;
+
+      await session.play(next, signal);
+
+      expect(statuses).toEqual([
+        AudioPlayerStatus.Buffering,
+        AudioPlayerStatus.Playing,
+        AudioPlayerStatus.Idle,
+        AudioPlayerStatus.Playing,
+        AudioPlayerStatus.Idle,
+      ]);
+      expect(next.streams).toHaveLength(1);
+      expect(next.signals[0]?.aborted).toBe(true);
+      expect(logger.at('info').map(({ context }) => context.preloaded)).toEqual([false, true]);
+    });
+
+    it('keeps a preload that play takes over when its signal aborts', async () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(25));
+      const preload = new AbortController();
+      session.preload(source, preload.signal);
+
+      const playback = session.play(source, new AbortController().signal);
+      await entersState(player, AudioPlayerStatus.Playing, 2000);
+      preload.abort();
+
+      await expect(playback).resolves.toBeUndefined();
+      expect(source.streams).toHaveLength(1);
+      expect(statuses.at(-1)).toBe(AudioPlayerStatus.Idle);
+    });
+
+    it('releases the preload when its signal aborts', () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(5), { end: false });
+      const preload = new AbortController();
+      session.preload(source, preload.signal);
+
+      preload.abort();
+
+      expect(source.signals[0]?.aborted).toBe(true);
+      expect(source.stream?.destroyed).toBe(true);
+    });
+
+    it('holds one preload, releasing the previous one', () => {
+      const session = createSession();
+      const replaced = new StreamSource(oggOpus(5), { end: false });
+      const signal = new AbortController().signal;
+
+      session.preload(replaced, signal);
+      session.preload(new StreamSource(oggOpus(5)), signal);
+
+      expect(replaced.stream?.destroyed).toBe(true);
+    });
+
+    it('releases the preload when another track plays', async () => {
+      const session = createSession();
+      const unused = new StreamSource(oggOpus(5), { end: false });
+      const other = new StreamSource(oggOpus(5));
+      session.preload(unused, new AbortController().signal);
+
+      await session.play(other, new AbortController().signal);
+
+      expect(unused.stream?.destroyed).toBe(true);
+      expect(other.streams).toHaveLength(1);
+    });
+
+    it('opens the source again when its preload failed', async () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(5));
+      session.preload(source, new AbortController().signal);
+      source.stream?.destroy(new Error('connection reset'));
+      await vi.waitFor(() => {
+        expect(logger.contextOf('warn', 'track preload failed')).toBeDefined();
+      });
+
+      await expect(session.play(source, new AbortController().signal)).resolves.toBeUndefined();
+      expect(source.streams).toHaveLength(2);
+    });
+
+    it('fails like any track when the preloaded audio cannot be demuxed', async () => {
+      const session = createSession();
+      const source = new StreamSource(Buffer.alloc(4096, 1));
+      session.preload(source, new AbortController().signal);
+      await sleep(300);
+
+      await expect(session.play(source, new AbortController().signal)).rejects.toThrow(
+        new AudioStreamError('Audio playback failed'),
+      );
+    });
+
+    it('releases the preload when destroyed and ignores later ones', () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(5), { end: false });
+      session.preload(source, new AbortController().signal);
+
+      session.destroy();
+      const late = new StreamSource(oggOpus(5));
+      session.preload(late, new AbortController().signal);
+
+      expect(source.stream?.destroyed).toBe(true);
+      expect(late.streams).toHaveLength(0);
+    });
+  });
+
   describe('cancellation', () => {
     it('stops playback and releases the stream when aborted', async () => {
       const session = createSession();

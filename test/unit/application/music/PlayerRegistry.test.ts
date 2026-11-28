@@ -15,8 +15,8 @@ import {
 } from '../../../fixtures/fakes.ts';
 
 const REQUEST: PlayRequest = {
+  query: trackUrl('aaaaaaaaaaa'),
   requestedBy: 'user',
-  url: trackUrl('aaaaaaaaaaa'),
   voiceChannelId: 'voice-1',
 };
 

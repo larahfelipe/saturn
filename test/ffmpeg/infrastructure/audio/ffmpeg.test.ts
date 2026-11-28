@@ -68,6 +68,35 @@ describe('FFmpeg', () => {
     expect(packets.length).toBeLessThanOrEqual(110);
   });
 
+  it('writes each packet in its own Ogg page', async () => {
+    const { completion, output } = encode(Readable.from([toneWav(2, 48_000, 2)]));
+
+    const ogg = await buffer(output);
+    await expect(completion).resolves.toBeUndefined();
+
+    let pages = 0;
+    for (let at = ogg.indexOf('OggS'); at !== -1; at = ogg.indexOf('OggS', at + 4)) pages++;
+    expect(pages).toBeGreaterThanOrEqual(95);
+  });
+
+  it('delivers audio before the input has a full second of it', async () => {
+    const encoded = encode(Readable.from([toneWav(4, 48_000, 2)]));
+    const ogg = await buffer(encoded.output);
+    await encoded.completion;
+    const input = new PassThrough();
+    input.write(ogg.subarray(0, 4000));
+    const controller = new AbortController();
+    const { output } = encode(input, controller.signal);
+    const resource = createAudioResource(output, { inputType: StreamType.OggOpus });
+
+    try {
+      await new Promise((resolve) => resource.playStream.once('readable', resolve));
+      expect(resource.playStream.read()).toBeInstanceOf(Buffer);
+    } finally {
+      controller.abort();
+    }
+  });
+
   it('reports undecodable input', async () => {
     const { completion, output } = encode(Readable.from([Buffer.alloc(64 * 1024, 0x5a)]));
     output.resume();

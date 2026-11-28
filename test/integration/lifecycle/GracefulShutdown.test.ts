@@ -18,7 +18,12 @@ import {
 } from '../../fixtures/fakes.ts';
 
 function command(guildId: string): PlayCommand {
-  return { guildId, requestedBy: 'user', url: trackUrl('aaaaaaaaaaa'), voiceChannelId: 'voice-1' };
+  return {
+    guildId,
+    query: trackUrl('aaaaaaaaaaa'),
+    requestedBy: 'user',
+    voiceChannelId: 'voice-1',
+  };
 }
 
 describe('graceful shutdown', () => {

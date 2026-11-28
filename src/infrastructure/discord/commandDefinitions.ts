@@ -5,6 +5,7 @@ import type {
 } from 'discord.js';
 
 import { MAX_QUEUE_LENGTH } from '../../application/music/GuildPlayer.ts';
+import type { LoopMode } from '../../domain/music/LoopMode.ts';
 
 export type CommandDefinition = RESTPostAPIChatInputApplicationCommandsJSONBody & {
   readonly name: CommandName;
@@ -14,6 +15,7 @@ export type CommandName =
   | 'clear'
   | 'health'
   | 'help'
+  | 'loop'
   | 'move'
   | 'nowplaying'
   | 'pause'
@@ -57,14 +59,23 @@ function positionOption(
       .setMaxValue(MAX_QUEUE_LENGTH);
 }
 
-const urlOption: Configure = (builder) =>
+const LOOP_CHOICES: readonly { readonly name: string; readonly value: LoopMode }[] = [
+  { name: 'Off', value: 'off' },
+  { name: 'Current song', value: 'track' },
+  { name: 'Whole queue', value: 'queue' },
+];
+
+const queryOption: Configure = (builder) =>
   builder.addStringOption((option) =>
-    option.setName('url').setDescription('The YouTube video URL').setRequired(true),
+    option
+      .setName('query')
+      .setDescription('A YouTube video link, or what to search for')
+      .setRequired(true),
   );
 
 export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
-  define('play', 'Play a YouTube video audio', urlOption),
-  define('playnext', 'Queue a YouTube video audio to play next', urlOption),
+  define('play', 'Play a YouTube video audio', queryOption),
+  define('playnext', 'Queue a YouTube video audio to play next', queryOption),
   define('pause', 'Pause the currently playing song'),
   define('unpause', 'Resume song playback'),
   define('skip', 'Skip the currently playing song'),
@@ -87,6 +98,15 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
       .addIntegerOption(positionOption('to', 'The new queue position of the song')),
   ),
   define('shuffle', 'Shuffle the queue'),
+  define('loop', 'Repeat the current song or the whole queue', (builder) =>
+    builder.addStringOption((option) =>
+      option
+        .setName('mode')
+        .setDescription('What to repeat')
+        .setRequired(true)
+        .addChoices(...LOOP_CHOICES),
+    ),
+  ),
   define('clear', 'Remove every song from the queue, keeping the current one'),
   define('ping', 'Verify bot responsiveness'),
   define('health', 'Check bot heartbeat latency'),

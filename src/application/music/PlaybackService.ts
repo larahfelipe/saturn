@@ -1,3 +1,4 @@
+import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import { NotInVoiceChannelError, QueuePositionError, RateLimitedError } from '../errors.ts';
 import { RateLimiter } from '../RateLimiter.ts';
@@ -13,8 +14,8 @@ export interface ListenerUpdate {
 export interface PlayCommand {
   readonly guildId: string;
   readonly next?: boolean;
+  readonly query: string;
   readonly requestedBy: string;
-  readonly url: string;
   readonly voiceChannelId: string | undefined;
 }
 
@@ -37,6 +38,10 @@ export class PlaybackService {
     return this.#control(guildId, voiceChannelId, (player) => player.clear()) ?? 0;
   }
 
+  loop(guildId: string, voiceChannelId: string | undefined, mode: LoopMode): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.setLoop(mode)) ?? false;
+  }
+
   move(guildId: string, voiceChannelId: string | undefined, from: number, to: number): Track {
     return (
       this.#control(guildId, voiceChannelId, (player) => player.move(from, to)) ?? emptyQueue()
@@ -52,11 +57,11 @@ export class PlaybackService {
   }
 
   async play(command: PlayCommand): Promise<PlayResult> {
-    const { guildId, next = false, requestedBy, url, voiceChannelId } = command;
+    const { guildId, next = false, query, requestedBy, voiceChannelId } = command;
     if (voiceChannelId === undefined) throw new NotInVoiceChannelError();
     const limit = this.#playLimiter.tryAcquire(requestedBy);
     if (!limit.allowed) throw new RateLimitedError(limit.retryAfterMs);
-    return this.#registry.acquire(guildId).play({ next, requestedBy, url, voiceChannelId });
+    return this.#registry.acquire(guildId).play({ next, query, requestedBy, voiceChannelId });
   }
 
   remove(guildId: string, voiceChannelId: string | undefined, position: number): Track {

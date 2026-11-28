@@ -5,9 +5,11 @@ import { Client } from '@distube/ytdl-core';
 import type {
   DownloadOptions,
   LookupOptions,
+  SearchOptions,
   Thumbnail,
   VideoFormat,
   VideoInfo,
+  VideoSummary,
 } from '@distube/ytdl-core';
 
 import type { YouTubeClient } from '../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
@@ -27,6 +29,7 @@ export class FakeYouTubeClient implements YouTubeClient {
     stream: PassThrough;
   }[] = [];
   readonly infoCalls: { options: LookupOptions | undefined; video: string }[] = [];
+  readonly searchCalls: { options: SearchOptions; query: string }[] = [];
 
   download(info: VideoInfo, options?: DownloadOptions): Readable {
     const stream = new PassThrough();
@@ -42,6 +45,14 @@ export class FakeYouTubeClient implements YouTubeClient {
 
   getInfoImpl: (video: string, options?: LookupOptions) => Promise<VideoInfo> = () =>
     Promise.resolve(makeVideoInfo());
+
+  search(query: string, options: SearchOptions): Promise<readonly VideoSummary[]> {
+    this.searchCalls.push({ options, query });
+    return this.searchImpl(query, options);
+  }
+
+  searchImpl: (query: string, options: SearchOptions) => Promise<readonly VideoSummary[]> = () =>
+    Promise.resolve([makeVideoSummary()]);
 }
 
 export function makeFormat(overrides: Partial<VideoFormat> = {}): VideoFormat {
@@ -112,5 +123,30 @@ export function makeVideoInfo(options: VideoInfoOptions = {}): VideoInfo {
       viewCount: undefined,
     },
     visitorData: undefined,
+  };
+}
+
+export function makeVideoSummary(overrides: Partial<VideoSummary> = {}): VideoSummary {
+  const id = overrides.id ?? 'dQw4w9WgXcQ';
+  return {
+    author: {
+      badges: [],
+      id: undefined,
+      name: 'Rick Astley',
+      thumbnails: [],
+      url: undefined,
+      verified: false,
+    },
+    badges: [],
+    id,
+    isLive: false,
+    isUpcoming: false,
+    lengthSeconds: 213,
+    thumbnails: [],
+    title: 'Never Gonna Give You Up',
+    upcomingAt: undefined,
+    url: `https://www.youtube.com/watch?v=${id}`,
+    viewCount: undefined,
+    ...overrides,
   };
 }

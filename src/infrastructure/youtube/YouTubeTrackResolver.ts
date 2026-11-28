@@ -1,17 +1,20 @@
 import type { Readable } from 'node:stream';
 
-import { parseVideoId, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
+import { parseVideoId, SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
 import type {
   DownloadOptions,
   LookupOptions,
+  SearchOptions,
   Thumbnail,
   VideoFormat,
   VideoInfo,
+  VideoSummary,
 } from '@distube/ytdl-core';
 
 import {
   InvalidTrackUrlError,
   NoAudioFormatError,
+  TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../application/errors.ts';
@@ -25,6 +28,10 @@ import { createTrack } from '../../domain/music/Track.ts';
 export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
   getInfo(video: string, options?: LookupOptions): Promise<VideoInfo>;
+  search(
+    query: string,
+    options: SearchOptions & { readonly type: typeof SearchType.Video },
+  ): Promise<readonly VideoSummary[]>;
 }
 
 const SUPPORTED_HOSTS: ReadonlySet<string> = new Set([
@@ -43,6 +50,12 @@ export const READ_AHEAD_BYTES = 1024 * 1024;
 export const YOUTUBE_REQUEST_TIMEOUT_MS = 10_000;
 
 export const RESOLVE_TIMEOUT_MS = 20_000;
+
+/** Enough results to skip a few unplayable ones, such as upcoming premieres. */
+const SEARCH_LIMIT = 5;
+
+/** A URL with a scheme, or a YouTube link written without one. */
+const URL_PATTERN = /^(?:[a-z][\d+.a-z-]*:\/\/|(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/)/i;
 
 export interface YouTubeTrackResolverOptions {
   readonly timeoutMs?: number;
@@ -67,20 +80,52 @@ export class YouTubeTrackResolver implements TrackResolver {
     this.#timeoutMs = options.timeoutMs ?? RESOLVE_TIMEOUT_MS;
   }
 
+  /**
+   * Looks up a YouTube link, or the first video a search for anything else
+   * finds. Throws for an invalid link or an empty search before any request.
+   */
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
-    return this.#lookup(parseYouTubeVideoUrl(request.url), request.requestedBy, signal);
+    const query = request.query.trim();
+    if (URL_PATTERN.test(query)) {
+      const url = query.includes('://') ? query : `https://${query}`;
+      return this.#lookup(parseYouTubeVideoUrl(url), request.requestedBy, signal);
+    }
+    if (query.length === 0) throw new TrackNotFoundError();
+    return this.#lookup({ search: query }, request.requestedBy, signal);
   }
 
-  async #lookup(videoId: string, requestedBy: string, signal: AbortSignal): Promise<ResolvedTrack> {
+  async #lookup(
+    video: string | { readonly search: string },
+    requestedBy: string,
+    signal: AbortSignal,
+  ): Promise<ResolvedTrack> {
     const lookup = AbortSignal.any([signal, AbortSignal.timeout(this.#timeoutMs)]);
-    let info: VideoInfo;
-    try {
-      info = await this.#client.getInfo(videoId, { signal: lookup });
-    } catch (error) {
-      if (signal.aborted) throw signal.reason;
-      if (lookup.aborted) throw new TrackResolutionError('timed out', { cause: error });
-      throw toResolutionError(error);
+    const request = async <T>(send: () => Promise<T>): Promise<T> => {
+      try {
+        return await send();
+      } catch (error) {
+        if (signal.aborted) throw signal.reason;
+        if (lookup.aborted) throw new TrackResolutionError('timed out', { cause: error });
+        throw toResolutionError(error);
+      }
+    };
+
+    let videoId: string;
+    if (typeof video === 'string') {
+      videoId = video;
+    } else {
+      const results = await request(() =>
+        this.#client.search(video.search, {
+          limit: SEARCH_LIMIT,
+          signal: lookup,
+          type: SearchType.Video,
+        }),
+      );
+      const match = results.find((result) => !result.isUpcoming);
+      if (match === undefined) throw new TrackNotFoundError();
+      videoId = match.id;
     }
+    const info = await request(() => this.#client.getInfo(videoId, { signal: lookup }));
 
     const format = selectAudioFormat(info.formats);
     const details = info.videoDetails;

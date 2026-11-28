@@ -50,22 +50,25 @@ module-level mutable state. The ports are where the tests substitute fakes.
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
 - **`PlaybackService`** is the use-case API the Discord layer calls: `play`,
-  `pause`, `resume`, `skip`, `stop` and the queue edits (`remove`, `move`,
-  `shuffle`, `clear`, `skipTo`), addressed by guild ID, with the member's voice
-  channel. Members outside the bot's voice channel are refused. `nowPlaying`
+  `pause`, `resume`, `skip`, `stop`, `loop` and the queue edits (`remove`,
+  `move`, `shuffle`, `clear`, `skipTo`), addressed by guild ID, with the
+  member's voice channel. Members outside the bot's voice channel are refused. `nowPlaying`
   and `upcoming` read the queue for anyone, and `updateListeners` receives
   listener counts.
-- **`YouTubeTrackResolver`** validates the URL, fetches metadata, picks an audio
+- **`YouTubeTrackResolver`** reads a YouTube link, or searches YouTube for any
+  other query and takes the first video that is not an upcoming premiere. It
+  fetches metadata, picks an audio
   format and returns a `Track` plus an `AudioSource` whose stream is opened
-  only when the track starts. It throws for an invalid URL before any request,
+  only shortly before the track starts. It throws for an invalid URL before any request,
   so the player refuses it without joining. Its client answers YouTube's
   `next` request (related videos, likes, chapters) locally, since Saturn reads
   none of it; that saves up to a second per lookup.
 - **`VoiceConnectionManager`** joins a voice channel and, once the connection
   is ready, returns a `DiscordAudioSession`.
 - **`DiscordAudioSession`** plays one track at a time: source stream → FFmpeg →
-  Ogg/Opus → `@discordjs/voice` audio player. It owns the voice connection and
-  recovers it from transient disconnects.
+  Ogg/Opus → `@discordjs/voice` audio player. It can hold one more track
+  preloaded, already streaming and encoded, for the next `play`. It owns the
+  voice connection and recovers it from transient disconnects.
 - **`InteractionHandler`** routes slash commands and playback buttons to
   handlers, acknowledges each interaction exactly once, maps errors to replies
   and counts commands. Deferred commands of a guild run in arrival order.
@@ -86,12 +89,13 @@ module-level mutable state. The ports are where the tests substitute fakes.
 Discord ─interaction→ DiscordClient ─→ InteractionHandler
   defer reply (before any I/O, inside Discord's 3 s window)
   ── wait for earlier play interactions of the guild (arrival order) ──
-  → play handler → PlaybackService.play(guild, url, user, voice channel)
+  → play handler → PlaybackService.play(guild, query, user, voice channel)
     refuse if the user is in no voice channel or over the request limit
     → PlayerRegistry.acquire(guild) → GuildPlayer.play
       refuse if the bot is in another voice channel or the queue is full
-      1. TrackResolver.resolve(url)          metadata + lazy AudioSource, starts at once;
-                                             an invalid URL is refused here
+      1. TrackResolver.resolve(query)        search (unless a link) + metadata + lazy
+                                             AudioSource, starts at once; an invalid
+                                             link or blank query is refused here
       2. VoiceConnector.connect(channel)     starts at once when not connected yet;
                                              later requests share the join
       ── wait for earlier requests of the guild (arrival order) ──
@@ -108,7 +112,16 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
 `GuildPlayer` dequeues the next track and calls `AudioSession.play(source,
 signal)`. `DiscordAudioSession` opens the source stream, spawns FFmpeg, and
 wraps FFmpeg's Ogg/Opus output in an audio resource. When the resource ends or
-fails, the loop advances. A failed track is logged and skipped. When the queue
+fails, the loop advances. A failed track is logged and skipped.
+
+Once the current track is within 15 s of its end, `GuildPlayer` calls
+`AudioSession.preload` with the head of the queue, and again with the new head
+after any queue edit. The session opens that pipeline right away and, when
+`play` asks for the same source, plays it without buffering; any other `play`,
+a newer preload or the preload's signal (the epoch, or the player switching
+to another track) releases it.
+
+When the queue
 is empty, the player releases the session (FFmpeg gone, voice left), goes idle,
 and the registry drops it. If a `play` request is still in flight at that
 moment, the player keeps the session and waits for it instead, so the bot does
@@ -128,6 +141,13 @@ The queue edits work the same way. Positions count from 1 for the next track,
 as `queue` shows them; a position outside the queue is refused and nothing
 changes. `skipto` drops the tracks ahead of the chosen one, then skips the
 current track. `playnext` is `play` with the track enqueued at the front.
+
+`loop` sets the player's loop mode while a track plays. When a track ends, the
+playback loop puts it back before dequeuing the next one: at the front in
+`track` mode, unless it was skipped, and at the end in `queue` mode, skipped
+or not. A failed track is never put back, a stop puts nothing back, and the
+mode returns to `off` when the player leaves the channel. The preload follows
+the mode, so a looped song is preloaded like any next song.
 
 ### Empty channel
 

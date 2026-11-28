@@ -37,6 +37,11 @@ export interface Playback {
   readonly source: AudioSource;
 }
 
+export interface PreloadCall {
+  readonly signal: AbortSignal;
+  readonly source: AudioSource;
+}
+
 export interface ResolveCall {
   readonly deferred: Deferred<ResolvedTrack>;
   readonly request: TrackRequest;
@@ -56,6 +61,7 @@ export class FakeAudioSession implements AudioSession {
   elapsedMs = 0;
   paused = false;
   readonly playbacks: Playback[] = [];
+  readonly preloads: PreloadCall[] = [];
   readonly settleOnAbort: boolean;
 
   get current(): Playback | undefined {
@@ -64,6 +70,12 @@ export class FakeAudioSession implements AudioSession {
 
   get destroyed(): boolean {
     return this.destroyCount > 0;
+  }
+
+  /** The source a `play` would start at once: the last preload, while not released. */
+  get preloaded(): AudioSource | undefined {
+    const last = this.preloads.at(-1);
+    return last === undefined || last.signal.aborted ? undefined : last.source;
   }
 
   constructor(settleOnAbort = true, channelId?: string) {
@@ -110,6 +122,10 @@ export class FakeAudioSession implements AudioSession {
     return promise;
   }
 
+  preload(source: AudioSource, signal: AbortSignal): void {
+    this.preloads.push({ signal, source });
+  }
+
   resume(): boolean {
     if (this.current?.inProgress !== true) return false;
     this.paused = false;
@@ -119,16 +135,21 @@ export class FakeAudioSession implements AudioSession {
 
 export class FakeResolver implements TrackResolver {
   readonly calls: ResolveCall[] = [];
+  durationMs: number | undefined;
   failWith: Error | undefined;
   manual = false;
   refuseWith: Error | undefined;
 
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
     if (this.refuseWith !== undefined) throw this.refuseWith;
-    const id = new URL(request.url).searchParams.get('v') ?? 'unknown';
+    const id = URL.parse(request.query)?.searchParams.get('v') ?? 'unknown';
     const result: ResolvedTrack = {
       source: { open: () => new PassThrough() },
-      track: makeTrack({ id, requestedBy: request.requestedBy }),
+      track: makeTrack({
+        id,
+        requestedBy: request.requestedBy,
+        ...(this.durationMs !== undefined && { durationMs: this.durationMs }),
+      }),
     };
     const deferred = defer<ResolvedTrack>(signal);
     this.calls.push({ deferred, request, result, signal });

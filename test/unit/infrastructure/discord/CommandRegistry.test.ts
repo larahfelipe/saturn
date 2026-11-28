@@ -15,6 +15,7 @@ function handlers(): Record<CommandName, CommandHandler> {
     clear: reply('clear'),
     health: reply('health'),
     help: reply('help'),
+    loop: reply('loop'),
     move: reply('move'),
     nowplaying: reply('nowplaying'),
     pause: reply('pause'),
@@ -50,6 +51,7 @@ describe('command definitions', () => {
       ['remove', 'Remove a song from the queue'],
       ['move', 'Move a song to another queue position'],
       ['shuffle', 'Shuffle the queue'],
+      ['loop', 'Repeat the current song or the whole queue'],
       ['clear', 'Remove every song from the queue, keeping the current one'],
       ['ping', 'Verify bot responsiveness'],
       ['health', 'Check bot heartbeat latency'],
@@ -63,11 +65,26 @@ describe('command definitions', () => {
     }
   });
 
-  it.each(['play', 'playnext'] as const)('requires the %s URL option', (command) => {
+  it.each(['play', 'playnext'] as const)('requires the %s query option', (command) => {
     expect(optionsOf(command)).toEqual([
       expect.objectContaining({
-        description: 'The YouTube video URL',
-        name: 'url',
+        description: 'A YouTube video link, or what to search for',
+        name: 'query',
+        required: true,
+        type: ApplicationCommandOptionType.String,
+      }),
+    ]);
+  });
+
+  it('offers each loop mode as a choice', () => {
+    expect(optionsOf('loop')).toEqual([
+      expect.objectContaining({
+        choices: [
+          { name: 'Off', value: 'off' },
+          { name: 'Current song', value: 'track' },
+          { name: 'Whole queue', value: 'queue' },
+        ],
+        name: 'mode',
         required: true,
         type: ApplicationCommandOptionType.String,
       }),

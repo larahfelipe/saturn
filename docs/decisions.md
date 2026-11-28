@@ -66,13 +66,31 @@ resolver if it stops being maintained.
   writing 48 kHz stereo Ogg/Opus to stdout. `@discordjs/voice` demuxes the Ogg
   pages and sends the Opus packets as they are, so no audio is encoded in
   JavaScript. FFmpeg handles any input codec YouTube serves.
+- **One Opus packet per Ogg page** (`-page_duration 20000`). FFmpeg's default
+  page holds a second of audio, so no audio leaves FFmpeg until a second of it
+  is encoded: fed the first 20 kB (1.2 s) of a 130 kbit/s Opus stream, it
+  wrote only the stream headers in 2 s, against audio after 50–100 ms with
+  20 ms pages. On complete input the first packet arrives 25–45 ms sooner.
+  Page headers add about 1.4 kB/s, only on the local pipe.
 - **Bitrate** follows the voice channel's bitrate, clamped to 8–128 kbit/s.
-- **Audio format preference:** audio-only over muxed, then Opus (avoids
-  decoding a lossy codec only to re-encode it to Opus), then the highest
-  bitrate. DRM formats are excluded.
-- **Streams open when the track starts**, not when it is requested. YouTube
-  stream URLs expire, and a long queue would otherwise hold dead URLs and open
-  connections.
+- **Audio format preference:** audio-only over muxed, then Opus, then the
+  highest bitrate. DRM formats are excluded. FFmpeg decodes and re-encodes
+  every format, Opus included, so the output follows the channel's bitrate.
+- **A query that is not a link searches YouTube** and plays the first of up to
+  five results that is not an upcoming premiere, so users need not leave
+  Discord to find a link. Only text with a scheme (`https://…`) or starting
+  with a YouTube host is read as a link, so `Artist: Song` or `AC/DC` search.
+  The search and the metadata lookup share the 20 s deadline.
+- **Streams open shortly before the track starts**, not when it is
+  requested. YouTube stream URLs expire, and a long queue would otherwise hold
+  dead URLs and open connections. Only the next track is preloaded: its stream
+  and FFmpeg start 15 s before the current track ends, by playback position,
+  so a pause delays it. It then starts without waiting for YouTube or FFmpeg;
+  the gap between tracks dropped from 55 ms plus YouTube's first-byte time to
+  under a millisecond, besides the 100 ms of silence `@discordjs/voice` ends
+  every track with. A queue edit switches the preload, and a preload that
+  failed is opened again when its track starts. Tracks of unknown length,
+  such as live streams, preload nothing.
 - **FFmpeg is verified at startup** (binary present, `libopus` available), so a
   broken installation fails the process immediately instead of on the first
   `play`.
@@ -127,6 +145,13 @@ structurally:
   current track's controller.
 - **Pure state machine.** `PlaybackState` transitions are a pure function, so
   invalid transitions are rejected and unit-tested instead of handled ad hoc.
+- **Looping requeues entries instead of replaying in place.** A looped track
+  goes back into the queue as it ends, so skip, `skipto`, the queue view, the
+  queue limit and the preload all work unchanged. Skipping leaves a track loop,
+  since replaying a skipped song would make skip do nothing; in a queue loop a
+  skipped song stays in the rotation. `skipto` drops the songs it passes, as
+  without a loop. A failed track is not requeued, so a broken video cannot
+  loop forever, and the mode resets when the player leaves the channel.
 
 ## Resource management
 

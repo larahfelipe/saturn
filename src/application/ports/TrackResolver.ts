@@ -12,11 +12,12 @@ export interface ResolvedTrack {
 }
 
 export interface TrackRequest {
+  /** A video link, or search terms. */
+  readonly query: string;
   readonly requestedBy: string;
-  readonly url: string;
 }
 
 export interface TrackResolver {
-  /** Throws instead of rejecting for a URL it can never resolve, before any I/O. */
+  /** Throws instead of rejecting for a query it can never resolve, before any I/O. */
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
 }

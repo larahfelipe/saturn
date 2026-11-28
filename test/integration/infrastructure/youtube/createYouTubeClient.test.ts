@@ -168,7 +168,7 @@ describe(createYouTubeClient, () => {
       const client = await createYouTubeClient(await cookiePath());
 
       const { track } = await new YouTubeTrackResolver(client).resolve(
-        { requestedBy: '42', url: `https://www.youtube.com/watch?v=${VIDEO_ID}` },
+        { query: `https://www.youtube.com/watch?v=${VIDEO_ID}`, requestedBy: '42' },
         AbortSignal.timeout(5000),
       );
 

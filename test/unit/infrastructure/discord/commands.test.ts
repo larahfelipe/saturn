@@ -27,15 +27,15 @@ const BOT = { avatarUrl: undefined, username: 'Saturn' };
 
 interface ContextOverrides extends Partial<CommandContext> {
   readonly integers?: Readonly<Record<string, number>>;
-  readonly url?: string;
+  readonly query?: string;
 }
 
 function context(overrides: ContextOverrides = {}): CommandContext {
-  const { integers = {}, url = trackUrl('aaaaaaaaaaa'), ...rest } = overrides;
+  const { integers = {}, query = trackUrl('aaaaaaaaaaa'), ...rest } = overrides;
   return {
     guildId: GUILD_ID,
     integerOption: (name) => integers[name],
-    option: (name) => (name === 'url' ? url : undefined),
+    option: (name) => (name === 'query' ? query : undefined),
     userId: '42',
     voiceChannelId: 'voice-1',
     ...rest,
@@ -90,7 +90,7 @@ describe('command handlers', () => {
     it('reports the queue position when a track is already playing', async () => {
       await handlers.play.execute(context());
 
-      const reply = await handlers.play.execute(context({ url: trackUrl('bbbbbbbbbbb') }));
+      const reply = await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
       expect(reply.embeds).toEqual([
         expect.objectContaining({
@@ -105,7 +105,7 @@ describe('command handlers', () => {
       const reply = await handlers.play.execute({ ...context(), option: () => undefined });
 
       expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing song url option' }),
+        expect.objectContaining({ description: 'Missing song query option' }),
       ]);
       expect(registry.size).toBe(0);
     });
@@ -121,9 +121,9 @@ describe('command handlers', () => {
     it('defers, then queues the track ahead of the others', async () => {
       expect(handlers.playnext.defer).toBe(true);
       await handlers.play.execute(context());
-      await handlers.play.execute(context({ url: trackUrl('bbbbbbbbbbb') }));
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
-      const reply = await handlers.playnext.execute(context({ url: trackUrl('ccccccccccc') }));
+      const reply = await handlers.playnext.execute(context({ query: trackUrl('ccccccccccc') }));
 
       expect(reply).toMatchObject({
         components: [playbackControls(GUILD_ID)],
@@ -136,7 +136,7 @@ describe('command handlers', () => {
       const reply = await handlers.playnext.execute({ ...context(), option: () => undefined });
 
       expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing song url option' }),
+        expect.objectContaining({ description: 'Missing song query option' }),
       ]);
       expect(registry.size).toBe(0);
     });
@@ -179,7 +179,7 @@ describe('command handlers', () => {
     it('shows the requested page to anyone', async () => {
       for (let index = 0; index < 12; index++) {
         const id = `track${String(index).padStart(6, '0')}`;
-        await handlers.play.execute(context({ url: trackUrl(id), userId: `user-${index}` }));
+        await handlers.play.execute(context({ query: trackUrl(id), userId: `user-${index}` }));
       }
 
       const reply = await handlers.queue.execute(
@@ -194,7 +194,7 @@ describe('command handlers', () => {
 
     it('starts at the first page', async () => {
       await handlers.play.execute(context());
-      await handlers.play.execute(context({ url: trackUrl('bbbbbbbbbbb') }));
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
       const reply = await handlers.queue.execute(context());
 
@@ -205,7 +205,7 @@ describe('command handlers', () => {
   describe('queue edits', () => {
     beforeEach(async () => {
       for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']) {
-        await handlers.play.execute(context({ url: trackUrl(id) }));
+        await handlers.play.execute(context({ query: trackUrl(id) }));
       }
       await flush();
     });
@@ -254,6 +254,34 @@ describe('command handlers', () => {
         'ccccccccccc',
         'ddddddddddd',
       ]);
+    });
+
+    it.each([
+      ['track', 'Looping the current song 🔂'],
+      ['queue', 'Looping the queue 🔁'],
+      ['off', 'Loop disabled ➡️'],
+    ] as const)('sets a %s loop', async (mode, content) => {
+      const reply = await handlers.loop.execute(
+        context({ option: (name) => (name === 'mode' ? mode : undefined) }),
+      );
+
+      expect(reply).toEqual({ content });
+      expect(playback.nowPlaying(GUILD_ID)?.loop).toBe(mode);
+    });
+
+    it('rejects an unknown loop mode', async () => {
+      const reply = await handlers.loop.execute(context({ option: () => 'forever' }));
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({ description: 'Missing loop mode option' }),
+      ]);
+      expect(playback.nowPlaying(GUILD_ID)?.loop).toBe('off');
+    });
+
+    it("refuses a loop from members outside the bot's voice channel", () => {
+      expect(() =>
+        handlers.loop.execute(context({ option: () => 'queue', voiceChannelId: 'voice-other' })),
+      ).toThrow(NotListeningError);
     });
 
     it('clears the queue, then reports it empty', async () => {
@@ -313,9 +341,15 @@ describe('command handlers', () => {
     });
   });
 
+  it('reports an idle player for a loop', async () => {
+    expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
+      content: 'There is no song playing right now',
+    });
+  });
+
   it('controls the guild playback', async () => {
     await handlers.play.execute(context());
-    await handlers.play.execute(context({ url: trackUrl('bbbbbbbbbbb') }));
+    await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
     await flush();
 
     expect(await handlers.pause.execute(context())).toEqual({
@@ -365,6 +399,7 @@ describe('command handlers', () => {
         '`/remove` - Remove a song from the queue',
         '`/move` - Move a song to another queue position',
         '`/shuffle` - Shuffle the queue',
+        '`/loop` - Repeat the current song or the whole queue',
         '`/clear` - Remove every song from the queue, keeping the current one',
         '`/ping` - Verify bot responsiveness',
         '`/health` - Check bot heartbeat latency',

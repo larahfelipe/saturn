@@ -16,7 +16,7 @@ describe(opusBitrateKbps, () => {
 });
 
 describe(ffmpegArguments, () => {
-  it('encodes stdin to 48 kHz stereo Ogg/Opus on stdout at the given bitrate', () => {
+  it('encodes stdin to 48 kHz stereo Ogg/Opus on stdout at the given bitrate, a packet per page', () => {
     expect(ffmpegArguments(96)).toEqual([
       '-hide_banner',
       '-loglevel',
@@ -32,6 +32,8 @@ describe(ffmpegArguments, () => {
       '48000',
       '-ac',
       '2',
+      '-page_duration',
+      '20000',
       '-f',
       'ogg',
       'pipe:1',

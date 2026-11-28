@@ -9,6 +9,13 @@ const MIN_BITRATE_KBPS = 8;
 const MAX_BITRATE_KBPS = 128;
 const STDERR_LIMIT = 4096;
 
+/**
+ * One 20 ms Opus packet per Ogg page. FFmpeg's default of one second per page
+ * holds back the first audio until a second of it is encoded, and then hands
+ * it over in one-second bursts.
+ */
+const OGG_PAGE_DURATION_US = 20_000;
+
 export interface OpusEncodeOptions {
   readonly bitrateKbps: number;
   readonly ffmpegPath: string;
@@ -84,7 +91,7 @@ export function ffmpegArguments(bitrateKbps: number): string[] {
     ['-hide_banner', '-loglevel', 'error'],
     ['-i', 'pipe:0', '-vn'],
     ['-c:a', 'libopus', '-b:a', `${bitrateKbps}k`, '-ar', '48000', '-ac', '2'],
-    ['-f', 'ogg', 'pipe:1'],
+    ['-page_duration', String(OGG_PAGE_DURATION_US), '-f', 'ogg', 'pipe:1'],
   ].flat();
 }
 
