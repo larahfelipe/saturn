@@ -1,6 +1,7 @@
 import { ButtonStyle, ComponentType } from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
+import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
 import {
   errorEmbed,
   formatDuration,
@@ -63,7 +64,9 @@ describe('embeds', () => {
   it('builds the now playing embed with progress', () => {
     const track = makeTrack({ durationMs: 200_000, requestedBy: '42' });
 
-    expect(nowPlayingProgressEmbed({ elapsedMs: 50_000, paused: true, track })).toEqual({
+    expect(
+      nowPlayingProgressEmbed({ elapsedMs: 50_000, loop: 'off', paused: true, track }),
+    ).toEqual({
       author: {
         icon_url:
           'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true',
@@ -76,6 +79,17 @@ describe('embeds', () => {
       title: track.title,
       url: track.url,
     });
+  });
+
+  it.each([
+    ['track', '━━━━━●────────────── 0:50 / 3:20 · 🔂 Looping this song'],
+    ['queue', '━━━━━●────────────── 0:50 / 3:20 · 🔁 Looping the queue'],
+  ] as const)('shows a %s loop under the progress', (loop, text) => {
+    const track = makeTrack({ durationMs: 200_000 });
+
+    expect(
+      nowPlayingProgressEmbed({ elapsedMs: 50_000, loop, paused: false, track }).footer,
+    ).toEqual({ text });
   });
 
   it('builds the queued embed without artwork when the track has none', () => {
@@ -94,8 +108,9 @@ describe('embeds', () => {
 });
 
 describe('queue embed', () => {
-  const current = {
+  const current: NowPlaying = {
     elapsedMs: 61_000,
+    loop: 'off',
     paused: false,
     track: makeTrack({ durationMs: 213_000, id: 'current0000', requestedBy: '42' }),
   };
@@ -159,6 +174,14 @@ describe('queue embed', () => {
       'Nothing queued',
     ]);
     expect(embed.footer).toEqual({ text: 'Page 1/1 · 0 songs · 0:00 total' });
+  });
+
+  it('shows the loop mode in the footer', () => {
+    const embed = queueEmbed(BOT, { ...current, loop: 'queue' }, tracks(2), 1, NOW);
+
+    expect(embed.footer).toEqual({
+      text: 'Page 1/1 · 2 songs · 2:00 total · 🔁 Looping the queue',
+    });
   });
 });
 

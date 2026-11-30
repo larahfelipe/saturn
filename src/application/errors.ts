@@ -71,6 +71,12 @@ export class RateLimitedError extends UserInputError {
   }
 }
 
+export class TrackNotFoundError extends UserInputError {
+  constructor() {
+    super('No YouTube video matches the search');
+  }
+}
+
 export class TrackResolutionError extends ExternalServiceError {
   readonly reason: string;
 

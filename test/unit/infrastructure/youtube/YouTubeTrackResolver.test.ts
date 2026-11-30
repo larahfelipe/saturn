@@ -1,9 +1,10 @@
-import { YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
+import { SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   InvalidTrackUrlError,
   NoAudioFormatError,
+  TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../../../src/application/errors.ts';
@@ -13,10 +14,15 @@ import {
   selectAudioFormat,
   YouTubeTrackResolver,
 } from '../../../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
-import { FakeYouTubeClient, makeFormat, makeVideoInfo } from '../../../fixtures/youtube.ts';
+import {
+  FakeYouTubeClient,
+  makeFormat,
+  makeVideoInfo,
+  makeVideoSummary,
+} from '../../../fixtures/youtube.ts';
 
 const URL_OK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
-const REQUEST = { requestedBy: '42', url: URL_OK };
+const REQUEST = { query: URL_OK, requestedBy: '42' };
 
 describe(parseYouTubeVideoUrl, () => {
   it.each([
@@ -85,9 +91,13 @@ describe(YouTubeTrackResolver, () => {
     resolver = new YouTubeTrackResolver(client);
   });
 
+  function search(query: string, signal = new AbortController().signal) {
+    return resolver.resolve({ query, requestedBy: '42' }, signal);
+  }
+
   it('normalizes metadata into a track', async () => {
     const { track } = await resolver.resolve(
-      { requestedBy: '42', url: 'https://youtu.be/dQw4w9WgXcQ?t=3' },
+      { query: 'https://youtu.be/dQw4w9WgXcQ?t=3', requestedBy: '42' },
       AbortSignal.timeout(1000),
     );
 
@@ -105,7 +115,7 @@ describe(YouTubeTrackResolver, () => {
   it('refuses an invalid URL at once without calling YouTube', () => {
     expect(() =>
       resolver.resolve(
-        { requestedBy: '42', url: 'https://example.com' },
+        { query: 'https://example.com', requestedBy: '42' },
         new AbortController().signal,
       ),
     ).toThrow(InvalidTrackUrlError);
@@ -255,5 +265,117 @@ describe(YouTubeTrackResolver, () => {
 
     expect(first).not.toBe(second);
     expect(client.downloads).toHaveLength(2);
+  });
+
+  describe('search', () => {
+    it('plays the first video found for search terms', async () => {
+      client.getInfoImpl = (video) => Promise.resolve(makeVideoInfo({ id: video }));
+      client.searchImpl = () =>
+        Promise.resolve([makeVideoSummary({ id: 'bbbbbbbbbbb' }), makeVideoSummary()]);
+
+      const { track } = await search('  never gonna give you up ');
+
+      expect(client.searchCalls.map(({ query }) => query)).toEqual(['never gonna give you up']);
+      expect(client.searchCalls[0]?.options).toMatchObject({ limit: 5, type: SearchType.Video });
+      expect(client.infoCalls.map(({ video }) => video)).toEqual(['bbbbbbbbbbb']);
+      expect(track).toMatchObject({
+        id: 'bbbbbbbbbbb',
+        url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb',
+      });
+    });
+
+    it('skips premieres that have not started', async () => {
+      client.searchImpl = () =>
+        Promise.resolve([
+          makeVideoSummary({ id: 'aaaaaaaaaaa', isUpcoming: true }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+        ]);
+
+      await search('premiere');
+
+      expect(client.infoCalls.map(({ video }) => video)).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it.each([
+      ['no results', []],
+      ['only premieres', [makeVideoSummary({ isUpcoming: true })]],
+    ])('reports a search with %s as not found', async (_, results) => {
+      client.searchImpl = () => Promise.resolve(results);
+
+      await expect(search('nothing')).rejects.toThrow(TrackNotFoundError);
+      expect(client.infoCalls).toHaveLength(0);
+    });
+
+    it('refuses blank search terms at once without calling YouTube', () => {
+      expect(() => search(' '.repeat(3))).toThrow(TrackNotFoundError);
+      expect(client.searchCalls).toHaveLength(0);
+    });
+
+    it.each(['youtu.be/dQw4w9WgXcQ', 'www.youtube.com/watch?v=dQw4w9WgXcQ'])(
+      'reads %s as a link',
+      async (query) => {
+        await search(query);
+
+        expect(client.searchCalls).toHaveLength(0);
+        expect(client.infoCalls.map(({ video }) => video)).toEqual(['dQw4w9WgXcQ']);
+      },
+    );
+
+    it.each(['Artist: Song', 'youtube.com rewind', 'AC/DC'])(
+      'reads %s as search terms',
+      async (query) => {
+        await search(query);
+
+        expect(client.searchCalls.map((call) => call.query)).toEqual([query]);
+      },
+    );
+
+    it('maps a failed search like a failed lookup', async () => {
+      const cause = new YtdlError(YtdlErrorCode.RATE_LIMITED, 'upstream');
+      client.searchImpl = () => Promise.reject(cause);
+
+      await expect(search('song')).rejects.toMatchObject({
+        cause,
+        name: 'TrackResolutionError',
+      });
+    });
+
+    it('spends one deadline on the search and the lookup', async () => {
+      resolver = new YouTubeTrackResolver(client, { timeoutMs: 40 });
+      client.searchImpl = () =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            resolve([makeVideoSummary()]);
+          }, 30),
+        );
+      client.getInfoImpl = (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted by client'));
+          });
+        });
+
+      const started = performance.now();
+      await expect(search('song')).rejects.toMatchObject({ reason: 'timed out' });
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(client.infoCalls[0]?.options?.signal).toBe(client.searchCalls[0]?.options.signal);
+    });
+
+    it('propagates cancellation during the search', async () => {
+      const controller = new AbortController();
+      const reason = new Error('stopped');
+      client.searchImpl = (_, options) =>
+        new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted by client'));
+          });
+        });
+
+      const pending = search('song', controller.signal);
+      controller.abort(reason);
+
+      await expect(pending).rejects.toBe(reason);
+      expect(client.infoCalls).toHaveLength(0);
+    });
   });
 });

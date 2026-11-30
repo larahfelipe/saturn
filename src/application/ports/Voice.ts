@@ -6,6 +6,12 @@ export interface AudioSession {
   readonly elapsedMs: number;
   pause(): boolean;
   play(source: AudioSource, signal: AbortSignal): Promise<void>;
+  /**
+   * Opens `source` ahead of its `play`, so that it starts without waiting for
+   * the stream. Holds one source: preloading another, or playing any other,
+   * releases it. `signal` releases it unless `play` has taken it over.
+   */
+  preload(source: AudioSource, signal: AbortSignal): void;
   resume(): boolean;
 }
 

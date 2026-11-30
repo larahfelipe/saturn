@@ -2,6 +2,7 @@ import { ButtonStyle, ComponentType, escapeMarkdown } from 'discord.js';
 import type { APIActionRowComponent, APIButtonComponent, APIEmbed } from 'discord.js';
 
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
+import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
 
 export interface BotProfile {
@@ -23,6 +24,16 @@ export const EMPTY_QUEUE_MESSAGE = 'The queue is empty';
 export const QUEUE_CLEARED_MESSAGE = 'Queue cleared 🧹';
 export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const QUEUE_PAGE_SIZE = 10;
+export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
+  off: 'Loop disabled ➡️',
+  queue: 'Looping the queue 🔁',
+  track: 'Looping the current song 🔂',
+};
+const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
+  off: undefined,
+  queue: '🔁 Looping the queue',
+  track: '🔂 Looping this song',
+};
 export const CONTROL_FAILED_MESSAGE = 'Command could not be completed (player might be idle)';
 export const CONTROL_MESSAGES: Readonly<Record<PlaybackControl, string>> = {
   pause: 'Playback paused ⏸️',
@@ -102,13 +113,13 @@ export function nowPlayingEmbed(track: Track): APIEmbed {
   };
 }
 
-export function nowPlayingProgressEmbed({ elapsedMs, paused, track }: NowPlaying): APIEmbed {
+export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowPlaying): APIEmbed {
   return {
     ...trackDetails(track),
     author: { icon_url: NOW_PLAYING_ICON, name: paused ? 'Paused' : 'Now playing' },
     color: COLORS.playing,
     description: `Requested by <@${track.requestedBy}>`,
-    footer: { text: formatProgress(elapsedMs, track.durationMs) },
+    footer: { text: withLoop(formatProgress(elapsedMs, track.durationMs), loop) },
   };
 }
 
@@ -174,7 +185,12 @@ export function queueEmbed(
   const songs = upcoming.length === 1 ? '1 song' : `${upcoming.length} songs`;
   return {
     ...standardEmbed(bot, description, now),
-    footer: { text: `Page ${shown}/${pages} · ${songs} · ${formatDuration(totalMs)} total` },
+    footer: {
+      text: withLoop(
+        `Page ${shown}/${pages} · ${songs} · ${formatDuration(totalMs)} total`,
+        current.loop,
+      ),
+    },
   };
 }
 
@@ -211,4 +227,9 @@ function trackDetails(track: Track): APIEmbed {
     ...(track.artworkUrl !== undefined && { thumbnail: { url: track.artworkUrl } }),
     footer: { text: `Duration: ${formatDuration(track.durationMs)}` },
   };
+}
+
+function withLoop(text: string, loop: LoopMode): string {
+  const label = LOOP_LABELS[loop];
+  return label === undefined ? text : `${text} · ${label}`;
 }

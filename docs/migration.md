@@ -96,7 +96,7 @@ never acknowledged. The guild comes from the custom ID, not the interaction.
 | Queue position read separately from the insert                                                 | `TrackQueue.enqueue` returns the position atomically              |
 | Song stays queued after a voice join failure                                                   | Join before enqueueing; a failed join enqueues nothing            |
 | `Thumbnails[0]` and `Member.User` dereferenced unchecked (panic on empty thumbnails or DM use) | Optional artwork; commands are guild-only                         |
-| Stream resolved at request time; queued URLs can expire                                        | Streams are opened when a track starts                            |
+| Stream resolved at request time; queued URLs can expire                                        | Streams are opened shortly before a track starts                  |
 | Player goroutines and registry entries never terminate                                         | Players are disposed when idle and on shutdown                    |
 | Stop/skip race with in-flight resolution and stream completion                                 | Per-guild serialized operations, `AbortSignal`, generation checks |
 | Stream error clears the whole queue                                                            | Failed track is skipped; the queue advances                       |
@@ -120,6 +120,12 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
   arrived. Go enqueued each one when its lookup finished.
 - A YouTube lookup is abandoned after 20 s with the search failure reply. Go's
   lookups had no deadline.
+- `play` and `playnext` take a `query` option instead of `url`: a YouTube
+  link, as before, or search terms, which play the first video found. A search
+  that finds nothing replies `No YouTube video matches your search. Please,
+try other words`. Go accepted links only.
+- The next song's stream and FFmpeg start 15 s before the current song ends,
+  so it plays without waiting for YouTube. Go opened it when the song started.
 - YouTube lookups can use a signed-in session from `YOUTUBE_COOKIE_FILE`, for
   hosts YouTube answers with `BOT_CHECK`. Go always looked videos up signed out.
 - When the queue runs out while another `play` request is still being looked
@@ -148,7 +154,7 @@ in my voice channel to do that`. Go accepted them from anyone.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
 - New commands: `playnext`, `skipto`, `nowplaying`, `queue`, `remove`, `move`,
-  `shuffle` and `clear`. Go only had the eight commands above.
+  `shuffle`, `clear` and `loop`. Go only had the eight commands above.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.
 - `saturn_commands_processed_total` exports every command at zero from startup,

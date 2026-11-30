@@ -22,8 +22,8 @@ import {
 function command(guildId: string, overrides: Partial<PlayCommand> = {}): PlayCommand {
   return {
     guildId,
+    query: trackUrl('aaaaaaaaaaa'),
     requestedBy: 'user',
-    url: trackUrl('aaaaaaaaaaa'),
     voiceChannelId: `voice-${guildId}`,
     ...overrides,
   };
@@ -87,8 +87,8 @@ describe(PlaybackService, () => {
     await expect(service.play(command('guild-1'))).resolves.toMatchObject({ status: 'playing' });
 
     expect(resolver.calls[0]?.request).toEqual({
+      query: trackUrl('aaaaaaaaaaa'),
       requestedBy: 'user',
-      url: trackUrl('aaaaaaaaaaa'),
     });
     expect(voice.calls[0]?.target).toEqual({ channelId: 'voice-guild-1', guildId: 'guild-1' });
   });
@@ -98,6 +98,7 @@ describe(PlaybackService, () => {
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.stop('guild-1', 'voice-guild-1')).toBe(false);
+    expect(service.loop('guild-1', 'voice-guild-1', 'track')).toBe(false);
     expect(registry.size).toBe(0);
   });
 
@@ -117,10 +118,10 @@ describe(PlaybackService, () => {
 
   it('routes queue reads and edits to the guild player', async () => {
     for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']) {
-      await service.play(command('guild-1', { url: trackUrl(id) }));
+      await service.play(command('guild-1', { query: trackUrl(id) }));
     }
     await expect(
-      service.play(command('guild-1', { next: true, url: trackUrl('eeeeeeeeeee') })),
+      service.play(command('guild-1', { next: true, query: trackUrl('eeeeeeeeeee') })),
     ).resolves.toMatchObject({ position: 1, status: 'queued' });
     await flush();
     const upcoming = (): string[] => service.upcoming('guild-1').map(({ id }) => id);
@@ -141,12 +142,14 @@ describe(PlaybackService, () => {
 
   it('routes controls to the guild player', async () => {
     await service.play(command('guild-1'));
-    await service.play(command('guild-1', { url: trackUrl('bbbbbbbbbbb') }));
+    await service.play(command('guild-1', { query: trackUrl('bbbbbbbbbbb') }));
     await flush();
 
     expect(service.pause('guild-1', 'voice-guild-1')).toBe(true);
     expect(registry.get('guild-1')?.state.status).toBe('paused');
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(true);
+    expect(service.loop('guild-1', 'voice-guild-1', 'queue')).toBe(true);
+    expect(service.nowPlaying('guild-1')?.loop).toBe('queue');
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(true);
     await flush();
     expect(registry.get('guild-1')?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
@@ -170,6 +173,7 @@ describe(PlaybackService, () => {
       expect(() => service.remove('guild-1', channelId, 1)).toThrow(NotListeningError);
       expect(() => service.move('guild-1', channelId, 1, 1)).toThrow(NotListeningError);
       expect(() => service.skipTo('guild-1', channelId, 1)).toThrow(NotListeningError);
+      expect(() => service.loop('guild-1', channelId, 'track')).toThrow(NotListeningError);
       expect(registry.get('guild-1')?.state.status).toBe('playing');
     });
 

@@ -13,6 +13,7 @@ import {
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   GuildPlayer,
+  PRELOAD_LEAD_MS,
 } from '../../../../src/application/music/GuildPlayer.ts';
 import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
 import {
@@ -23,8 +24,11 @@ import {
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 
+/** When the window for preloading opens during a track of the default length. */
+const PRELOAD_DUE_MS = 213_000 - PRELOAD_LEAD_MS;
+
 function request(id: string): PlayRequest {
-  return { requestedBy: 'user', url: trackUrl(id), voiceChannelId: 'voice-1' };
+  return { query: trackUrl(id), requestedBy: 'user', voiceChannelId: 'voice-1' };
 }
 
 describe(GuildPlayer, () => {
@@ -46,6 +50,17 @@ describe(GuildPlayer, () => {
     const current = voice.lastSession;
     if (current === undefined) throw new Error('no voice session');
     return current;
+  }
+
+  function reachPreloadWindow(): void {
+    session().elapsedMs = PRELOAD_DUE_MS;
+    vi.advanceTimersByTime(PRELOAD_DUE_MS);
+  }
+
+  function sourceOf(index: number) {
+    const call = resolver.calls[index];
+    if (call === undefined) throw new Error(`no resolve call ${index}`);
+    return call.result.source;
   }
 
   async function drainWhileResolving(): Promise<{ second: Promise<unknown> }> {
@@ -612,6 +627,213 @@ describe(GuildPlayer, () => {
     });
   });
 
+  describe('loop', () => {
+    it('is refused while nothing plays', () => {
+      expect(player.setLoop('track')).toBe(false);
+    });
+
+    it('replays a song that ended in a track loop, until skipped', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      expect(player.setLoop('track')).toBe(true);
+      expect(player.nowPlaying?.loop).toBe('track');
+
+      session().current?.finish();
+      await flush();
+      session().current?.finish();
+      await flush();
+      expect(session().playbacks.map(({ source }) => source)).toEqual([
+        sourceOf(0),
+        sourceOf(0),
+        sourceOf(0),
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+
+      player.skip();
+      await flush();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual([]);
+    });
+
+    it('puts songs that ended or were skipped at the end in a queue loop', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      player.setLoop('queue');
+
+      session().current?.finish();
+      await flush();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['aaaaaaaaaaa']);
+
+      player.skip();
+      await flush();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('never repeats a song that failed', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      player.setLoop('track');
+
+      session().current?.fail(new Error('stream broke'));
+      await flush();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual([]);
+    });
+
+    it('keeps playing the only song of a queue loop', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.setLoop('queue');
+
+      session().current?.finish();
+      await flush();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(player.state.status).toBe('playing');
+    });
+
+    it('puts nothing back when playback stops, and starts over without a loop', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      player.setLoop('queue');
+
+      player.stop();
+      await flush();
+      expect(upcomingIds()).toEqual([]);
+
+      await playAll('ccccccccccc');
+      expect(player.nowPlaying?.loop).toBe('off');
+    });
+
+    it('turns off, letting the queue run out', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.setLoop('track');
+      player.setLoop('off');
+
+      session().current?.finish();
+      await flush();
+
+      expect(player.state.status).toBe('idle');
+    });
+
+    describe('preloading', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('preloads the song a track loop replays', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        player.setLoop('track');
+        expect(session().preloaded).toBe(sourceOf(0));
+
+        session().current?.finish();
+        await flush();
+        expect(session().current?.source).toBe(sourceOf(0));
+        expect(session().preloads.at(-1)?.signal.aborted).toBe(false);
+      });
+
+      it('preloads the first song again at the end of a queue loop', async () => {
+        await playAll('aaaaaaaaaaa');
+        player.setLoop('queue');
+        reachPreloadWindow();
+
+        expect(session().preloaded).toBe(sourceOf(0));
+      });
+    });
+  });
+
+  describe('preloading', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('preloads the next track once the current one is about to end', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      vi.advanceTimersByTime(PRELOAD_DUE_MS - 1);
+      expect(session().preloads).toEqual([]);
+
+      session().elapsedMs = PRELOAD_DUE_MS;
+      vi.advanceTimersByTime(1);
+      expect(session().preloaded).toBe(sourceOf(1));
+
+      session().current?.finish();
+      await flush();
+      expect(session().current?.source).toBe(sourceOf(1));
+      expect(session().preloads[0]?.signal.aborted).toBe(false);
+    });
+
+    it('follows the playback position, so a pause delays it', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().elapsedMs = 60_000;
+      vi.advanceTimersByTime(PRELOAD_DUE_MS);
+      expect(session().preloads).toEqual([]);
+
+      session().elapsedMs = PRELOAD_DUE_MS;
+      vi.advanceTimersByTime(PRELOAD_DUE_MS - 60_000);
+      expect(session().preloaded).toBe(sourceOf(1));
+    });
+
+    it('preloads a track queued once the window is open', async () => {
+      await playAll('aaaaaaaaaaa');
+      reachPreloadWindow();
+      expect(session().preloads).toEqual([]);
+
+      await player.play(request('bbbbbbbbbbb'));
+
+      expect(session().preloaded).toBe(sourceOf(1));
+    });
+
+    it('switches the preload when the queue changes', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      reachPreloadWindow();
+
+      player.move(2, 1);
+      expect(session().preloads[0]?.signal.aborted).toBe(true);
+      expect(session().preloaded).toBe(sourceOf(2));
+
+      player.clear();
+      expect(session().preloaded).toBeUndefined();
+    });
+
+    it('hands a track skipped to over to its playback', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      reachPreloadWindow();
+
+      player.skipTo(2);
+      await flush();
+
+      expect(session().current?.source).toBe(sourceOf(2));
+      expect(session().preloads.map(({ signal }) => signal.aborted)).toEqual([true, false]);
+    });
+
+    it('releases the preload when playback stops', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      reachPreloadWindow();
+
+      player.stop();
+
+      expect(session().preloads[0]?.signal.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does not preload after a track of unknown length', async () => {
+      resolver.durationMs = 0;
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(session().preloads).toEqual([]);
+    });
+  });
+
   describe('empty voice channel', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -640,6 +862,7 @@ describe(GuildPlayer, () => {
 
     it('stays when a listener returns before the timeout', async () => {
       await playAll('aaaaaaaaaaa');
+      const timers = vi.getTimerCount();
 
       player.updateListeners('voice-1', 0);
       vi.advanceTimersByTime(EMPTY_CHANNEL_TIMEOUT_MS - 1);
@@ -647,7 +870,7 @@ describe(GuildPlayer, () => {
       vi.advanceTimersByTime(EMPTY_CHANNEL_TIMEOUT_MS);
 
       expect(playingId()).toBe('aaaaaaaaaaa');
-      expect(vi.getTimerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(timers);
     });
 
     it('counts the timeout from when the channel first emptied', async () => {
@@ -666,19 +889,21 @@ describe(GuildPlayer, () => {
       expect(vi.getTimerCount()).toBe(0);
 
       await playAll('aaaaaaaaaaa');
+      const timers = vi.getTimerCount();
       player.updateListeners('voice-2', 0);
 
-      expect(vi.getTimerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(timers);
     });
 
     it('follows the channel the bot was moved to', async () => {
       await playAll('aaaaaaaaaaa');
+      const timers = vi.getTimerCount();
       player.updateListeners('voice-1', 0);
 
       session().channelId = 'voice-2';
       player.updateListeners('voice-2', 2);
 
-      expect(vi.getTimerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(timers);
     });
 
     it('leaves an empty channel it is still joining', async () => {

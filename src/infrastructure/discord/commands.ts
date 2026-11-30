@@ -1,10 +1,12 @@
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
+import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import {
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
   IDLE_MESSAGE,
+  LOOP_MESSAGES,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   playbackControls,
@@ -61,14 +63,14 @@ export function createCommandHandlers(
   const play = (next: boolean): CommandHandler => ({
     defer: true,
     async execute({ guildId, option, userId, voiceChannelId }) {
-      const url = option('url');
-      if (url === undefined) return missingOption('song url');
+      const query = option('query');
+      if (query === undefined) return missingOption('song query');
 
       const result = await playback.play({
         guildId,
         next,
+        query,
         requestedBy: userId,
-        url,
         voiceChannelId,
       });
       const embed =
@@ -96,6 +98,17 @@ export function createCommandHandlers(
         const lines = definitions.map(({ description, name }) => `\`/${name}\` - ${description}`);
         return {
           embeds: [standardEmbed(bot(), ['Available slash commands:', ...lines].join('\n'))],
+        };
+      },
+    },
+    loop: {
+      execute: ({ guildId, option, voiceChannelId }) => {
+        const mode = option('mode');
+        if (mode === undefined || !isLoopMode(mode)) return missingOption('loop mode');
+        return {
+          content: playback.loop(guildId, voiceChannelId, mode)
+            ? LOOP_MESSAGES[mode]
+            : IDLE_MESSAGE,
         };
       },
     },

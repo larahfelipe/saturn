@@ -12,6 +12,7 @@ import {
   QueueFullError,
   QueuePositionError,
   RateLimitedError,
+  TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
   UserInputError,
@@ -196,6 +197,9 @@ export class InteractionHandler {
 export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof InvalidTrackUrlError) {
     return 'Invalid YouTube URL. Please provide a valid YouTube link';
+  }
+  if (error instanceof TrackNotFoundError) {
+    return 'No YouTube video matches your search. Please, try other words';
   }
   if (error instanceof NoAudioFormatError) {
     return 'No suitable audio track was found for this video';
