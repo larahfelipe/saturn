@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
-    "@distube/ytdl-core": "5.2.1",
+    "@distube/ytdl-core": "5.2.2",
     "@prometheus-io/client": "0.16.1",
     "discord.js": "14.28.1",
     "pino": "10.4.0"
@@ -38,23 +38,18 @@
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
     "@eslint/js": "10.0.1",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@vitest/eslint-plugin": "1.6.28",
-    "eslint": "10.15.0",
-    "eslint-config-prettier": "10.1.8",
-    "eslint-plugin-import-x": "4.18.1",
-    "eslint-plugin-perfectionist": "5.13.0",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-import-x": "4.19.0",
+    "eslint-plugin-perfectionist": "5.14.0",
     "eslint-plugin-regexp": "3.3.3",
-    "eslint-plugin-unicorn": "79.0.0",
+    "eslint-plugin-unicorn": "80.0.0",
     "pino-pretty": "13.2.0",
-    "prettier": "3.10.1",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.72.2",
-    "vitest": "5.1.0"
-  },
-  "overrides": {
-    "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.8"
-    }
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
   }
 }

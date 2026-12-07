@@ -42,6 +42,11 @@ export interface PreloadCall {
   readonly source: AudioSource;
 }
 
+export interface RecordingLoggerOptions {
+  readonly bindings?: Record<string, unknown>;
+  readonly entries?: LogEntry[];
+}
+
 export interface ResolveCall {
   readonly deferred: Deferred<ResolvedTrack>;
   readonly request: TrackRequest;
@@ -188,9 +193,9 @@ export class RecordingLogger implements Logger {
 
   readonly #bindings: Record<string, unknown>;
 
-  constructor(entries: LogEntry[] = [], bindings: Record<string, unknown> = {}) {
-    this.entries = entries;
-    this.#bindings = bindings;
+  constructor(options: RecordingLoggerOptions = {}) {
+    this.entries = options.entries ?? [];
+    this.#bindings = options.bindings ?? {};
   }
 
   at(level: LogEntry['level']): LogEntry[] {
@@ -198,7 +203,10 @@ export class RecordingLogger implements Logger {
   }
 
   child(bindings: Record<string, unknown>): RecordingLogger {
-    return new RecordingLogger(this.entries, { ...this.#bindings, ...bindings });
+    return new RecordingLogger({
+      bindings: { ...this.#bindings, ...bindings },
+      entries: this.entries,
+    });
   }
 
   contextOf(level: LogEntry['level'], message: string): Record<string, unknown> | undefined {

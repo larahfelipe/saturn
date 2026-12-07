@@ -1,4 +1,3 @@
-import type { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { Logger } from '../application/ports/Logger.ts';
@@ -9,6 +8,10 @@ export interface GracefulShutdownOptions {
   readonly logger: Logger;
   readonly steps: readonly ShutdownStep[];
   readonly stepTimeoutMs?: number;
+}
+
+export interface ProcessEventTarget {
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
 export interface ShutdownStep {
@@ -39,7 +42,7 @@ export class GracefulShutdown {
     this.#stepTimeoutMs = options.stepTimeoutMs ?? 5000;
   }
 
-  install(target: EventEmitter): void {
+  install(target: ProcessEventTarget): void {
     for (const signal of TERMINATION_SIGNALS) {
       target.on(signal, () => {
         if (this.isRunning) {
