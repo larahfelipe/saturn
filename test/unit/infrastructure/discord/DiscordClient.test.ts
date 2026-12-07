@@ -128,7 +128,7 @@ describe(DiscordClient, () => {
 
     function withVoiceStates(...states: FakeVoiceState[]): void {
       create();
-      client.user = { id: BOT_ID } as ClientUser;
+      client.user = { id: BOT_ID } as unknown as ClientUser;
       guild = {
         id: GUILD_ID,
         voiceStates: { cache: new Collection(states.map((state) => [state.id, state])) },
