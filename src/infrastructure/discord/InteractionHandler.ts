@@ -10,6 +10,7 @@ import {
   ExternalServiceError,
   InvalidTrackUrlError,
   NoAudioFormatError,
+  NoPreviousTrackError,
   NotInVoiceChannelError,
   NotListeningError,
   NotRequesterError,
@@ -386,7 +387,7 @@ export class InteractionHandler {
     }
   }
 
-  /** Skips and stops replace the card soon, so only other controls render it here. */
+  /** Skips, going back and stops replace the card soon, so only other controls render it here. */
   async #updateCard(
     interaction: ButtonInteraction,
     guildId: string,
@@ -394,7 +395,7 @@ export class InteractionHandler {
     logger: Logger,
   ): Promise<void> {
     const payload =
-      control.kind === 'skip' || control.kind === 'stop'
+      control.kind === 'previous' || control.kind === 'skip' || control.kind === 'stop'
         ? undefined
         : this.#cards.respond(guildId, interaction.message.id);
     try {
@@ -423,6 +424,7 @@ export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof NotInVoiceChannelError || error instanceof VoiceConnectionError) {
     return 'Something went wrong while trying to join the party. Please, try again later';
   }
+  if (error instanceof NoPreviousTrackError) return 'There is no previous song to go back to';
   if (error instanceof NotListeningError) {
     return 'You need to be in my voice channel to do that';
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   InvalidTrackUrlError,
+  NoPreviousTrackError,
   NotListeningError,
   NotRequesterError,
   PlaybackCancelledError,
@@ -15,6 +16,7 @@ import {
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   GuildPlayer,
+  HISTORY_LENGTH,
   PRELOAD_LEAD_MS,
 } from '../../../../src/application/music/GuildPlayer.ts';
 import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
@@ -107,6 +109,16 @@ describe(GuildPlayer, () => {
       userId,
       voiceChannelId: 'voice-1',
     });
+  }
+
+  async function finish(): Promise<void> {
+    session().current?.finish();
+    await flush();
+  }
+
+  async function goBack(): Promise<void> {
+    expect(player.previous()).toBe(true);
+    await flush();
   }
 
   describe('queue processing', () => {
@@ -784,6 +796,210 @@ describe(GuildPlayer, () => {
         reachPreloadWindow();
 
         expect(session().preloaded).toBe(sourceOf(0));
+      });
+    });
+  });
+
+  describe('previous', () => {
+    it('is refused while nothing plays', () => {
+      expect(player.previous()).toBe(false);
+    });
+
+    it('has nothing to go back to before a song ended', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('plays the song before the current one, then the current one again', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+      const interrupted = session().current;
+
+      await goBack();
+
+      expect(interrupted?.signal.aborted).toBe(true);
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(session().current?.source).toBe(sourceOf(0));
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+    });
+
+    it('goes back through skipped songs, newest first', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      player.skip();
+      await flush();
+      player.skip();
+      await flush();
+
+      await goBack();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc']);
+
+      await goBack();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    it('steps back through a queue loop without playing a song twice', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      player.setLoop('queue');
+      await finish();
+      await finish();
+      expect(upcomingIds()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      await goBack();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'aaaaaaaaaaa']);
+
+      await goBack();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'aaaaaaaaaaa']);
+    });
+
+    it('skips the repeats of a track loop', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      player.setLoop('track');
+      await finish();
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+
+      await goBack();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('does not count the only song of a queue loop as played before itself', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.setLoop('queue');
+      await finish();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('resumes playback when going back from a paused song', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      await finish();
+      player.pause();
+
+      await goBack();
+
+      expect(player.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' }, status: 'playing' });
+    });
+
+    it('goes back twice before the first step starts, without repeating a song', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      await finish();
+
+      expect(player.previous()).toBe(true);
+      expect(player.previous()).toBe(true);
+      await flush();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    });
+
+    it(`remembers the last ${HISTORY_LENGTH} songs`, async () => {
+      const ids = Array.from({ length: HISTORY_LENGTH + 2 }, (_, index) =>
+        String(index).padStart(11, 'x'),
+      );
+      await playAll(...ids);
+      for (let ended = 0; ended < HISTORY_LENGTH + 1; ended++) await finish();
+      expect(playingId()).toBe(ids.at(-1));
+
+      for (let step = 0; step < HISTORY_LENGTH; step++) await goBack();
+
+      expect(playingId()).toBe(ids[1]);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    it('forgets songs that failed', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().current?.fail(new Error('stream broke'));
+      await flush();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('forgets a song its requester withdrew', async () => {
+      const first = await requestTrack('aaaaaaaaaaa');
+      await requestTrack('bbbbbbbbbbb');
+      player.setLoop('queue');
+      await finish();
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+
+      player.withdraw(first, 'user');
+
+      expect(upcomingIds()).toEqual([]);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('forgets a song swapped for another', async () => {
+      const first = await requestTrack('aaaaaaaaaaa');
+      await requestTrack('bbbbbbbbbbb');
+      player.setLoop('queue');
+      await finish();
+
+      await swapFor(first);
+
+      expect(upcomingIds()).toEqual(['zzzzzzzzzzz']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('starts over once playback ended', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      await finish();
+      player.stop();
+      await flush();
+
+      await playAll('ccccccccccc', 'ddddddddddd');
+
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    describe('preloading', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('preloads the song it goes back to, even in a track loop', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        await finish();
+        player.setLoop('track');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        expect(player.previous()).toBe(true);
+        expect(session().preloaded).toBe(sourceOf(0));
+
+        await flush();
+        expect(session().current?.source).toBe(sourceOf(0));
+        expect(session().preloads.at(-1)?.signal.aborted).toBe(false);
       });
     });
   });

@@ -131,7 +131,7 @@ structurally:
   reserved channel.
 - **Lookups have a deadline.** A YouTube lookup can take several requests, each
   limited to 10 s by ytdl; the whole lookup is limited to 20 s.
-- **Controls are synchronous.** `pause`, `resume`, `skip`, `stop` and the
+- **Controls are synchronous.** `pause`, `resume`, `skip`, `previous`, `stop` and the
   queue edits change state immediately and never queue behind a slow request.
   A pause or resume that arrives in the moment between two tracks is refused
   (the user gets the idle reply) instead of being confirmed and lost.
@@ -157,6 +157,18 @@ structurally:
   skipped song stays in the rotation. `skipto` drops the songs it passes, as
   without a loop. A failed track is not requeued, so a broken video cannot
   loop forever, and the mode resets when the player leaves the channel.
+- **Previous requeues too.** Going back puts the remembered track and then the
+  current one at the front of the queue and skips, so the queue view, the
+  preload and the loop treat them like any other entry, and the interrupted
+  song is not lost. Entries are remembered by identity, so in a queue loop the
+  remembered track leaves the end of the queue instead of playing twice, and
+  repeated presses walk back through the rotation in order. The history keeps
+  20 tracks, enough to go back through a session without holding every source
+  of a long one. Repeats of a track loop are not remembered, so going back
+  leaves the loop for the song before it. Failed tracks are left out, as are
+  tracks withdrawn or swapped by their requester, since they were not wanted.
+  It does not restart the current song: `previous` always means the song
+  before.
 
 ## Player card
 
@@ -164,6 +176,8 @@ structurally:
   channel of the latest `play`, and the previous one is deleted, so the channel
   does not fill with stale controls. The first song's card is the `play` reply
   itself. Queued songs get a compact reply with Undo but no playback controls.
+  The Previous button is disabled until a song has played before the current
+  one.
 - **Edits are coalesced.** Changes within 1 s become one edit, with one
   request in flight per card, which stays far below Discord's rate limits
   during bursts such as several queued songs or repeated button presses.

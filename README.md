@@ -53,7 +53,7 @@
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
-  Its buttons pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+  Its buttons go back a song, pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
 - **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
@@ -78,6 +78,7 @@ Anyone can view the queue and the current song.
 | `playnext`   | `query:<link-or-search>` | Queue a YouTube video's audio ahead of the others   |
 | `pause`      | None                     | Pause playback                                      |
 | `unpause`    | None                     | Resume playback                                     |
+| `previous`   | None                     | Play the previous song again, then the current one  |
 | `skip`       | None                     | Skip the current track                              |
 | `skipto`     | `position:<n>`           | Skip to a queued track, dropping the ones before it |
 | `stop`       | None                     | Stop playback and clear the queue                   |

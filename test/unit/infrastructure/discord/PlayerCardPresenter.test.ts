@@ -85,7 +85,14 @@ describe(PlayerCardPresenter, () => {
 
   function start(id: string, requestedBy = USER): Track {
     const track = makeTrack({ id, requestedBy, title: `Song ${id}` });
-    playback.current = { channelId: 'voice-1', elapsedMs: 0, loop: 'off', paused: false, track };
+    playback.current = {
+      channelId: 'voice-1',
+      elapsedMs: 0,
+      hasPrevious: false,
+      loop: 'off',
+      paused: false,
+      track,
+    };
     presenter.trackStarted(GUILD, track);
     return track;
   }
@@ -277,6 +284,18 @@ describe(PlayerCardPresenter, () => {
 
       expect(contents(channel.messages[1]?.payload)).toContain('skipped “Song aaaaaaaaaaa”');
       expect(contents(channel.messages[2]?.payload)).not.toContain('skipped');
+    });
+
+    it('carries going back over to the card of the previous track', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('bbbbbbbbbbb');
+      await settle();
+
+      presenter.attribute(GUILD, { kind: 'previous', userId: USER }, () => true);
+      start('aaaaaaaaaaa');
+      await settle();
+
+      expect(contents(channel.messages[1]?.payload)).toContain(`<@${USER}> went back a song`);
     });
 
     it('credits who stopped playback at its end', async () => {

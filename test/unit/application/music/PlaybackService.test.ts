@@ -112,6 +112,7 @@ describe(PlaybackService, () => {
     expect(service.pause('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(false);
+    expect(service.previous('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.stop('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.loop('guild-1', 'voice-guild-1', 'track')).toBe(false);
     expect(registry.size).toBe(0);
@@ -207,6 +208,9 @@ describe(PlaybackService, () => {
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(true);
     await flush();
     expect(registry.get('guild-1')?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
+    expect(service.previous('guild-1', 'voice-guild-1')).toBe(true);
+    await flush();
+    expect(registry.get('guild-1')?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
     expect(service.stop('guild-1', 'voice-guild-1')).toBe(true);
     expect(registry.size).toBe(0);
   });
@@ -221,7 +225,15 @@ describe(PlaybackService, () => {
       ['another channel', 'voice-other'],
       ['no channel', undefined],
     ])('refuses controls from %s and changes nothing', (_, channelId) => {
-      for (const control of ['pause', 'resume', 'skip', 'stop', 'shuffle', 'clear'] as const) {
+      for (const control of [
+        'pause',
+        'resume',
+        'skip',
+        'previous',
+        'stop',
+        'shuffle',
+        'clear',
+      ] as const) {
         expect(() => service[control]('guild-1', channelId)).toThrow(NotListeningError);
       }
       expect(() => service.remove('guild-1', channelId, 1)).toThrow(NotListeningError);

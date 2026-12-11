@@ -52,7 +52,7 @@ module-level mutable state. The ports are where the tests substitute fakes.
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
 - **`PlaybackService`** is the use-case API the Discord layer calls: `play`,
-  `pause`, `resume`, `skip`, `stop`, `loop`, the queue edits (`remove`,
+  `pause`, `resume`, `skip`, `previous`, `stop`, `loop`, the queue edits (`remove`,
   `move`, `shuffle`, `clear`, `skipTo`) and the request changes (`withdraw`,
   `swap`), addressed by guild ID, with the
   member's voice channel. Members outside the bot's voice channel are refused. `nowPlaying`
@@ -140,7 +140,7 @@ not leave and rejoin the channel; it leaves once no request remains.
 
 ### Controls
 
-Slash commands and buttons call `PlaybackService.pause/resume/skip/stop` with
+Slash commands and buttons call `PlaybackService.pause/resume/skip/previous/stop` with
 the member's voice channel; members outside the bot's channel are refused.
 These are synchronous state changes, so they never wait behind a slow `play`.
 `skip` aborts the current track's signal. `stop` aborts the player's epoch,
@@ -153,6 +153,15 @@ The queue edits work the same way. Positions count from 1 for the next track,
 as `queue` shows them; a position outside the queue is refused and nothing
 changes. `skipto` drops the tracks ahead of the chosen one, then skips the
 current track. `playnext` is `play` with the track enqueued at the front.
+
+The player remembers the last 20 tracks that played. `previous` puts the
+current track back at the front of the queue, the last remembered one in front
+of it, and skips the current one without looping it back, so the remembered
+track plays and then the interrupted one again. In a queue loop, the
+remembered track is already at the end of the queue, so it moves from there
+instead of being copied. A track that failed, was withdrawn or swapped, or
+plays again at once (a track loop, or the only song of a queue loop) is not
+remembered, and the history is cleared when the player leaves the channel.
 
 `loop` sets the player's loop mode while a track plays. When a track ends, the
 playback loop puts it back before dequeuing the next one: at the front in
@@ -201,7 +210,7 @@ GuildPlayer ─trackStarted→ PlayerCardPresenter   mark the card to be posted,
 GuildPlayer ─playbackChanged→                    edit the card, in ~1 s
 button on the live card
   pause, resume, loop, shuffle → the interaction updates the card in place
-  skip, stop                   → acknowledged; the next card or the end follows
+  skip, previous, stop         → acknowledged; the next card or the end follows
   queue                        → the queue, privately
 button on an older message     → applied, confirmed privately
 GuildPlayer ─playbackEnded→                      edit the card into the session recap

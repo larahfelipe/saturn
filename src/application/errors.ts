@@ -20,6 +20,12 @@ export class NoAudioFormatError extends ExternalServiceError {
   }
 }
 
+export class NoPreviousTrackError extends UserInputError {
+  constructor() {
+    super('No track played before the current one');
+  }
+}
+
 export class NotInVoiceChannelError extends UserInputError {
   constructor() {
     super('The requester is not connected to a voice channel');

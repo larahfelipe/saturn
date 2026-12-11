@@ -80,6 +80,10 @@ export class PlaybackService {
     return this.#registry.acquire(guildId).play({ next, query, requestedBy, voiceChannelId });
   }
 
+  previous(guildId: string, voiceChannelId: string | undefined): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.previous()) ?? false;
+  }
+
   remove(guildId: string, voiceChannelId: string | undefined, position: number): Track {
     return (
       this.#control(guildId, voiceChannelId, (player) => player.remove(position)) ?? emptyQueue()

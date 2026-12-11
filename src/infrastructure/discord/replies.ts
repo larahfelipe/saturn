@@ -26,8 +26,11 @@ const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
   track: '🔂 Looping this song',
 };
 export const CONTROL_FAILED_MESSAGE = 'Command could not be completed (player might be idle)';
-export const CONTROL_MESSAGES: Readonly<Record<'pause' | 'resume' | 'skip' | 'stop', string>> = {
+export const CONTROL_MESSAGES: Readonly<
+  Record<'pause' | 'previous' | 'resume' | 'skip' | 'stop', string>
+> = {
   pause: 'Playback paused ⏸️',
+  previous: 'Went back a song ⏮️',
   resume: 'Playback resumed ▶️',
   skip: 'Song skipped ⏭️',
   stop: 'Playback stopped 🛑',

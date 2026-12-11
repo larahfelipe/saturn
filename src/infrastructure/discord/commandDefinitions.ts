@@ -22,6 +22,7 @@ export type CommandName =
   | 'ping'
   | 'play'
   | 'playnext'
+  | 'previous'
   | 'queue'
   | 'remove'
   | 'shuffle'
@@ -78,6 +79,7 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   define('playnext', 'Queue a YouTube video audio to play next', queryOption),
   define('pause', 'Pause the currently playing song'),
   define('unpause', 'Resume song playback'),
+  define('previous', 'Play the previous song again'),
   define('skip', 'Skip the currently playing song'),
   define('skipto', 'Skip to a song in the queue', (builder) =>
     builder.addIntegerOption(positionOption('position', 'The queue position of the song')),

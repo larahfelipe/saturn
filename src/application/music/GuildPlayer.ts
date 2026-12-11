@@ -4,6 +4,7 @@ import type { PlaybackEvent, PlaybackState } from '../../domain/music/PlaybackSt
 import type { Track } from '../../domain/music/Track.ts';
 import { TrackQueue } from '../../domain/music/TrackQueue.ts';
 import {
+  NoPreviousTrackError,
   NotListeningError,
   NotRequesterError,
   PlaybackCancelledError,
@@ -21,6 +22,7 @@ import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
 export interface NowPlaying {
   readonly channelId: string | undefined;
   readonly elapsedMs: number;
+  readonly hasPrevious: boolean;
   readonly loop: LoopMode;
   readonly paused: boolean;
   readonly track: Track;
@@ -77,6 +79,7 @@ interface QueueEntry extends ResolvedTrack {
 }
 
 export const MAX_QUEUE_LENGTH = 100;
+export const HISTORY_LENGTH = 20;
 export const EMPTY_CHANNEL_TIMEOUT_MS = 30_000;
 /** How long before the current track ends the next one's stream is opened. */
 export const PRELOAD_LEAD_MS = 15_000;
@@ -114,6 +117,10 @@ export interface GuildPlayerOptions {
  *
  * Each request keeps an ID while it is queued or playing, looped or not, so
  * its requester can withdraw it or swap it for another video.
+ *
+ * Tracks that played are remembered, newest last, so `previous` can go back
+ * through them. A failed, withdrawn or replaced track is not remembered, nor
+ * one that plays again at once.
  */
 export class GuildPlayer {
   readonly guildId: string;
@@ -136,6 +143,7 @@ export class GuildPlayer {
     return {
       channelId: this.channelId,
       elapsedMs: this.#session?.elapsedMs ?? 0,
+      hasPrevious: this.#history.length > 0,
       loop: this.#loop,
       paused: state.status === 'paused',
       track: state.current,
@@ -154,9 +162,12 @@ export class GuildPlayer {
   #connection: Promise<AudioSession> | undefined;
   #current: QueueEntry | undefined;
   #disposed = false;
+  /** The current track once taken out: the loop does not put it back, nor the history keep it. */
+  #dropped: QueueEntry | undefined;
   readonly #emptyChannelTimeoutMs: number;
   #emptyChannelTimer: ReturnType<typeof setTimeout> | undefined;
   #epoch = new AbortController();
+  #history: readonly QueueEntry[] = [];
   readonly #logger: Logger;
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
@@ -177,8 +188,6 @@ export class GuildPlayer {
   #target: string | undefined;
   #track: AbortController | undefined;
   readonly #voice: VoiceConnector;
-  /** The current track once withdrawn, which the loop must not put back. */
-  #withdrawn: QueueEntry | undefined;
 
   constructor(options: GuildPlayerOptions) {
     this.guildId = options.guildId;
@@ -250,6 +259,26 @@ export class GuildPlayer {
       this.#pending--;
       if (this.#pending === 0) this.#settle();
     }
+  }
+
+  /**
+   * Plays the track before the current one, then the current one again. A
+   * track the queue loop put back leaves the end of the queue, so going back
+   * through a loop plays nothing twice. False when no track plays.
+   */
+  previous(): boolean {
+    if (!this.#hasTrack()) return false;
+    const entry = this.#history.at(-1);
+    if (entry === undefined) throw new NoPreviousTrackError();
+    this.#history = this.#history.slice(0, -1);
+    const looped = this.#queue.snapshot().indexOf(entry);
+    if (looped !== -1) this.#queue.remove(looped + 1);
+    const current = this.#playing();
+    if (current !== undefined) this.#queue.enqueueNext(current);
+    this.#queue.enqueueNext(entry);
+    if (current === undefined) this.#refreshPreload();
+    else this.#drop(current);
+    return true;
   }
 
   remove(position: number): Track {
@@ -324,6 +353,7 @@ export class GuildPlayer {
     const found = this.#find(requestId, userId);
     const replacement: QueueEntry = { requestId, source: resolved.source, track: resolved.track };
     const previous = found.entry.track;
+    this.#forget(found.entry);
     if (found.position === undefined) {
       this.#queue.enqueueNext(replacement);
       this.#drop(found.entry);
@@ -356,6 +386,7 @@ export class GuildPlayer {
   /** Removes a request from the queue or, while it plays, skips it without looping it back. */
   withdraw(requestId: string, userId: string): Withdrawal {
     const { entry, position } = this.#find(requestId, userId);
+    this.#forget(entry);
     if (position === undefined) {
       this.#drop(entry);
       return { playing: true, track: entry.track };
@@ -422,6 +453,7 @@ export class GuildPlayer {
 
   #disconnect(): void {
     this.#loop = 'off';
+    this.#history = [];
     clearTimeout(this.#emptyChannelTimer);
     this.#emptyChannelTimer = undefined;
     this.#endPreloadWindow();
@@ -433,7 +465,7 @@ export class GuildPlayer {
   }
 
   #drop(entry: QueueEntry): void {
-    this.#withdrawn = entry;
+    this.#dropped = entry;
     this.#track?.abort();
     this.#refreshPreload();
   }
@@ -462,7 +494,7 @@ export class GuildPlayer {
   ): { readonly entry: QueueEntry; readonly position: number | undefined } {
     const queued = this.#queue.snapshot();
     const index = queued.findIndex((entry) => entry.requestId === requestId);
-    const playing = this.#track?.signal.aborted === false ? this.#current : undefined;
+    const playing = this.#playing();
     const entry = index === -1 && playing?.requestId === requestId ? playing : queued[index];
     if (entry === undefined) throw new RequestNotFoundError();
     if (entry.track.requestedBy !== userId) throw new NotRequesterError();
@@ -476,6 +508,10 @@ export class GuildPlayer {
     this.#setState({ type: 'finish' });
     this.#ended('finished');
     this.#notifyIfIdle();
+  }
+
+  #forget(entry: QueueEntry): void {
+    this.#history = this.#history.filter((played) => played !== entry);
   }
 
   #halt(reason: Error, end: PlaybackEndReason): void {
@@ -521,13 +557,6 @@ export class GuildPlayer {
     this.#halt(new PlaybackCancelledError(), 'channel-empty');
   }
 
-  /** Puts `entry` back in the queue as the loop mode asks, unless playback stopped. */
-  #loopBack(entry: QueueEntry, epoch: AbortSignal, skipped: boolean): void {
-    if (epoch.aborted || entry === this.#withdrawn) return;
-    if (this.#loop === 'queue') this.#queue.enqueue(entry);
-    else if (!skipped && this.#loop === 'track') this.#queue.enqueueNext(entry);
-  }
-
   #notify(event: (observer: PlaybackObserver) => void): void {
     if (this.#disposed || this.#observer === undefined) return;
     try {
@@ -571,6 +600,11 @@ export class GuildPlayer {
     return { alternatives, position, requestId, startsInMs, status: 'queued', track };
   }
 
+  /** The current track, unless it is already being skipped. */
+  #playing(): QueueEntry | undefined {
+    return this.#track?.signal.aborted === false ? this.#current : undefined;
+  }
+
   /** Preloads whatever plays next, once the current track is about to end. */
   #refreshPreload(): void {
     const session = this.#session;
@@ -590,6 +624,20 @@ export class GuildPlayer {
     this.#preload = undefined;
   }
 
+  /**
+   * Puts `entry` back in the queue as the loop mode asks, and remembers it
+   * unless it plays again at once. Nothing happens once playback stopped or
+   * the entry was dropped.
+   */
+  #retire(entry: QueueEntry, epoch: AbortSignal, skipped: boolean): void {
+    if (epoch.aborted || entry === this.#dropped) return;
+    if (this.#loop === 'queue') this.#queue.enqueue(entry);
+    else if (!skipped && this.#loop === 'track') this.#queue.enqueueNext(entry);
+    if (this.#queue.peek() !== entry) {
+      this.#history = [...this.#history, entry].slice(-HISTORY_LENGTH);
+    }
+  }
+
   async #runQueue(session: AudioSession, epoch: AbortSignal): Promise<void> {
     while (!epoch.aborted) {
       const entry = this.#queue.dequeue();
@@ -600,7 +648,7 @@ export class GuildPlayer {
       }
 
       this.#setState({ track: entry.track, type: 'start' });
-      this.#withdrawn = undefined;
+      this.#dropped = undefined;
       this.#announced = true;
       this.#notify((observer) => {
         observer.trackStarted(this.guildId, entry.track);
@@ -622,7 +670,7 @@ export class GuildPlayer {
       } finally {
         this.#endPreloadWindow();
       }
-      if (!failed) this.#loopBack(entry, epoch, track.signal.aborted);
+      if (!failed) this.#retire(entry, epoch, track.signal.aborted);
     }
   }
 
@@ -676,7 +724,7 @@ export class GuildPlayer {
 
   /** The track that plays after the current one, counting the one the loop puts back. */
   #upNext(): QueueEntry | undefined {
-    const current = this.#current === this.#withdrawn ? undefined : this.#current;
+    const current = this.#current === this.#dropped ? undefined : this.#current;
     if (current !== undefined && this.#loop === 'track') return current;
     return this.#queue.peek() ?? (this.#loop === 'queue' ? current : undefined);
   }

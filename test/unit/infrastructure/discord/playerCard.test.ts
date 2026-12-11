@@ -71,6 +71,7 @@ function view({
     current: {
       channelId: '223456789012345678',
       elapsedMs: 50_000,
+      hasPrevious: false,
       loop: 'off',
       paused: false,
       track: TRACK,
@@ -99,11 +100,19 @@ describe(playerCard, () => {
       `**Up next** · [Glass Tides](${next.url}), Rick Astley · 3:12\n-# 1 more song · 4:12 queued`,
       '-# Requested by <@100000000000000001>',
     ]);
-    expect(labels(payload)).toEqual(['Pause', 'Skip', 'Stop', 'Loop: Off', 'Shuffle', 'Queue']);
+    expect(labels(payload)).toEqual([
+      'Previous',
+      'Pause',
+      'Skip',
+      'Stop',
+      'Loop: Off',
+      'Shuffle',
+      'Queue',
+    ]);
     expect(
       buttons(payload).map((button) => ('custom_id' in button ? button.custom_id : '')),
     ).toEqual(
-      ['pause', 'skip', 'stop', 'loop', 'shuffle', 'queue'].map(
+      ['previous', 'pause', 'skip', 'stop', 'loop', 'shuffle', 'queue'].map(
         (action) => `player:${action}:${GUILD}`,
       ),
     );
@@ -123,8 +132,8 @@ describe(playerCard, () => {
     expect(texts(payload)).toContain(
       '-# Requested by <@100000000000000001> · paused by <@300000000000000003>',
     );
-    expect(labels(payload)[0]).toBe('Resume');
-    expect(buttons(payload)[0]).toMatchObject({ style: ButtonStyle.Success });
+    expect(labels(payload)[1]).toBe('Resume');
+    expect(buttons(payload)[1]).toMatchObject({ style: ButtonStyle.Success });
     expect(payload.components[0]).toMatchObject({ accent_color: 0xff_b3_19 });
   });
 
@@ -135,10 +144,27 @@ describe(playerCard, () => {
       'Nothing queued · add songs with `/play`\n-# 🔂 Looping this song',
     );
     expect(labels(payload)).toContain('Loop: Song');
-    expect(buttons(payload)[3]).toMatchObject({
+    expect(buttons(payload)[4]).toMatchObject({
       emoji: { name: '🔂' },
       style: ButtonStyle.Success,
     });
+  });
+
+  it('offers to go back only once a song played before', () => {
+    const [first] = buttons(playerCard(view()));
+    const [again] = buttons(playerCard(view({ current: { hasPrevious: true } })));
+
+    expect(first).toMatchObject({ disabled: true, emoji: { name: '⏮️' }, label: 'Previous' });
+    expect(again).toMatchObject({ label: 'Previous' });
+    expect(again).not.toHaveProperty('disabled');
+  });
+
+  it('says who went back a song', () => {
+    const payload = playerCard(view({ note: { kind: 'previous', userId: '300000000000000003' } }));
+
+    expect(texts(payload).at(-1)).toBe(
+      '-# Requested by <@100000000000000001> · <@300000000000000003> went back a song',
+    );
   });
 
   it('shows how long a live stream has played instead of when it ends', () => {
@@ -254,11 +280,8 @@ describe(endedCard, () => {
 });
 
 describe(parsePlayerAction, () => {
-  it('reads the action and guild of a player button', () => {
-    expect(parsePlayerAction(`player:shuffle:${GUILD}`)).toEqual({
-      action: 'shuffle',
-      guildId: GUILD,
-    });
+  it.each(['shuffle', 'previous'] as const)('reads the %s action of a player button', (action) => {
+    expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });
   });
 
   it.each([

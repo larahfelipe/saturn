@@ -2,6 +2,7 @@ import { ButtonStyle, ComponentType, MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  NoPreviousTrackError,
   NotInVoiceChannelError,
   NotListeningError,
   NotRequesterError,
@@ -466,7 +467,7 @@ describe('command handlers', () => {
     });
   });
 
-  describe.each(['pause', 'unpause', 'skip', 'stop'] as const)('%s', (name) => {
+  describe.each(['pause', 'unpause', 'previous', 'skip', 'stop'] as const)('%s', (name) => {
     it('reports an idle player', async () => {
       expect(await handlers[name].execute(context())).toEqual({
         content: 'There is no song playing right now',
@@ -481,6 +482,13 @@ describe('command handlers', () => {
       );
       expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
     });
+  });
+
+  it('refuses to go back before a song ended', async () => {
+    await playAndReply();
+
+    expect(() => handlers.previous.execute(context())).toThrow(NoPreviousTrackError);
+    expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
   });
 
   it('reports an idle player for a loop', async () => {
@@ -504,6 +512,11 @@ describe('command handlers', () => {
     expect(await handlers.skip.execute(context())).toEqual({ content: 'Song skipped ⏭️' });
     await flush();
     expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
+    expect(await handlers.previous.execute(context())).toEqual({
+      content: 'Went back a song ⏮️',
+    });
+    await flush();
+    expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
     expect(await handlers.stop.execute(context())).toEqual({
       content: 'Playback stopped 🛑',
     });
@@ -533,6 +546,7 @@ describe('command handlers', () => {
         '`/playnext` - Queue a YouTube video audio to play next',
         '`/pause` - Pause the currently playing song',
         '`/unpause` - Resume song playback',
+        '`/previous` - Play the previous song again',
         '`/skip` - Skip the currently playing song',
         '`/skipto` - Skip to a song in the queue',
         '`/stop` - Stop playback and clear the queue',
@@ -624,6 +638,20 @@ describe(runControl, () => {
     expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('bbbbbbbbbbb');
     expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
       JSON.stringify(payload).includes('<@77> skipped “Track aaaaaaaaaaa”'),
+    );
+  });
+
+  it('credits going back on the card of the previous track', async () => {
+    runControl({ cards, playback }, { kind: 'skip' }, member);
+    await flushTimers();
+
+    expect(runControl({ cards, playback }, { kind: 'previous' }, member)).toBe(true);
+    await flushTimers();
+
+    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('aaaaaaaaaaa');
+    expect(playback.upcoming(GUILD_ID).map(({ id }) => id)).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
+      JSON.stringify(payload).includes('<@77> went back a song'),
     );
   });
 

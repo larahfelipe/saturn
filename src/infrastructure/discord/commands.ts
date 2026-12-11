@@ -48,7 +48,7 @@ export interface CommandHandler {
 /** A playback change a member can make with a command or a player card button. */
 export type Control =
   | { readonly kind: 'loop'; readonly mode: LoopMode }
-  | { readonly kind: 'pause' | 'resume' | 'shuffle' | 'skip' | 'stop' };
+  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' };
 
 export interface ControlContext {
   readonly guildId: string;
@@ -80,6 +80,7 @@ export function controlMessage(control: Control): string {
       return LOOP_MESSAGES[control.mode];
     }
     case 'pause':
+    case 'previous':
     case 'resume':
     case 'skip':
     case 'stop': {
@@ -197,6 +198,7 @@ export function createCommandHandlers(
     ping: { execute: () => ({ content: 'Pong! 🏓' }) },
     play: play(false),
     playnext: play(true),
+    previous: control({ kind: 'previous' }),
     queue: {
       execute: ({ guildId, integerOption }) =>
         queueReply(bot(), playback, guildId, integerOption('page')),
@@ -250,6 +252,11 @@ export function runControl(
     case 'pause': {
       return cards.attribute(guildId, { kind: 'pause', userId }, () =>
         playback.pause(guildId, voiceChannelId),
+      );
+    }
+    case 'previous': {
+      return cards.attribute(guildId, { kind: 'previous', userId }, () =>
+        playback.previous(guildId, voiceChannelId),
       );
     }
     case 'resume': {

@@ -149,7 +149,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   `You are adding songs too quickly. Please, try again in N seconds`. Go had
   no limit.
 - Each song gets one live player card with its artwork, artist, countdown,
-  queue and six buttons (pause or resume, skip, stop, loop, shuffle, queue),
+  queue and seven buttons (previous, pause or resume, skip, stop, loop,
+  shuffle, queue),
   edited in place and turned into a session recap when playback ends. Go
   replied to every `play` with an embed and four buttons. Queued songs get a
   reply without playback buttons, and old `pause_`, `unpause_`, `skip_` and
@@ -159,8 +160,9 @@ in my voice channel to do that`. Go accepted them from anyone.
   swap in another video. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
-- New commands: `playnext`, `skipto`, `nowplaying`, `queue`, `remove`, `move`,
-  `shuffle`, `clear` and `loop`. Go only had the eight commands above.
+- New commands: `playnext`, `previous`, `skipto`, `nowplaying`, `queue`,
+  `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
+  commands above.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.
 - `saturn_commands_processed_total` exports every command at zero from startup,

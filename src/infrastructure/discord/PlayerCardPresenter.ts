@@ -55,7 +55,7 @@ interface LiveCard {
   ended: EndedCardView | undefined;
   message: CardMessage | undefined;
   note: CardNote | undefined;
-  /** Whether the note stays for the track that starts next, as a skip does. */
+  /** Whether the note stays for the track that starts next, as a skip or previous does. */
   noteCarries: boolean;
   pending: 'edit' | 'post' | undefined;
   readonly recap: { readonly requesters: Set<string>; songs: number; readonly startedAt: number };
@@ -111,7 +111,7 @@ export class PlayerCardPresenter implements PlaybackObserver {
     const card = this.#cards.get(guildId);
     if (card !== undefined && note.kind !== 'stop' && changed(result)) {
       card.note = note;
-      card.noteCarries = note.kind === 'skip';
+      card.noteCarries = note.kind === 'skip' || note.kind === 'previous';
       this.#change(guildId, card);
     }
     return result;

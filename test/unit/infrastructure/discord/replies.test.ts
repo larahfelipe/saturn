@@ -66,6 +66,7 @@ describe('embeds', () => {
       nowPlayingProgressEmbed({
         channelId: undefined,
         elapsedMs: 50_000,
+        hasPrevious: false,
         loop: 'off',
         paused: true,
         track,
@@ -90,7 +91,14 @@ describe('embeds', () => {
     ['queue', '━━━━━●────────────── 0:50 / 3:20 · 🔁 Looping the queue'],
   ] as const)('shows a %s loop under the progress', (loop, text) => {
     const track = makeTrack({ durationMs: 200_000 });
-    const current = { channelId: undefined, elapsedMs: 50_000, loop, paused: false, track };
+    const current = {
+      channelId: undefined,
+      elapsedMs: 50_000,
+      hasPrevious: false,
+      loop,
+      paused: false,
+      track,
+    };
 
     expect(nowPlayingProgressEmbed(current).footer).toEqual({ text });
   });
@@ -144,6 +152,7 @@ describe('queue embed', () => {
   const current: NowPlaying = {
     channelId: 'voice-1',
     elapsedMs: 61_000,
+    hasPrevious: false,
     loop: 'off',
     paused: false,
     track: makeTrack({ durationMs: 213_000, id: 'current0000', requestedBy: '42' }),

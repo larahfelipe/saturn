@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   InvalidTrackUrlError,
   NoAudioFormatError,
+  NoPreviousTrackError,
   NotInVoiceChannelError,
   NotListeningError,
   NotRequesterError,
@@ -757,6 +758,47 @@ describe(InteractionHandler, () => {
       );
     });
 
+    it('acknowledges going back and replaces the card with the previous track', async () => {
+      await handler.handle(press('skip').asInteraction());
+      await flushTimers();
+      const [next] = channel.messages;
+      const interaction = new FakeButtonInteraction(`player:previous:${GUILD_ID}`, {
+        messageId: next?.id ?? '',
+      });
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([{ method: 'deferUpdate' }]);
+      expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('aaaaaaaaaaa');
+      expect(registry.get(GUILD_ID)?.upcoming.map(({ id }) => id)).toEqual([
+        'bbbbbbbbbbb',
+        'ccccccccccc',
+      ]);
+      expect(next?.deleted).toBe(true);
+      expect(channel.messages).toHaveLength(2);
+      expect(JSON.stringify(channel.messages[1]?.payload)).toContain(
+        `<@${USER_ID}> went back a song`,
+      );
+    });
+
+    it('says privately when no song played before', async () => {
+      const interaction = press('previous');
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'There is no previous song to go back to', flags: EPHEMERAL },
+        },
+      ]);
+      expect(logger.contextOf('info', 'command rejected')).toMatchObject({ control: 'previous' });
+      expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('aaaaaaaaaaa');
+      expect(card.edits).toEqual([]);
+    });
+
     it('acknowledges a stop and turns the card into a summary', async () => {
       const interaction = press('stop');
 
@@ -1120,6 +1162,7 @@ describe(userErrorMessage, () => {
     [new QueuePositionError(0), 'The queue is empty'],
     [new QueuePositionError(3), 'There is no song at that position. The queue has 3 songs'],
     [new NotListeningError(), 'You need to be in my voice channel to do that'],
+    [new NoPreviousTrackError(), 'There is no previous song to go back to'],
     [new RateLimitedError(1000), 'You are adding songs too quickly. Please, try again in 1 second'],
     [
       new RateLimitedError(4200),

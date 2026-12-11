@@ -22,7 +22,10 @@ import { formatDuration, formatProgress, formatSpan, markdownLink, trackLink } f
 /** Who last changed playback, shown on the card. */
 export type CardNote =
   | { readonly kind: 'loop'; readonly mode: LoopMode; readonly userId: string }
-  | { readonly kind: 'pause' | 'resume' | 'shuffle' | 'stop'; readonly userId: string }
+  | {
+      readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'stop';
+      readonly userId: string;
+    }
   | { readonly kind: 'skip'; readonly track: Track; readonly userId: string };
 
 export interface CardPayload {
@@ -38,7 +41,8 @@ export interface EndedCardView {
   readonly recap: SessionRecap | undefined;
 }
 
-export type PlayerAction = 'loop' | 'pause' | 'queue' | 'resume' | 'shuffle' | 'skip' | 'stop';
+export type PlayerAction =
+  'loop' | 'pause' | 'previous' | 'queue' | 'resume' | 'shuffle' | 'skip' | 'stop';
 
 export interface PlayerCardView {
   readonly current: NowPlaying;
@@ -60,6 +64,7 @@ const ACCENTS = { ended: 0x80_84_8e, paused: 0xff_b3_19, playing: 0x1e_d7_60 } a
 const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
   'loop',
   'pause',
+  'previous',
   'queue',
   'resume',
   'shuffle',
@@ -148,6 +153,7 @@ export function playerCard(view: PlayerCardView): CardPayload {
     text(queueText(view.upcoming, current.loop)),
     text(`-# ${view.note === undefined ? requested : `${requested} · ${noteText(view.note)}`}`),
     row([
+      button(guildId, 'previous', '⏮️', 'Previous', ButtonStyle.Secondary, !current.hasPrevious),
       paused
         ? button(guildId, 'resume', '▶️', 'Resume', ButtonStyle.Success)
         : button(guildId, 'pause', '⏸️', 'Pause', ButtonStyle.Secondary),
@@ -178,9 +184,11 @@ function button(
   emoji: string,
   label: string,
   style: ButtonStyle.Danger | ButtonStyle.Primary | ButtonStyle.Secondary | ButtonStyle.Success,
+  disabled = false,
 ): APIButtonComponent {
   return {
     custom_id: playerCustomId(action, guildId),
+    ...(disabled && { disabled }),
     emoji: { name: emoji },
     label,
     style,
@@ -236,6 +244,9 @@ function noteText(note: CardNote): string {
     }
     case 'pause': {
       return `paused by ${user}`;
+    }
+    case 'previous': {
+      return `${user} went back a song`;
     }
     case 'resume': {
       return `resumed by ${user}`;
