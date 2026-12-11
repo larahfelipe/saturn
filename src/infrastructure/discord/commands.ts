@@ -1,5 +1,6 @@
-import type { APIEmbed } from 'discord.js';
+import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
 
+import type { Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
@@ -21,6 +22,7 @@ import {
   trackLink,
 } from './replies.ts';
 import type { BotProfile } from './replies.ts';
+import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';
 
 export interface CommandContext {
   /** The text channel the command was used in. */
@@ -65,9 +67,11 @@ export interface Reply {
    * fallback for when Discord rejects the card.
    */
   readonly card?: CardClaim;
+  readonly components?: readonly APIActionRowComponent<APIComponentInMessageActionRow>[];
   readonly content?: string;
   readonly embeds?: readonly APIEmbed[];
   readonly ephemeral?: boolean;
+  readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
 }
 
 export function controlMessage(control: Control): string {
@@ -122,12 +126,25 @@ export function createCommandHandlers(
         voiceChannelId,
       });
       if (channelId !== undefined) cards.useChannel(guildId, channelId);
+      const { alternatives, requestId } = result;
+      const options = alternatives.map((alternative) => alternativeOption(alternative));
       if (result.status === 'queued') {
-        return { embeds: [queuedEmbed(result.track, result.position)] };
+        return {
+          components: requestRows({ guildId, options, requestId, undo: true }),
+          embeds: [queuedEmbed(result.track, result.position, result.startsInMs)],
+        };
       }
-      const embeds = [nowPlayingEmbed(result.track)];
       const card = cards.claim(guildId);
-      return card === undefined ? { embeds } : { card, embeds };
+      const followUp: Reply = {
+        components: requestRows({ guildId, options, requestId, undo: false }),
+        content: SWAP_PROMPT,
+        ephemeral: true,
+      };
+      return {
+        ...(card !== undefined && { card }),
+        embeds: [nowPlayingEmbed(result.track)],
+        ...(options.length > 0 && { followUp }),
+      };
     },
   });
 
@@ -260,4 +277,21 @@ export function runControl(
       );
     }
   }
+}
+
+/** Withdraws a request for its requester, credited on the player card when it was playing. */
+export function withdrawRequest(
+  { cards, playback }: ControlDependencies,
+  requestId: string,
+  { guildId, userId, voiceChannelId }: ControlContext,
+): Withdrawal {
+  const withdraw = (): Withdrawal => playback.withdraw(guildId, voiceChannelId, requestId, userId);
+  const track = playback.nowPlaying(guildId)?.track;
+  if (track === undefined) return withdraw();
+  return cards.attribute(
+    guildId,
+    { kind: 'skip', track, userId },
+    withdraw,
+    ({ playing }) => playing,
+  );
 }

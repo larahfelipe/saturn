@@ -1,8 +1,20 @@
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { NotInVoiceChannelError, QueuePositionError, RateLimitedError } from '../errors.ts';
+import {
+  NotInVoiceChannelError,
+  QueuePositionError,
+  RateLimitedError,
+  RequestNotFoundError,
+} from '../errors.ts';
 import { RateLimiter } from '../RateLimiter.ts';
-import type { GuildPlayer, NowPlaying, PlayResult } from './GuildPlayer.ts';
+import type {
+  GuildPlayer,
+  NowPlaying,
+  PlayResult,
+  SwapRequest,
+  SwapResult,
+  Withdrawal,
+} from './GuildPlayer.ts';
 import type { PlayerRegistry } from './PlayerRegistry.ts';
 
 export interface ListenerUpdate {
@@ -23,6 +35,10 @@ export const PLAY_RATE_LIMIT = { limit: 5, windowMs: 10_000 } as const;
 
 export interface PlaybackServiceOptions {
   readonly playLimiter?: RateLimiter;
+}
+
+export interface SwapCommand extends SwapRequest {
+  readonly guildId: string;
 }
 
 export class PlaybackService {
@@ -92,12 +108,36 @@ export class PlaybackService {
     return this.#control(guildId, voiceChannelId, (player) => player.stop()) ?? false;
   }
 
+  /** Counts as a play request for the rate limit, since it looks a video up. */
+  async swap(command: SwapCommand): Promise<SwapResult> {
+    const { guildId, ...request } = command;
+    const player = this.#registry.get(guildId);
+    if (player === undefined) throw new RequestNotFoundError();
+    player.assertListener(request.voiceChannelId);
+    const limit = this.#playLimiter.tryAcquire(request.userId);
+    if (!limit.allowed) throw new RateLimitedError(limit.retryAfterMs);
+    return player.swap(request);
+  }
+
   upcoming(guildId: string): readonly Track[] {
     return this.#registry.get(guildId)?.upcoming ?? [];
   }
 
   updateListeners(update: ListenerUpdate): void {
     this.#registry.get(update.guildId)?.updateListeners(update.channelId, update.listeners);
+  }
+
+  withdraw(
+    guildId: string,
+    voiceChannelId: string | undefined,
+    requestId: string,
+    userId: string,
+  ): Withdrawal {
+    const withdrawal = this.#control(guildId, voiceChannelId, (player) =>
+      player.withdraw(requestId, userId),
+    );
+    if (withdrawal === undefined) throw new RequestNotFoundError();
+    return withdrawal;
   }
 
   #control<T>(

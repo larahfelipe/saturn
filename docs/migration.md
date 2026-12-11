@@ -152,8 +152,11 @@ in my voice channel to do that`. Go accepted them from anyone.
   queue and six buttons (pause or resume, skip, stop, loop, shuffle, queue),
   edited in place and turned into a session recap when playback ends. Go
   replied to every `play` with an embed and four buttons. Queued songs get a
-  reply without buttons, and old `pause_`, `unpause_`, `skip_` and `stop_`
-  buttons keep working.
+  reply without playback buttons, and old `pause_`, `unpause_`, `skip_` and
+  `stop_` buttons keep working.
+- A queued song's reply says roughly when it starts and has Undo for the member
+  who added it. A search's reply lists its other results, so that member can
+  swap in another video. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
 - New commands: `playnext`, `skipto`, `nowplaying`, `queue`, `remove`, `move`,

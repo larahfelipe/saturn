@@ -1,9 +1,10 @@
-import { MessageFlags } from 'discord.js';
+import { ButtonStyle, ComponentType, MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   NotInVoiceChannelError,
   NotListeningError,
+  NotRequesterError,
   QueuePositionError,
 } from '../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
@@ -12,6 +13,7 @@ import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/comm
 import {
   createCommandHandlers,
   runControl,
+  withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
 import type { CommandContext, Reply } from '../../../../src/infrastructure/discord/commands.ts';
 import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
@@ -28,10 +30,19 @@ import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions
 const GUILD_ID = '123456789012345678';
 const TEXT_CHANNEL_ID = '400000000000000001';
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
+const ALTERNATIVES = [
+  { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
+  { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
+];
 
 interface ContextOverrides extends Partial<CommandContext> {
   readonly integers?: Readonly<Record<string, number>>;
   readonly query?: string;
+}
+
+function anyRequestId(action: 'swap' | 'undo'): string {
+  const pattern = new RegExp(String.raw`^request:${action}:${GUILD_ID}:[\da-f-]{36}$`);
+  return expect.stringMatching(pattern) as string;
 }
 
 function contents(reply: Reply): string {
@@ -54,6 +65,7 @@ function context(overrides: ContextOverrides = {}): CommandContext {
 describe('command handlers', () => {
   let channel: FakeCardChannel;
   let cards: PlayerCardPresenter;
+  let resolver: FakeResolver;
   let voice: FakeVoiceConnector;
   let registry: PlayerRegistry;
   let playback: PlaybackService;
@@ -70,11 +82,12 @@ describe('command handlers', () => {
       },
       updateDelayMs: 0,
     });
+    resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
     registry = new PlayerRegistry({
       logger: new RecordingLogger(),
       observer: cards,
-      resolver: new FakeResolver(),
+      resolver,
       voice,
     });
     playback = new PlaybackService(registry);
@@ -140,19 +153,77 @@ describe('command handlers', () => {
       expect(cards.isLive(GUILD_ID, 'message-1')).toBe(true);
     });
 
-    it('reports the queue position without controls when a track is already playing', async () => {
+    it('reports the queue position, when the song starts and Undo while a track plays', async () => {
       await playAndReply();
 
       const reply = await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
       expect(reply.card).toBeUndefined();
+      expect(reply.followUp).toBeUndefined();
       expect(reply.embeds).toEqual([
         expect.objectContaining({
           author: { name: 'Queued' },
-          description: 'Added to the queue by <@42> at position 1',
+          description: 'Added to the queue by <@42> at position 1\nStarts in about 4 minutes',
           title: 'Track bbbbbbbbbbb',
         }),
       ]);
+      expect(reply.components).toEqual([
+        {
+          components: [
+            expect.objectContaining({
+              custom_id: anyRequestId('undo'),
+              label: 'Undo',
+              style: ButtonStyle.Secondary,
+            }),
+          ],
+          type: ComponentType.ActionRow,
+        },
+      ]);
+    });
+
+    it('offers the other results of a search on the queued reply', async () => {
+      await playAndReply();
+      resolver.alternatives = ALTERNATIVES;
+
+      const reply = await handlers.play.execute(context({ query: 'never gonna' }));
+
+      const [picker, undo] = reply.components ?? [];
+      expect(picker?.components).toEqual([
+        expect.objectContaining({
+          custom_id: anyRequestId('swap'),
+          options: [
+            { description: 'Rick Astley · 1:01', label: 'Other', value: trackUrl('zzzzzzzzzzz') },
+            { description: 'Live', label: 'Live one', value: trackUrl('yyyyyyyyyyy') },
+          ],
+          type: ComponentType.StringSelect,
+        }),
+      ]);
+      expect(undo?.components).toEqual([expect.objectContaining({ label: 'Undo' })]);
+    });
+
+    it('offers the other results privately after the card of a search that started', async () => {
+      resolver.alternatives = ALTERNATIVES;
+
+      const reply = await handlers.play.execute(context({ query: 'never gonna' }));
+
+      expect(reply.card).toBeDefined();
+      expect(reply.followUp).toEqual({
+        components: [
+          {
+            components: [expect.objectContaining({ type: ComponentType.StringSelect })],
+            type: ComponentType.ActionRow,
+          },
+        ],
+        content: 'Not the song you wanted? Pick another result.',
+        ephemeral: true,
+      });
+    });
+
+    it('follows a link that started without anything else', async () => {
+      const reply = await handlers.play.execute(context());
+
+      expect(reply.followUp).toBeUndefined();
+      expect(reply.components).toBeUndefined();
     });
 
     it('rejects a missing URL without touching playback', async () => {
@@ -180,8 +251,11 @@ describe('command handlers', () => {
       const reply = await handlers.playnext.execute(context({ query: trackUrl('ccccccccccc') }));
 
       expect(reply).toEqual({
+        components: [expect.objectContaining({ type: ComponentType.ActionRow })],
         embeds: [
-          expect.objectContaining({ description: 'Added to the queue by <@42> at position 1' }),
+          expect.objectContaining({
+            description: 'Added to the queue by <@42> at position 1\nStarts in about 4 minutes',
+          }),
         ],
       });
       expect(upcomingIds()).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
@@ -565,6 +639,85 @@ describe(runControl, () => {
     const elsewhere = { ...member, guildId: '111111111111111111' };
 
     expect(runControl({ cards, playback }, { kind: 'stop' }, elsewhere)).toBe(false);
+    await flushTimers();
+
+    expect(card.edits).toEqual([]);
+    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('aaaaaaaaaaa');
+  });
+});
+
+describe(withdrawRequest, () => {
+  const requester = { guildId: GUILD_ID, userId: '42', voiceChannelId: 'voice-1' };
+  let cards: PlayerCardPresenter;
+  let playback: PlaybackService;
+  let card: FakeCardMessage;
+  let requestIds: string[];
+
+  beforeEach(async () => {
+    cards = new PlayerCardPresenter({
+      channels: () => new FakeCardChannel(),
+      logger: new RecordingLogger(),
+      playback: {
+        nowPlaying: (guildId) => playback.nowPlaying(guildId),
+        upcoming: (guildId) => playback.upcoming(guildId),
+      },
+      updateDelayMs: 0,
+    });
+    playback = new PlaybackService(
+      new PlayerRegistry({
+        logger: new RecordingLogger(),
+        observer: cards,
+        resolver: new FakeResolver(),
+        voice: new FakeVoiceConnector(),
+      }),
+    );
+    requestIds = [];
+    for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb']) {
+      const result = await playback.play({
+        guildId: GUILD_ID,
+        query: trackUrl(id),
+        requestedBy: '42',
+        voiceChannelId: 'voice-1',
+      });
+      requestIds.push(result.requestId);
+    }
+    card = new FakeCardMessage('card');
+    cards.claim(GUILD_ID)?.settle(card);
+    await flushTimers();
+    card.edits.length = 0;
+  });
+
+  afterEach(() => {
+    cards.dispose();
+  });
+
+  it('removes a queued request without a note on the card', async () => {
+    const withdrawal = withdrawRequest({ cards, playback }, requestIds[1] ?? '', requester);
+    await flushTimers();
+
+    expect(withdrawal).toMatchObject({ playing: false, track: { id: 'bbbbbbbbbbb' } });
+    expect(playback.upcoming(GUILD_ID)).toEqual([]);
+    expect(card.edits).toHaveLength(1);
+    expect(JSON.stringify(card.edits[0])).not.toContain('skipped');
+  });
+
+  it('credits the requester for skipping a request that was playing', async () => {
+    const withdrawal = withdrawRequest({ cards, playback }, requestIds[0] ?? '', requester);
+    await flushTimers();
+
+    expect(withdrawal).toMatchObject({ playing: true, track: { id: 'aaaaaaaaaaa' } });
+    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('bbbbbbbbbbb');
+    expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
+      JSON.stringify(payload).includes('<@42> skipped “Track aaaaaaaaaaa”'),
+    );
+  });
+
+  it('refuses anyone else and changes nothing', async () => {
+    const someone = { ...requester, userId: '77' };
+
+    expect(() => withdrawRequest({ cards, playback }, requestIds[0] ?? '', someone)).toThrow(
+      NotRequesterError,
+    );
     await flushTimers();
 
     expect(card.edits).toEqual([]);

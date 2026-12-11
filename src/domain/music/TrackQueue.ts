@@ -43,6 +43,13 @@ export class TrackQueue<T> {
     return this.#items.splice(position - 1, 1)[0];
   }
 
+  replace(position: number, item: T): T | undefined {
+    if (!this.#has(position)) return undefined;
+    const replaced = this.#items[position - 1];
+    this.#items[position - 1] = item;
+    return replaced;
+  }
+
   /** Sorts by a random key per item, so every order is equally likely. */
   shuffle(random: () => number = Math.random): void {
     const shuffled = this.#items

@@ -52,13 +52,15 @@ module-level mutable state. The ports are where the tests substitute fakes.
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
 - **`PlaybackService`** is the use-case API the Discord layer calls: `play`,
-  `pause`, `resume`, `skip`, `stop`, `loop` and the queue edits (`remove`,
-  `move`, `shuffle`, `clear`, `skipTo`), addressed by guild ID, with the
+  `pause`, `resume`, `skip`, `stop`, `loop`, the queue edits (`remove`,
+  `move`, `shuffle`, `clear`, `skipTo`) and the request changes (`withdraw`,
+  `swap`), addressed by guild ID, with the
   member's voice channel. Members outside the bot's voice channel are refused. `nowPlaying`
   and `upcoming` read the queue for anyone, and `updateListeners` receives
   listener counts.
 - **`YouTubeTrackResolver`** reads a YouTube link, or searches YouTube for any
-  other query and takes the first video that is not an upcoming premiere. It
+  other query and takes the first video that is not an upcoming premiere,
+  keeping the other playable results as alternatives. It
   fetches metadata, picks an audio
   format and returns a `Track` plus an `AudioSource` whose stream is opened
   only shortly before the track starts. It throws for an invalid URL before any request,
@@ -71,9 +73,10 @@ module-level mutable state. The ports are where the tests substitute fakes.
   Ogg/Opus → `@discordjs/voice` audio player. It can hold one more track
   preloaded, already streaming and encoded, for the next `play`. It owns the
   voice connection and recovers it from transient disconnects.
-- **`InteractionHandler`** routes slash commands and playback buttons to
-  handlers, acknowledges each interaction exactly once, maps errors to replies
-  and counts commands. Deferred commands of a guild run in arrival order.
+- **`InteractionHandler`** routes slash commands, playback buttons and the
+  request components (Undo, the result picker) to handlers, acknowledges each
+  interaction exactly once, maps errors to replies and counts commands.
+  Deferred commands of a guild run in arrival order.
 - **`PlayerCardPresenter`** is the `PlaybackObserver`. It keeps one live player
   card per guild (rendered by `playerCard`) and posts, edits, replaces and
   ends it. See [player card](#player-card).
@@ -110,7 +113,9 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
       5. TrackQueue.enqueue → position
       6. start the playback loop if nothing is playing
       once the last request failed, leave the channel or free the reservation
-  ← the player card when the song started, or a "Queued at position n" embed
+  ← the player card when the song started, and for a search a private picker of
+    its other results; or a "Queued at position n" embed with when the song
+    starts, the picker and Undo
 ```
 
 ### Playback loop
@@ -155,6 +160,37 @@ playback loop puts it back before dequeuing the next one: at the front in
 or not. A failed track is never put back, a stop puts nothing back, and the
 mode returns to `off` when the player leaves the channel. The preload follows
 the mode, so a looped song is preloaded like any next song.
+
+### Requests
+
+Each `play` gets a request ID, a random UUID, that stays with its queue entry
+while it is queued or playing, looped back or not. The queued reply carries an
+Undo button, `request:undo:<guildId>:<requestId>`, and for a search a select
+menu, `request:swap:<guildId>:<requestId>`, offering the other results the
+search already fetched. When the song started at once, the picker comes in a
+private follow-up after the card.
+
+```text
+Undo   → PlaybackService.withdraw   remove the request from the queue, or skip
+                                    it while it plays; the loop does not put it
+                                    back. The reply becomes a confirmation.
+pick   → defer the update
+       → PlaybackService.swap       look the picked video up (counts as a play
+                                    request), then replace the request in its
+                                    place in the queue, or play the video at
+                                    once instead of it, which is not put back
+       ← the reply, for the new video; the picker offers the replaced one back
+```
+
+Only the member who made the request can change it, and only from the bot's
+voice channel. A request that finished, was removed or was stopped replies
+`That song is no longer in the queue`, as does a swap whose request goes while
+the video is looked up. The handler acts only on a value the message's own
+select menu offered and on IDs naming the interaction's guild.
+
+The queued reply says when the song starts: what remains of the current song
+plus the songs ahead of it. It is left out behind a live stream, while paused
+and while the current song loops.
 
 ### Player card
 

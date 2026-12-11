@@ -1,4 +1,5 @@
-import { MessageFlags } from 'discord.js';
+import { ComponentType, MessageFlags } from 'discord.js';
+import type { APISelectMenuOption } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -6,11 +7,13 @@ import {
   NoAudioFormatError,
   NotInVoiceChannelError,
   NotListeningError,
+  NotRequesterError,
   PlaybackCancelledError,
   PlayerUnavailableError,
   QueueFullError,
   QueuePositionError,
   RateLimitedError,
+  RequestNotFoundError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
@@ -43,6 +46,7 @@ import {
   FakeCardMessage,
   FakeCommandInteraction,
   FakeOtherInteraction,
+  FakeSelectInteraction,
   GUILD_ID,
   OTHER_GUILD_ID,
   TEXT_CHANNEL_ID,
@@ -54,9 +58,39 @@ import type { ButtonInteractionOptions, ResponseCall } from '../../../fixtures/i
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const EPHEMERAL = MessageFlags.Ephemeral;
 const COMPONENTS_V2 = MessageFlags.IsComponentsV2;
+const ALTERNATIVES = [
+  { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
+  { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
+];
+const OTHER_USER_ID = '100000000000000002';
+
+interface SentComponent {
+  readonly custom_id: string;
+  readonly options?: readonly APISelectMenuOption[];
+  readonly type: ComponentType;
+}
+
+function componentOf(response: ResponseCall | undefined, type: ComponentType): SentComponent {
+  const { components = [] } =
+    response !== undefined && 'options' in response
+      ? (response.options as { components?: readonly { components: SentComponent[] }[] })
+      : {};
+  const found = components.flatMap((row) => row.components).find((item) => item.type === type);
+  if (found === undefined) throw new Error(`no component of type ${type}`);
+  return found;
+}
 
 function optionsOf(response: ResponseCall | undefined): string {
   return response !== undefined && 'options' in response ? JSON.stringify(response.options) : '';
+}
+
+function pick(
+  from: ResponseCall | undefined,
+  value: string,
+  ephemeral = false,
+): FakeSelectInteraction {
+  const { custom_id: customId, options = [] } = componentOf(from, ComponentType.StringSelect);
+  return new FakeSelectInteraction(customId, [value], { ephemeral, options });
 }
 
 function playInteraction(id = 'aaaaaaaaaaa', guildId = GUILD_ID): FakeCommandInteraction {
@@ -117,6 +151,10 @@ describe(InteractionHandler, () => {
   afterEach(() => {
     cards.dispose();
   });
+
+  function upcomingIds(): string[] {
+    return registry.get(GUILD_ID)?.upcoming.map(({ id }) => id) ?? [];
+  }
 
   describe('slash commands', () => {
     it('defers play, then turns the reply into the player card', async () => {
@@ -498,6 +536,22 @@ describe(InteractionHandler, () => {
       });
     });
 
+    it('sends no follow-up once the reply failed', async () => {
+      resolver.alternatives = ALTERNATIVES;
+      const search = new FakeCommandInteraction('play', { options: { query: 'never gonna' } });
+      const { promise: acknowledged, resolve: acknowledge } = Promise.withResolvers<undefined>();
+      search.acknowledgement = acknowledged;
+
+      const handled = handler.handle(search.asInteraction());
+      search.failResponsesWith = new Error('Unknown interaction');
+      acknowledge(undefined);
+      await handled;
+
+      expect(search.responses).toEqual([{ method: 'deferReply' }]);
+      expect(logger.at('error')).toHaveLength(1);
+      expect(logger.contextOf('error', 'failed to respond to interaction')).toBeDefined();
+    });
+
     it('does not resolve the track when the interaction cannot be deferred', async () => {
       const interaction = playInteraction();
       interaction.failResponsesWith = new Error('Unknown interaction');
@@ -795,6 +849,229 @@ describe(InteractionHandler, () => {
     });
   });
 
+  describe('request replies', () => {
+    let queued: FakeCommandInteraction;
+
+    beforeEach(async () => {
+      await handler.handle(playInteraction('aaaaaaaaaaa').asInteraction());
+      resolver.alternatives = ALTERNATIVES;
+      queued = new FakeCommandInteraction('play', { options: { query: 'never gonna' } });
+      await handler.handle(queued.asInteraction());
+      resolver.alternatives = undefined;
+      await flushTimers();
+    });
+
+    function undo(userId = USER_ID): FakeButtonInteraction {
+      const { custom_id: customId } = componentOf(queued.responses[1], ComponentType.Button);
+      return new FakeButtonInteraction(customId, { messageId: 'reply-message', userId });
+    }
+
+    it('lets the requester undo a queued song', async () => {
+      const interaction = undo();
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'update',
+          options: {
+            components: [],
+            embeds: [
+              expect.objectContaining({
+                description: `<@${USER_ID}> removed [Track unknown](${trackUrl('unknown')}) from the queue`,
+              }),
+            ],
+          },
+        },
+      ]);
+      expect(upcomingIds()).toEqual([]);
+    });
+
+    it('refuses Undo from anyone else, and once the song is gone', async () => {
+      const outsider = undo(OTHER_USER_ID);
+      await handler.handle(outsider.asInteraction());
+      await handler.handle(undo().asInteraction());
+      const late = undo();
+
+      await handler.handle(late.asInteraction());
+
+      expect(outsider.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            content: 'Only the member who added this song can change it',
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+      expect(late.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'That song is no longer in the queue', flags: EPHEMERAL },
+        },
+      ]);
+      expect(logger.contextOf('info', 'command rejected')).toMatchObject({ control: 'undo' });
+    });
+
+    it('swaps the queued song for another result, offering the replaced one back', async () => {
+      const interaction = pick(queued.responses[1], trackUrl('zzzzzzzzzzz'));
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferUpdate' },
+        {
+          method: 'editReply',
+          options: {
+            components: [
+              expect.objectContaining({ type: ComponentType.ActionRow }),
+              expect.objectContaining({ type: ComponentType.ActionRow }),
+            ],
+            embeds: [
+              expect.objectContaining({
+                author: { name: 'Queued' },
+                description:
+                  'Added to the queue by <@100000000000000001> at position 1\nStarts in about 4 minutes',
+                title: 'Track zzzzzzzzzzz',
+              }),
+            ],
+          },
+        },
+      ]);
+      const offered = componentOf(interaction.responses[1], ComponentType.StringSelect).options;
+      expect(offered?.map(({ value }) => value)).toEqual([
+        trackUrl('unknown'),
+        trackUrl('yyyyyyyyyyy'),
+      ]);
+      expect(componentOf(interaction.responses[1], ComponentType.Button).custom_id).toBe(
+        componentOf(queued.responses[1], ComponentType.Button).custom_id,
+      );
+      expect(upcomingIds()).toEqual(['zzzzzzzzzzz']);
+      expect(resolver.calls.at(-1)?.request).toEqual({
+        query: trackUrl('zzzzzzzzzzz'),
+        requestedBy: USER_ID,
+      });
+    });
+
+    it('reports privately a swap it could not make', async () => {
+      resolver.failWith = new TrackUnavailableError('PRIVATE');
+      const failed = pick(queued.responses[1], trackUrl('zzzzzzzzzzz'));
+      await handler.handle(failed.asInteraction());
+      resolver.failWith = undefined;
+      const outsider = new FakeSelectInteraction(failed.customId, [trackUrl('zzzzzzzzzzz')], {
+        options: failed.component.options,
+        userId: OTHER_USER_ID,
+      });
+
+      await handler.handle(outsider.asInteraction());
+
+      expect(failed.responses).toEqual([
+        { method: 'deferUpdate' },
+        {
+          method: 'followUp',
+          options: {
+            embeds: [
+              expect.objectContaining({
+                description:
+                  'Something went wrong while searching your song. Please, try again later',
+              }),
+            ],
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+      expect(optionsOf(outsider.responses[1])).toContain(
+        'Only the member who added this song can change it',
+      );
+      expect(upcomingIds()).toEqual(['unknown']);
+    });
+
+    it('rejects request components used in another server', async () => {
+      const undoId = componentOf(queued.responses[1], ComponentType.Button).custom_id;
+      const picker = componentOf(queued.responses[1], ComponentType.StringSelect);
+      const press = new FakeButtonInteraction(undoId, { guildId: OTHER_GUILD_ID });
+      const picked = new FakeSelectInteraction(picker.custom_id, [trackUrl('zzzzzzzzzzz')], {
+        guildId: OTHER_GUILD_ID,
+        options: picker.options ?? [],
+      });
+
+      await handler.handle(press.asInteraction());
+      await handler.handle(picked.asInteraction());
+
+      for (const interaction of [press, picked]) {
+        expect(interaction.responses).toEqual([
+          {
+            method: 'reply',
+            options: {
+              content: 'Command could not be completed (player might be idle)',
+              flags: EPHEMERAL,
+            },
+          },
+        ]);
+      }
+      expect(upcomingIds()).toEqual(['unknown']);
+    });
+
+    it('rejects a pick the picker did not offer, before any lookup', async () => {
+      const lookups = resolver.calls.length;
+      const interaction = pick(queued.responses[1], 'https://example.com/elsewhere');
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            content: 'Command could not be completed (player might be idle)',
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+      expect(resolver.calls).toHaveLength(lookups);
+      expect(logger.contextOf('warn', 'rejected request change')).toBeDefined();
+    });
+
+    it('offers the other results privately after the card of a search that started', async () => {
+      await handler.handle(new FakeButtonInteraction(`player:stop:${GUILD_ID}`).asInteraction());
+      resolver.alternatives = ALTERNATIVES;
+      const search = new FakeCommandInteraction('play', { options: { query: 'never gonna' } });
+
+      await handler.handle(search.asInteraction());
+      await flushTimers();
+
+      expect(search.responses.map(({ method }) => method)).toEqual([
+        'deferReply',
+        'editReply',
+        'followUp',
+      ]);
+      expect(search.responses[2]).toEqual({
+        method: 'followUp',
+        options: {
+          components: [expect.objectContaining({ type: ComponentType.ActionRow })],
+          content: 'Not the song you wanted? Pick another result.',
+          flags: EPHEMERAL,
+        },
+      });
+
+      const interaction = pick(search.responses[2], trackUrl('zzzzzzzzzzz'), true);
+      await handler.handle(interaction.asInteraction());
+      await flush();
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferUpdate' },
+        {
+          method: 'editReply',
+          options: {
+            components: [expect.objectContaining({ type: ComponentType.ActionRow })],
+            content: `Swapped for [Track zzzzzzzzzzz](${trackUrl('zzzzzzzzzzz')})`,
+          },
+        },
+      ]);
+      expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('zzzzzzzzzzz');
+      expect(upcomingIds()).toEqual([]);
+    });
+  });
+
   it('ignores interactions it does not route', async () => {
     const interaction = new FakeOtherInteraction();
 
@@ -850,6 +1127,8 @@ describe(userErrorMessage, () => {
     ],
     [new PlaybackCancelledError(), 'Playback was stopped before your song could be added'],
     [new PlayerUnavailableError(), 'Saturn is shutting down. Please, try again later'],
+    [new RequestNotFoundError(), 'That song is no longer in the queue'],
+    [new NotRequesterError(), 'Only the member who added this song can change it'],
     [new Error('boom'), undefined],
     ['not an error', undefined],
   ])('maps %o', (error, message) => {

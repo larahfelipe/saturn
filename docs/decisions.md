@@ -163,7 +163,7 @@ structurally:
 - **One live card per guild.** It is posted when a song starts, in the
   channel of the latest `play`, and the previous one is deleted, so the channel
   does not fill with stale controls. The first song's card is the `play` reply
-  itself. Queued songs get a compact reply without controls.
+  itself. Queued songs get a compact reply with Undo but no playback controls.
 - **Edits are coalesced.** Changes within 1 s become one edit, with one
   request in flight per card, which stays far below Discord's rate limits
   during bursts such as several queued songs or repeated button presses.
@@ -179,6 +179,25 @@ structurally:
   mentions only name members. Titles and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and
   playback goes on. It never retries in a loop.
+
+## Requests
+
+- **IDs, not positions.** Undo and the picker name a request by an ID the
+  player gives each `play`, since positions shift as songs play, move or go.
+  The ID stays with the song while it is queued, playing or looped back, so
+  the reply keeps working until the song is gone for good.
+- **Only the requester.** The reply is public, so anyone can press its
+  components; the player refuses anyone but the member who made the request,
+  and only listeners, as for every control.
+- **No extra YouTube requests.** The picker offers the other results of the
+  search that found the song (up to four), and the start estimate adds up
+  durations already known. The picked video is looked up like any `play`, and
+  counts against the same rate limit.
+- **A wrong song is not looped back.** Undo of a playing song and a swap skip
+  it without the loop putting it back, since the member said it was not wanted.
+- **The estimate is rough and fixed.** It is rounded to minutes and not
+  updated, and it is left out when it cannot hold: behind a live stream, while
+  paused, or while the current song loops.
 
 ## Resource management
 

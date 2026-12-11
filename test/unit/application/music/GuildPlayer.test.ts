@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   InvalidTrackUrlError,
   NotListeningError,
+  NotRequesterError,
   PlaybackCancelledError,
   PlayerUnavailableError,
   QueueFullError,
   QueuePositionError,
+  RequestNotFoundError,
   TrackUnavailableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
@@ -88,6 +90,23 @@ describe(GuildPlayer, () => {
   async function playAll(...ids: string[]): Promise<void> {
     for (const id of ids) await player.play(request(id));
     await flush();
+  }
+
+  async function requestTrack(id: string, durationMs?: number): Promise<string> {
+    resolver.durationMs = durationMs;
+    const result = await player.play(request(id));
+    resolver.durationMs = undefined;
+    await flush();
+    return result.requestId;
+  }
+
+  function swapFor(requestId: string, userId = 'user') {
+    return player.swap({
+      query: trackUrl('zzzzzzzzzzz'),
+      requestId,
+      userId,
+      voiceChannelId: 'voice-1',
+    });
   }
 
   describe('queue processing', () => {
@@ -1219,6 +1238,283 @@ describe(GuildPlayer, () => {
     });
   });
 
+  describe('requests', () => {
+    const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+
+    it('names each request and passes the alternatives of a search on', async () => {
+      const alternatives = [
+        { artist: 'Rick Astley', durationMs: 1000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
+      ];
+      resolver.alternatives = alternatives;
+      const first = await player.play(request('aaaaaaaaaaa'));
+      resolver.alternatives = undefined;
+      const second = await player.play(request('bbbbbbbbbbb'));
+
+      expect(first).toMatchObject({ alternatives, status: 'playing' });
+      expect(second).toMatchObject({ alternatives: [], status: 'queued' });
+      expect(first.requestId).toMatch(uuid);
+      expect(second.requestId).toMatch(uuid);
+      expect(second.requestId).not.toBe(first.requestId);
+    });
+
+    describe('start estimate', () => {
+      it('adds what remains of the current track to the tracks ahead', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        session().elapsedMs = 13_000;
+        resolver.durationMs = 60_000;
+
+        const second = await player.play(request('bbbbbbbbbbb'));
+        const third = await player.play(request('ccccccccccc'));
+        const next = await player.play({ ...request('ddddddddddd'), next: true });
+
+        expect(second).toMatchObject({ position: 1, startsInMs: 200_000 });
+        expect(third).toMatchObject({ position: 2, startsInMs: 260_000 });
+        expect(next).toMatchObject({ position: 1, startsInMs: 200_000 });
+      });
+
+      it('counts nothing left of a track played past its length', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        session().elapsedMs = 300_000;
+
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: 0 });
+      });
+
+      it('gives none behind a live stream', async () => {
+        await requestTrack('aaaaaaaaaaa', 0);
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        session().current?.finish();
+        await flush();
+        resolver.durationMs = 0;
+        await player.play(request('ccccccccccc'));
+        resolver.durationMs = undefined;
+        expect(await player.play(request('ddddddddddd'))).toMatchObject({
+          startsInMs: undefined,
+        });
+        expect(await player.play({ ...request('eeeeeeeeeee'), next: true })).toMatchObject({
+          startsInMs: 213_000,
+        });
+      });
+
+      it('gives none while paused', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        player.pause();
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        player.resume();
+        expect(await player.play(request('ccccccccccc'))).toMatchObject({ startsInMs: 426_000 });
+      });
+
+      it('gives none while the current track loops, but counts a queue loop', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        player.setLoop('track');
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        player.setLoop('queue');
+        expect(await player.play(request('ccccccccccc'))).toMatchObject({ startsInMs: 426_000 });
+      });
+    });
+
+    describe('withdraw', () => {
+      it('removes a queued request for its requester', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+
+        expect(player.withdraw(second, 'user')).toEqual({
+          playing: false,
+          track: expect.objectContaining({ id: 'bbbbbbbbbbb' }) as unknown,
+        });
+        expect(upcomingIds()).toEqual(['ccccccccccc']);
+        expect(() => player.withdraw(second, 'user')).toThrow(RequestNotFoundError);
+      });
+
+      it('refuses anyone else and unknown requests, changing nothing', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+
+        expect(() => player.withdraw(second, 'someone')).toThrow(NotRequesterError);
+        expect(() => player.withdraw(first, 'someone')).toThrow(NotRequesterError);
+        expect(() => player.withdraw('unknown', 'user')).toThrow(RequestNotFoundError);
+        expect(playingId()).toBe('aaaaaaaaaaa');
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+
+      it('skips a playing request without looping it back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+
+        expect(player.withdraw(first, 'user')).toMatchObject({
+          playing: true,
+          track: { id: 'aaaaaaaaaaa' },
+        });
+        expect(() => player.withdraw(first, 'user')).toThrow(RequestNotFoundError);
+        await flush();
+
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(upcomingIds()).toEqual([]);
+        session().current?.finish();
+        await flush();
+        expect(playingId()).toBe('bbbbbbbbbbb');
+      });
+
+      it('plays the next track after a request withdrawn during a track loop', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('track');
+
+        player.withdraw(first, 'user');
+        await flush();
+
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds a request the queue loop put back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+        session().current?.finish();
+        await flush();
+
+        expect(player.withdraw(first, 'user')).toMatchObject({ playing: false });
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds nothing once the request has finished', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        session().current?.finish();
+        await flush();
+
+        expect(() => player.withdraw(first, 'user')).toThrow(RequestNotFoundError);
+      });
+    });
+
+    describe('swap', () => {
+      it('replaces a queued request in its place, keeping its ID and requester', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+
+        const result = await swapFor(second);
+
+        expect(result).toEqual({
+          position: 1,
+          previous: expect.objectContaining({ id: 'bbbbbbbbbbb' }) as unknown,
+          startsInMs: 213_000,
+          status: 'queued',
+          track: expect.objectContaining({ id: 'zzzzzzzzzzz', requestedBy: 'user' }) as unknown,
+        });
+        expect(resolver.calls.at(-1)?.request).toEqual({
+          query: trackUrl('zzzzzzzzzzz'),
+          requestedBy: 'user',
+        });
+        expect(upcomingIds()).toEqual(['zzzzzzzzzzz', 'ccccccccccc']);
+        expect(player.withdraw(second, 'user')).toMatchObject({ track: { id: 'zzzzzzzzzzz' } });
+      });
+
+      it('plays the replacement at once for a playing request, without looping either back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+
+        const result = await swapFor(first);
+        await flush();
+
+        expect(result).toMatchObject({
+          previous: { id: 'aaaaaaaaaaa' },
+          status: 'playing',
+          track: { id: 'zzzzzzzzzzz' },
+        });
+        expect(playingId()).toBe('zzzzzzzzzzz');
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+        expect(player.withdraw(first, 'user')).toMatchObject({ playing: true });
+      });
+
+      it('refuses anyone else and unknown requests before looking anything up', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        const lookups = resolver.calls.length;
+
+        await expect(swapFor(second, 'someone')).rejects.toThrow(NotRequesterError);
+        await expect(swapFor('unknown')).rejects.toThrow(RequestNotFoundError);
+        expect(resolver.calls).toHaveLength(lookups);
+      });
+
+      it('reports a lookup failure and keeps the request', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.failWith = new TrackUnavailableError('PRIVATE');
+
+        await expect(swapFor(second)).rejects.toThrow(TrackUnavailableError);
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+
+      it('finds nothing once the request was removed during the lookup', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        player.remove(1);
+        const call = resolver.calls.at(-1);
+        call?.deferred.resolve(call.result);
+
+        await expect(swapped).rejects.toThrow(RequestNotFoundError);
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds nothing once playback stopped during the lookup', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        player.stop();
+
+        await expect(swapped).rejects.toThrow(RequestNotFoundError);
+      });
+
+      it('refuses a requester who is no longer a listener when the lookup ends', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        session().channelId = 'voice-2';
+        const call = resolver.calls.at(-1);
+        call?.deferred.resolve(call.result);
+
+        await expect(swapped).rejects.toThrow(NotListeningError);
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+    });
+
+    describe('with the preload window open', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('preloads what plays after a withdrawn or swapped request', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        await swapFor(second);
+        expect(session().preloaded).toBe(sourceOf(3));
+
+        player.setLoop('track');
+        player.withdraw(first, 'user');
+        expect(session().preloaded).toBe(sourceOf(3));
+      });
+    });
+  });
+
   describe('observer', () => {
     let observer: RecordingObserver;
 
@@ -1257,6 +1553,23 @@ describe(GuildPlayer, () => {
       player.clear();
 
       expect(observer.events).toEqual(Array.from({ length: 7 }, () => 'changed'));
+    });
+
+    it('reports requests withdrawn or swapped in the queue', async () => {
+      await playAll('aaaaaaaaaaa');
+      const second = await player.play(request('bbbbbbbbbbb'));
+      const third = await player.play(request('ccccccccccc'));
+      observer.events.length = 0;
+
+      await player.swap({
+        query: trackUrl('zzzzzzzzzzz'),
+        requestId: second.requestId,
+        userId: 'user',
+        voiceChannelId: 'voice-1',
+      });
+      player.withdraw(third.requestId, 'user');
+
+      expect(observer.events).toEqual(['changed', 'changed']);
     });
 
     it.each([

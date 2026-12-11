@@ -1,7 +1,7 @@
 import { escapeMarkdown } from 'discord.js';
 import type { APIEmbed } from 'discord.js';
 
-import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
+import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
 
@@ -80,6 +80,17 @@ export function formatProgress(elapsedMs: number, durationMs: number): string {
   return `${bar} ${formatPosition(elapsedMs, durationMs)}`;
 }
 
+/** A rough span such as “1 hour 5 minutes”, at least a minute. */
+export function formatSpan(durationMs: number): string {
+  const minutes = Math.max(1, Math.round(durationMs / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const minuteText = `${rest} ${rest === 1 ? 'minute' : 'minutes'}`;
+  if (hours === 0) return minuteText;
+  const hourText = `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  return rest === 0 ? hourText : `${hourText} ${minuteText}`;
+}
+
 export function markdownLink(text: string, url: string): string {
   const label = escapeMarkdown(text).replaceAll(/[[\]]/g, String.raw`\$&`);
   return `[${label}](${url.replaceAll(')', '%29')})`;
@@ -105,12 +116,18 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
   };
 }
 
-export function queuedEmbed(track: Track, position: number, now = new Date()): APIEmbed {
+export function queuedEmbed(
+  track: Track,
+  position: number,
+  startsInMs: number | undefined,
+  now = new Date(),
+): APIEmbed {
+  const added = `Added to the queue by <@${track.requestedBy}> at position ${position}`;
   return {
     ...trackDetails(track),
     author: { name: 'Queued' },
     color: COLORS.queued,
-    description: `Added to the queue by <@${track.requestedBy}> at position ${position}`,
+    description: startsInMs === undefined ? added : `${added}\n${startText(startsInMs)}`,
     timestamp: now.toISOString(),
   };
 }
@@ -166,12 +183,30 @@ export function trackLink(track: Track): string {
   return markdownLink(track.title, track.url);
 }
 
+export function withdrawnEmbed(
+  bot: BotProfile,
+  { playing, track }: Withdrawal,
+  now = new Date(),
+): APIEmbed {
+  const requester = `<@${track.requestedBy}>`;
+  const description = playing
+    ? `${requester} skipped ${trackLink(track)} and removed it from the queue`
+    : `${requester} removed ${trackLink(track)} from the queue`;
+  return standardEmbed(bot, description, now);
+}
+
 function avatar(bot: BotProfile): { icon_url?: string } {
   return bot.avatarUrl === undefined ? {} : { icon_url: bot.avatarUrl };
 }
 
 function queueEntry(track: Track, time: string): string {
   return `${trackLink(track)} · \`${time}\` · <@${track.requestedBy}>`;
+}
+
+function startText(startsInMs: number): string {
+  return startsInMs < 60_000
+    ? 'Starts in less than a minute'
+    : `Starts in about ${formatSpan(startsInMs)}`;
 }
 
 function trackDetails(track: Track): APIEmbed {

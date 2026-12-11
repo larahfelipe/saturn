@@ -21,6 +21,7 @@ import {
 } from '../../application/errors.ts';
 import type {
   ResolvedTrack,
+  TrackAlternative,
   TrackRequest,
   TrackResolver,
 } from '../../application/ports/TrackResolver.ts';
@@ -113,6 +114,7 @@ export class YouTubeTrackResolver implements TrackResolver {
     };
 
     let videoId: string;
+    let alternatives: readonly TrackAlternative[] = [];
     if (typeof video === 'string') {
       videoId = video;
     } else {
@@ -123,9 +125,12 @@ export class YouTubeTrackResolver implements TrackResolver {
           type: SearchType.Video,
         }),
       );
-      const match = results.find((result) => !result.isUpcoming);
+      const [match, ...others] = results.filter((result) => !result.isUpcoming);
       if (match === undefined) throw new TrackNotFoundError();
       videoId = match.id;
+      alternatives = others
+        .filter(({ id }) => id !== match.id)
+        .map((summary) => toAlternative(summary));
     }
     const info = await request(() => this.#client.getInfo(videoId, { signal: lookup }));
 
@@ -144,6 +149,7 @@ export class YouTubeTrackResolver implements TrackResolver {
     });
 
     return {
+      alternatives,
       source: {
         open: (streamSignal) =>
           this.#client.download(info, {
@@ -197,6 +203,18 @@ function selectArtwork(thumbnails: readonly Thumbnail[]): string | undefined {
         widest === undefined || (thumbnail.width ?? 0) > (widest.width ?? 0) ? thumbnail : widest,
       undefined,
     )?.url;
+}
+
+function toAlternative(summary: VideoSummary): TrackAlternative {
+  const seconds = summary.lengthSeconds ?? 0;
+  const artist = summary.author.name?.replace(/ - Topic$/u, '').trim() ?? '';
+  return {
+    artist: artist.length > 0 ? artist : undefined,
+    durationMs:
+      summary.isLive || !Number.isFinite(seconds) ? 0 : Math.max(0, Math.round(seconds * 1000)),
+    title: summary.title.trim() || `YouTube video ${summary.id}`,
+    url: `https://www.youtube.com/watch?v=${summary.id}`,
+  };
 }
 
 /** The channel as an artist, without the " - Topic" of YouTube's generated music channels. */

@@ -1,5 +1,5 @@
 import { MessageFlags } from 'discord.js';
-import type { Interaction } from 'discord.js';
+import type { APISelectMenuOption, Interaction } from 'discord.js';
 
 import type { CardPayload } from '../../src/infrastructure/discord/playerCard.ts';
 import type {
@@ -14,9 +14,11 @@ export const USER_ID = '100000000000000001';
 export const VOICE_CHANNEL_ID = '200000000000000001';
 
 export interface ButtonInteractionOptions {
+  /** Whether the message the component belongs to is private. */
+  readonly ephemeral?: boolean;
   readonly guildId?: string | null;
-  /** The message the button belongs to. */
   readonly messageId?: string;
+  readonly userId?: string;
   readonly voiceChannelId?: string | null;
 }
 
@@ -29,7 +31,15 @@ export interface CommandInteractionOptions {
 
 export type ResponseCall =
   | { readonly method: 'deferReply' | 'deferUpdate' }
-  | { readonly method: 'editReply' | 'reply' | 'update'; readonly options: unknown };
+  | {
+      readonly method: 'editReply' | 'followUp' | 'reply' | 'update';
+      readonly options: unknown;
+    };
+
+export interface SelectInteractionOptions extends ButtonInteractionOptions {
+  /** The options of the select menu on the message. */
+  readonly options: readonly APISelectMenuOption[];
+}
 
 export class FakeCardMessage implements CardMessage {
   deleted = false;
@@ -67,10 +77,11 @@ abstract class FakeRepliableInteraction {
   replied = false;
   replyMessage = new FakeCardMessage('reply-message');
   readonly responses: ResponseCall[] = [];
-  readonly user = { id: USER_ID };
+  readonly user: { readonly id: string };
 
-  constructor(guildId: string | null) {
+  constructor(guildId: string | null, userId = USER_ID) {
     this.guildId = guildId;
+    this.user = { id: userId };
   }
 
   /** Throws unless this is the first response to the interaction. */
@@ -98,11 +109,22 @@ abstract class FakeRepliableInteraction {
     return Promise.resolve(this.replyMessage);
   }
 
+  followUp(options: unknown): Promise<FakeCardMessage> {
+    if (!this.deferred && !this.replied) throw new Error('Interaction was not acknowledged');
+    this.#fail();
+    this.responses.push({ method: 'followUp', options });
+    return Promise.resolve(new FakeCardMessage('follow-up-message'));
+  }
+
   isButton(): boolean {
     return false;
   }
 
   isChatInputCommand(): boolean {
+    return false;
+  }
+
+  isStringSelectMenu(): boolean {
     return false;
   }
 
@@ -132,20 +154,27 @@ abstract class FakeRepliableInteraction {
   }
 }
 
-export class FakeButtonInteraction extends FakeRepliableInteraction {
+abstract class FakeComponentInteraction extends FakeRepliableInteraction {
   readonly customId: string;
   readonly member: { readonly voice: { readonly channelId: string | null } };
-  readonly message: { readonly id: string };
+  readonly message: {
+    readonly flags: { has(flag: MessageFlags): boolean };
+    readonly id: string;
+  };
 
-  constructor(customId: string, init: ButtonInteractionOptions = {}) {
-    super(init.guildId === undefined ? GUILD_ID : init.guildId);
+  constructor(customId: string, init: ButtonInteractionOptions) {
+    super(init.guildId === undefined ? GUILD_ID : init.guildId, init.userId);
     this.customId = customId;
     this.member = {
       voice: {
         channelId: init.voiceChannelId === undefined ? VOICE_CHANNEL_ID : init.voiceChannelId,
       },
     };
-    this.message = { id: init.messageId ?? 'old-message' };
+    const ephemeral = init.ephemeral === true;
+    this.message = {
+      flags: { has: (flag) => ephemeral && flag === MessageFlags.Ephemeral },
+      id: init.messageId ?? 'old-message',
+    };
   }
 
   deferUpdate(): Promise<void> {
@@ -159,15 +188,21 @@ export class FakeButtonInteraction extends FakeRepliableInteraction {
     return this.guildId !== null;
   }
 
-  override isButton(): boolean {
-    return true;
-  }
-
   update(options: unknown): Promise<void> {
     this.acknowledgeOnce();
     this.responses.push({ method: 'update', options });
     this.replied = true;
     return Promise.resolve();
+  }
+}
+
+export class FakeButtonInteraction extends FakeComponentInteraction {
+  constructor(customId: string, init: ButtonInteractionOptions = {}) {
+    super(customId, init);
+  }
+
+  override isButton(): boolean {
+    return true;
   }
 }
 
@@ -240,5 +275,20 @@ export class FakeCommandInteraction extends FakeRepliableInteraction {
 export class FakeOtherInteraction extends FakeRepliableInteraction {
   constructor() {
     super(GUILD_ID);
+  }
+}
+
+export class FakeSelectInteraction extends FakeComponentInteraction {
+  readonly component: { readonly options: readonly APISelectMenuOption[] };
+  readonly values: readonly string[];
+
+  constructor(customId: string, values: readonly string[], init: SelectInteractionOptions) {
+    super(customId, init);
+    this.component = { options: init.options };
+    this.values = values;
+  }
+
+  override isStringSelectMenu(): boolean {
+    return true;
   }
 }

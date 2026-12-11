@@ -41,6 +41,10 @@ function contents(payload: CardPayload | undefined): string {
   return JSON.stringify(payload);
 }
 
+function isPlaying({ playing }: { readonly playing: boolean }): boolean {
+  return playing;
+}
+
 async function settle(): Promise<void> {
   await vi.advanceTimersByTimeAsync(CARD_UPDATE_DELAY_MS);
 }
@@ -285,6 +289,20 @@ describe(PlayerCardPresenter, () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(contents(card.edits[0])).toContain(`Stopped by <@${USER}>.`);
+    });
+
+    it('tells from the result of a change whether it happened', async () => {
+      const card = await startPosted();
+      const note = { kind: 'pause', userId: USER } as const;
+
+      const unchanged = presenter.attribute(GUILD, note, () => ({ playing: false }), isPlaying);
+      await settle();
+      expect(unchanged).toEqual({ playing: false });
+      expect(card.edits).toHaveLength(0);
+
+      presenter.attribute(GUILD, note, () => ({ playing: true }), isPlaying);
+      await settle();
+      expect(contents(card.edits[0])).toContain(`paused by <@${USER}>`);
     });
 
     it('credits nobody for a change that did not happen', async () => {

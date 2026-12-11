@@ -32,6 +32,12 @@ export class NotListeningError extends UserInputError {
   }
 }
 
+export class NotRequesterError extends UserInputError {
+  constructor() {
+    super('Only the requester can change their request');
+  }
+}
+
 export class PlaybackCancelledError extends SaturnError {
   constructor() {
     super('Playback was stopped before the request completed');
@@ -68,6 +74,12 @@ export class RateLimitedError extends UserInputError {
   constructor(retryAfterMs: number) {
     super(`Too many requests; allowed again in ${retryAfterMs} ms`);
     this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export class RequestNotFoundError extends UserInputError {
+  constructor() {
+    super('The requested song is no longer queued or playing');
   }
 }
 

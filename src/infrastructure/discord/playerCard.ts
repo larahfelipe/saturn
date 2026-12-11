@@ -17,7 +17,7 @@ import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { formatDuration, formatProgress, markdownLink, trackLink } from './replies.ts';
+import { formatDuration, formatProgress, formatSpan, markdownLink, trackLink } from './replies.ts';
 
 /** Who last changed playback, shown on the card. */
 export type CardNote =
@@ -222,16 +222,6 @@ function endReason({ channelId, note, reason }: EndedCardView): string {
       return note?.kind === 'stop' ? `Stopped by <@${note.userId}>.` : 'Playback was stopped.';
     }
   }
-}
-
-function formatSpan(durationMs: number): string {
-  const minutes = Math.max(1, Math.round(durationMs / 60_000));
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const minuteText = `${rest} ${rest === 1 ? 'minute' : 'minutes'}`;
-  if (hours === 0) return minuteText;
-  const hourText = `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
-  return rest === 0 ? hourText : `${hourText} ${minuteText}`;
 }
 
 function isPlayerAction(value: string): value is PlayerAction {

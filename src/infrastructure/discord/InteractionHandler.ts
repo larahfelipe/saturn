@@ -1,5 +1,10 @@
 import { MessageFlags } from 'discord.js';
-import type { ButtonInteraction, ChatInputCommandInteraction, Interaction } from 'discord.js';
+import type {
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  Interaction,
+  StringSelectMenuInteraction,
+} from 'discord.js';
 
 import {
   ExternalServiceError,
@@ -7,11 +12,13 @@ import {
   NoAudioFormatError,
   NotInVoiceChannelError,
   NotListeningError,
+  NotRequesterError,
   PlaybackCancelledError,
   PlayerUnavailableError,
   QueueFullError,
   QueuePositionError,
   RateLimitedError,
+  RequestNotFoundError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
@@ -20,17 +27,27 @@ import {
   VoiceConnectionError,
 } from '../../application/errors.ts';
 import type { VoiceChannelProblem } from '../../application/errors.ts';
-import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
+import type { NowPlaying, SwapResult, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
-import { controlMessage, queueReply, runControl } from './commands.ts';
+import { controlMessage, queueReply, runControl, withdrawRequest } from './commands.ts';
 import type { Control, Reply } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
-import { CONTROL_FAILED_MESSAGE, EMPTY_QUEUE_MESSAGE, errorEmbed } from './replies.ts';
+import {
+  CONTROL_FAILED_MESSAGE,
+  EMPTY_QUEUE_MESSAGE,
+  errorEmbed,
+  nowPlayingEmbed,
+  queuedEmbed,
+  trackLink,
+  withdrawnEmbed,
+} from './replies.ts';
 import type { BotProfile } from './replies.ts';
+import { parseRequestAction, requestRows, trackOption } from './requestPanel.ts';
+import type { RequestTarget } from './requestPanel.ts';
 
 export interface CommandMetrics {
   recordCommand(name: string): void;
@@ -44,6 +61,10 @@ export interface InteractionHandlerOptions {
   readonly metrics: CommandMetrics;
   readonly playback: PlaybackService;
 }
+
+type ComponentInteraction = ButtonInteraction | StringSelectMenuInteraction;
+
+type RepliableInteraction = ChatInputCommandInteraction | ComponentInteraction;
 
 const UNEXPECTED_ERROR_MESSAGE = 'Something went wrong. Please, try again later';
 
@@ -76,6 +97,7 @@ export class InteractionHandler {
     try {
       if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
       else if (interaction.isButton()) await this.#handleButton(interaction);
+      else if (interaction.isStringSelectMenu()) await this.#handleSelect(interaction);
     } catch (error) {
       this.#logger.error({ err: error, interactionId: interaction.id }, 'interaction failed');
     }
@@ -116,6 +138,20 @@ export class InteractionHandler {
     }
   }
 
+  async #followUp(
+    interaction: RepliableInteraction,
+    reply: Omit<Reply, 'card' | 'followUp'>,
+    logger: Logger,
+  ): Promise<void> {
+    const { ephemeral = false, ...message } = reply;
+    const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
+    try {
+      await interaction.followUp({ ...message, ...flags });
+    } catch (error) {
+      logger.error({ err: error }, 'failed to respond to interaction');
+    }
+  }
+
   /**
    * A press on the live player card updates it in place; a press on any other
    * message, such as a reply sent before the card existed, gets a private
@@ -126,6 +162,11 @@ export class InteractionHandler {
       guildId: interaction.guildId,
       interactionId: interaction.id,
     });
+    const request = parseRequestAction(interaction.customId);
+    if (request?.action === 'undo' && request.guildId === interaction.guildId) {
+      await this.#handleUndo(interaction, request, logger);
+      return;
+    }
     const target = parsePlayerAction(interaction.customId);
     if (target?.guildId !== interaction.guildId) {
       logger.warn({ customId: interaction.customId }, 'rejected playback control');
@@ -144,15 +185,12 @@ export class InteractionHandler {
       return;
     }
     const live = this.#cards.isLive(guildId, interaction.message.id);
-    const voiceChannelId = interaction.inCachedGuild()
-      ? (interaction.member.voice.channelId ?? undefined)
-      : undefined;
     let changed: boolean;
     try {
       changed = runControl({ cards: this.#cards, playback: this.#playback }, control, {
         guildId,
         userId: interaction.user.id,
-        voiceChannelId,
+        voiceChannelId: voiceChannelOf(interaction),
       });
     } catch (error) {
       if (!(error instanceof UserInputError)) throw error;
@@ -210,27 +248,124 @@ export class InteractionHandler {
     await this.#respond(interaction, reply, logger);
   }
 
-  async #respond(
-    interaction: ButtonInteraction | ChatInputCommandInteraction,
-    reply: Reply,
-    logger: Logger,
-  ): Promise<void> {
-    const { card, ephemeral = false, ...message } = reply;
-    if (card !== undefined) {
-      const sent = await this.#sendCard(interaction, card, logger);
-      if (sent || (message.content === undefined && message.embeds === undefined)) return;
+  /** The picker is on the reply to a request, or on a private message after the player card. */
+  async #handleSelect(interaction: StringSelectMenuInteraction): Promise<void> {
+    const logger = this.#logger.child({
+      guildId: interaction.guildId,
+      interactionId: interaction.id,
+    });
+    const target = parseRequestAction(interaction.customId);
+    const [picked] = interaction.values;
+    const { options } = interaction.component;
+    const query = options.find(({ value }) => value === picked)?.value;
+    if (
+      query === undefined ||
+      target?.action !== 'swap' ||
+      target.guildId !== interaction.guildId
+    ) {
+      logger.warn({ customId: interaction.customId }, 'rejected request change');
+      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      return;
     }
-    const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
+    const { guildId, requestId } = target;
     try {
-      if (interaction.deferred) await interaction.editReply(message);
-      else await interaction.reply({ ...message, ...flags });
+      await interaction.deferUpdate();
+    } catch (error) {
+      logger.error({ err: error }, 'failed to respond to interaction');
+      return;
+    }
+    let result: SwapResult;
+    try {
+      result = await this.#playback.swap({
+        guildId,
+        query,
+        requestId,
+        userId: interaction.user.id,
+        voiceChannelId: voiceChannelOf(interaction),
+      });
+    } catch (error) {
+      await this.#followUp(
+        interaction,
+        { ...this.#errorReply(error, logger), ephemeral: true },
+        logger,
+      );
+      return;
+    }
+    const ephemeral = interaction.message.flags.has(MessageFlags.Ephemeral);
+    const components = requestRows({
+      guildId,
+      options: [trackOption(result.previous), ...options.filter(({ value }) => value !== query)],
+      requestId,
+      undo: !ephemeral,
+    });
+    const reply = ephemeral
+      ? { components, content: swappedText(result) }
+      : { components, embeds: [swappedEmbed(result)] };
+    try {
+      await interaction.editReply(reply);
     } catch (error) {
       logger.error({ err: error }, 'failed to respond to interaction');
     }
   }
 
+  async #handleUndo(
+    interaction: ButtonInteraction,
+    { guildId, requestId }: RequestTarget,
+    logger: Logger,
+  ): Promise<void> {
+    let withdrawal: Withdrawal;
+    try {
+      withdrawal = withdrawRequest({ cards: this.#cards, playback: this.#playback }, requestId, {
+        guildId,
+        userId: interaction.user.id,
+        voiceChannelId: voiceChannelOf(interaction),
+      });
+    } catch (error) {
+      if (!(error instanceof UserInputError)) throw error;
+      logger.info({ control: 'undo', err: error }, 'command rejected');
+      const message = userErrorMessage(error) ?? CONTROL_FAILED_MESSAGE;
+      await this.#respond(interaction, privately(message), logger);
+      return;
+    }
+    try {
+      await interaction.update({
+        components: [],
+        embeds: [withdrawnEmbed(this.#bot(), withdrawal)],
+      });
+    } catch (error) {
+      logger.error({ err: error }, 'failed to respond to interaction');
+    }
+  }
+
+  async #respond(interaction: RepliableInteraction, reply: Reply, logger: Logger): Promise<void> {
+    const { followUp, ...first } = reply;
+    const responded = await this.#respondOnce(interaction, first, logger);
+    if (responded && followUp !== undefined) await this.#followUp(interaction, followUp, logger);
+  }
+
+  async #respondOnce(
+    interaction: RepliableInteraction,
+    reply: Omit<Reply, 'followUp'>,
+    logger: Logger,
+  ): Promise<boolean> {
+    const { card, ephemeral = false, ...message } = reply;
+    if (card !== undefined) {
+      const sent = await this.#sendCard(interaction, card, logger);
+      if (sent || (message.content === undefined && message.embeds === undefined)) return sent;
+    }
+    const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
+    try {
+      if (interaction.deferred) await interaction.editReply(message);
+      else await interaction.reply({ ...message, ...flags });
+      return true;
+    } catch (error) {
+      logger.error({ err: error }, 'failed to respond to interaction');
+      return false;
+    }
+  }
+
   async #sendCard(
-    interaction: ButtonInteraction | ChatInputCommandInteraction,
+    interaction: RepliableInteraction,
     card: CardClaim,
     logger: Logger,
   ): Promise<boolean> {
@@ -308,11 +443,26 @@ export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof PlayerUnavailableError) {
     return 'Saturn is shutting down. Please, try again later';
   }
+  if (error instanceof RequestNotFoundError) return 'That song is no longer in the queue';
+  if (error instanceof NotRequesterError) {
+    return 'Only the member who added this song can change it';
+  }
   return undefined;
 }
 
 function privately(content: string): Reply {
   return { content, ephemeral: true };
+}
+
+function swappedEmbed(result: SwapResult) {
+  return result.status === 'queued'
+    ? queuedEmbed(result.track, result.position, result.startsInMs)
+    : nowPlayingEmbed(result.track);
+}
+
+function swappedText(result: SwapResult): string {
+  const swapped = `Swapped for ${trackLink(result.track)}`;
+  return result.status === 'queued' ? `${swapped} at position ${result.position}` : swapped;
 }
 
 function toControl(
@@ -321,4 +471,10 @@ function toControl(
 ): Control | undefined {
   if (action !== 'loop') return { kind: action };
   return current === undefined ? undefined : { kind: 'loop', mode: nextLoopMode(current.loop) };
+}
+
+function voiceChannelOf(interaction: ComponentInteraction): string | undefined {
+  return interaction.inCachedGuild()
+    ? (interaction.member.voice.channelId ?? undefined)
+    : undefined;
 }

@@ -9,6 +9,7 @@ import type {
 import type {
   AudioSource,
   ResolvedTrack,
+  TrackAlternative,
   TrackRequest,
   TrackResolver,
 } from '../../src/application/ports/TrackResolver.ts';
@@ -143,6 +144,7 @@ export class FakeAudioSession implements AudioSession {
 }
 
 export class FakeResolver implements TrackResolver {
+  alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
   durationMs: number | undefined;
   failWith: Error | undefined;
@@ -153,6 +155,7 @@ export class FakeResolver implements TrackResolver {
     if (this.refuseWith !== undefined) throw this.refuseWith;
     const id = URL.parse(request.query)?.searchParams.get('v') ?? 'unknown';
     const result: ResolvedTrack = {
+      ...(this.alternatives !== undefined && { alternatives: this.alternatives }),
       source: { open: () => new PassThrough() },
       track: makeTrack({
         id,

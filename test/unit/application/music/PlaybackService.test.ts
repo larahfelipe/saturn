@@ -5,6 +5,7 @@ import {
   NotListeningError,
   QueuePositionError,
   RateLimitedError,
+  RequestNotFoundError,
 } from '../../../../src/application/errors.ts';
 import { EMPTY_CHANNEL_TIMEOUT_MS } from '../../../../src/application/music/GuildPlayer.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
@@ -74,6 +75,20 @@ describe(PlaybackService, () => {
       ).resolves.toBeDefined();
     });
 
+    it('counts swaps as requests, after checking the channel', async () => {
+      const { requestId } = await service.play(command('guild-1'));
+      const swap = { guildId: 'guild-1', query: trackUrl('bbbbbbbbbbb'), requestId };
+      await expect(
+        service.swap({ ...swap, userId: 'user', voiceChannelId: 'voice-other' }),
+      ).rejects.toThrow(NotListeningError);
+      await service.swap({ ...swap, userId: 'user', voiceChannelId: 'voice-guild-1' });
+
+      await expect(
+        service.swap({ ...swap, userId: 'user', voiceChannelId: 'voice-guild-1' }),
+      ).rejects.toThrow(RateLimitedError);
+      expect(resolver.calls).toHaveLength(2);
+    });
+
     it('does not count requests from outside a voice channel', async () => {
       const outside = command('guild-1', { voiceChannelId: undefined });
       await expect(service.play(outside)).rejects.toThrow(NotInVoiceChannelError);
@@ -114,6 +129,45 @@ describe(PlaybackService, () => {
     expect(() => service.skipTo('guild-1', 'voice-guild-1', 1)).toThrow(QueuePositionError);
     service.updateListeners({ channelId: 'voice-guild-1', guildId: 'guild-1', listeners: 0 });
     expect(registry.size).toBe(0);
+  });
+
+  it('finds no requests on guilds without a player', async () => {
+    expect(() => service.withdraw('guild-1', 'voice-guild-1', 'request', 'user')).toThrow(
+      RequestNotFoundError,
+    );
+    await expect(
+      service.swap({
+        guildId: 'guild-1',
+        query: trackUrl('bbbbbbbbbbb'),
+        requestId: 'request',
+        userId: 'user',
+        voiceChannelId: 'voice-guild-1',
+      }),
+    ).rejects.toThrow(RequestNotFoundError);
+    expect(resolver.calls).toHaveLength(0);
+    expect(registry.size).toBe(0);
+  });
+
+  it('routes withdrawals and swaps to the guild player', async () => {
+    await service.play(command('guild-1'));
+    const second = await service.play(command('guild-1', { query: trackUrl('bbbbbbbbbbb') }));
+    const third = await service.play(command('guild-1', { query: trackUrl('ccccccccccc') }));
+    await flush();
+
+    await expect(
+      service.swap({
+        guildId: 'guild-1',
+        query: trackUrl('ddddddddddd'),
+        requestId: second.requestId,
+        userId: 'user',
+        voiceChannelId: 'voice-guild-1',
+      }),
+    ).resolves.toMatchObject({ position: 1, status: 'queued', track: { id: 'ddddddddddd' } });
+    expect(service.withdraw('guild-1', 'voice-guild-1', third.requestId, 'user')).toMatchObject({
+      playing: false,
+      track: { id: 'ccccccccccc' },
+    });
+    expect(service.upcoming('guild-1').map(({ id }) => id)).toEqual(['ddddddddddd']);
   });
 
   it('routes queue reads and edits to the guild player', async () => {
@@ -174,6 +228,9 @@ describe(PlaybackService, () => {
       expect(() => service.move('guild-1', channelId, 1, 1)).toThrow(NotListeningError);
       expect(() => service.skipTo('guild-1', channelId, 1)).toThrow(NotListeningError);
       expect(() => service.loop('guild-1', channelId, 'track')).toThrow(NotListeningError);
+      expect(() => service.withdraw('guild-1', channelId, 'request', 'user')).toThrow(
+        NotListeningError,
+      );
       expect(registry.get('guild-1')?.state.status).toBe('playing');
     });
 

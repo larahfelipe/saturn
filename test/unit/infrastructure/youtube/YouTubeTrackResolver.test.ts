@@ -114,6 +114,12 @@ describe(YouTubeTrackResolver, () => {
     expect(client.infoCalls[0]?.video).toBe('dQw4w9WgXcQ');
   });
 
+  it('offers no alternatives for a link', async () => {
+    const { alternatives } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(alternatives).toEqual([]);
+  });
+
   it.each([
     ['drops the Topic suffix', { name: 'Rick Astley - Topic' }, 'Rick Astley', URL_CHANNEL],
     [
@@ -309,6 +315,45 @@ describe(YouTubeTrackResolver, () => {
         id: 'bbbbbbbbbbb',
         url: 'https://www.youtube.com/watch?v=bbbbbbbbbbb',
       });
+    });
+
+    it('offers the other playable results as alternatives, best first', async () => {
+      client.searchImpl = () =>
+        Promise.resolve([
+          makeVideoSummary({ id: 'aaaaaaaaaaa', isUpcoming: true }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: 'Rick Astley - Topic' },
+            id: 'ccccccccccc',
+            lengthSeconds: 212.6,
+            title: ' Never Gonna Give You Up (Remastered) ',
+          }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: undefined },
+            id: 'ddddddddddd',
+            isLive: true,
+            lengthSeconds: undefined,
+            title: ' ',
+          }),
+        ]);
+
+      const { alternatives } = await search('never gonna give you up');
+
+      expect(alternatives).toEqual([
+        {
+          artist: 'Rick Astley',
+          durationMs: 212_600,
+          title: 'Never Gonna Give You Up (Remastered)',
+          url: 'https://www.youtube.com/watch?v=ccccccccccc',
+        },
+        {
+          artist: undefined,
+          durationMs: 0,
+          title: 'YouTube video ddddddddddd',
+          url: 'https://www.youtube.com/watch?v=ddddddddddd',
+        },
+      ]);
     });
 
     it('skips premieres that have not started', async () => {

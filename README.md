@@ -54,6 +54,8 @@
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
   Its buttons pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+- **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
+- **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
 - **Queue Management**: Page through the queue, see the current song's progress, and reorder, shuffle or trim the queue.
 - **Looping**: Repeat the current song or the whole queue.

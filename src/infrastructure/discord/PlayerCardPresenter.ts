@@ -92,23 +92,29 @@ export class PlayerCardPresenter implements PlaybackObserver {
   /**
    * Applies a change a member asked for, so the card can say who made it.
    * Playback that ends during the change, as a stop does, ends with the note.
+   * `changed` tells from the result whether anything changed; true does.
    */
-  attribute(guildId: string, note: CardNote, change: () => boolean): boolean {
+  attribute<T>(
+    guildId: string,
+    note: CardNote,
+    change: () => T,
+    changed: (result: T) => boolean = (result) => result === true,
+  ): T {
     const outer = this.#attribution;
     this.#attribution = { guildId, note };
-    let changed: boolean;
+    let result: T;
     try {
-      changed = change();
+      result = change();
     } finally {
       this.#attribution = outer;
     }
     const card = this.#cards.get(guildId);
-    if (changed && card !== undefined && note.kind !== 'stop') {
+    if (card !== undefined && note.kind !== 'stop' && changed(result)) {
       card.note = note;
       card.noteCarries = note.kind === 'skip';
       this.#change(guildId, card);
     }
-    return changed;
+    return result;
   }
 
   /** Renders the current track as a reply that will take the card's place. */

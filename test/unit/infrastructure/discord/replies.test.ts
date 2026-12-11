@@ -6,12 +6,14 @@ import {
   formatDuration,
   formatPosition,
   formatProgress,
+  formatSpan,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   queuedEmbed,
   queueEmbed,
   standardEmbed,
   trackLink,
+  withdrawnEmbed,
 } from '../../../../src/infrastructure/discord/replies.ts';
 import { makeTrack } from '../../../fixtures/tracks.ts';
 
@@ -96,7 +98,7 @@ describe('embeds', () => {
   it('builds the queued embed without artwork when the track has none', () => {
     const track = makeTrack({ artworkUrl: undefined, durationMs: 61_000, requestedBy: '42' });
 
-    expect(queuedEmbed(track, 3, NOW)).toEqual({
+    expect(queuedEmbed(track, 3, undefined, NOW)).toEqual({
       author: { name: 'Queued' },
       color: 0xff_b3_19,
       description: 'Added to the queue by <@42> at position 3',
@@ -105,6 +107,36 @@ describe('embeds', () => {
       title: track.title,
       url: track.url,
     });
+  });
+
+  it.each([
+    [0, 'Starts in less than a minute'],
+    [59_999, 'Starts in less than a minute'],
+    [60_000, 'Starts in about 1 minute'],
+    [540_000, 'Starts in about 9 minutes'],
+    [3_900_000, 'Starts in about 1 hour 5 minutes'],
+  ])('tells when a song queued %ims before its turn starts', (startsInMs, line) => {
+    const track = makeTrack({ requestedBy: '42' });
+
+    expect(queuedEmbed(track, 2, startsInMs, NOW).description).toBe(
+      `Added to the queue by <@42> at position 2\n${line}`,
+    );
+  });
+});
+
+describe(withdrawnEmbed, () => {
+  const track = makeTrack({ requestedBy: '42', title: 'Neon Harbor' });
+
+  it('says who removed a queued song', () => {
+    expect(withdrawnEmbed(BOT, { playing: false, track }, NOW)).toEqual(
+      standardEmbed(BOT, `<@42> removed [Neon Harbor](${track.url}) from the queue`, NOW),
+    );
+  });
+
+  it('says who skipped and removed a song that was playing', () => {
+    expect(withdrawnEmbed(BOT, { playing: true, track }, NOW).description).toBe(
+      `<@42> skipped [Neon Harbor](${track.url}) and removed it from the queue`,
+    );
   });
 });
 
@@ -213,6 +245,19 @@ describe(formatPosition, () => {
   it('shows only the elapsed time of a track without a duration', () => {
     expect(formatPosition(95_000, 0)).toBe('1:35');
     expect(formatPosition(95_000, 213_000)).toBe('1:35 / 3:33');
+  });
+});
+
+describe(formatSpan, () => {
+  it.each([
+    [0, '1 minute'],
+    [89_999, '1 minute'],
+    [90_000, '2 minutes'],
+    [3_600_000, '1 hour'],
+    [3_660_000, '1 hour 1 minute'],
+    [7_380_000, '2 hours 3 minutes'],
+  ])('rounds %ims to the nearest minute', (durationMs, text) => {
+    expect(formatSpan(durationMs)).toBe(text);
   });
 });
 
