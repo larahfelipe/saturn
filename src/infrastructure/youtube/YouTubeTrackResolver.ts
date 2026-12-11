@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream';
 
 import { parseVideoId, SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
 import type {
+  Author,
   DownloadOptions,
   LookupOptions,
   SearchOptions,
@@ -24,6 +25,7 @@ import type {
   TrackResolver,
 } from '../../application/ports/TrackResolver.ts';
 import { createTrack } from '../../domain/music/Track.ts';
+import type { TrackArtist } from '../../domain/music/Track.ts';
 
 export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
@@ -130,6 +132,7 @@ export class YouTubeTrackResolver implements TrackResolver {
     const format = selectAudioFormat(info.formats);
     const details = info.videoDetails;
     const track = createTrack({
+      artist: toArtist(details.author),
       artworkUrl: selectArtwork(details.thumbnails),
       durationMs: Number.isFinite(details.lengthSeconds)
         ? Math.max(0, Math.round(details.lengthSeconds * 1000))
@@ -194,6 +197,15 @@ function selectArtwork(thumbnails: readonly Thumbnail[]): string | undefined {
         widest === undefined || (thumbnail.width ?? 0) > (widest.width ?? 0) ? thumbnail : widest,
       undefined,
     )?.url;
+}
+
+/** The channel as an artist, without the " - Topic" of YouTube's generated music channels. */
+function toArtist(author: Author): TrackArtist | undefined {
+  const name = author.name.replace(/ - Topic$/u, '').trim();
+  if (name.length === 0) return undefined;
+  const url = URL.parse(author.url);
+  if (url?.protocol === 'http:') url.protocol = 'https:';
+  return { name, url: url?.protocol === 'https:' ? url.href : undefined };
 }
 
 function toResolutionError(error: unknown): Error {

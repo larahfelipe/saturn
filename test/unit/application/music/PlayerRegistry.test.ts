@@ -11,6 +11,7 @@ import {
   FakeVoiceConnector,
   flush,
   RecordingLogger,
+  RecordingObserver,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 
@@ -106,6 +107,16 @@ describe(PlayerRegistry, () => {
 
     registry.get('guild-1')?.stop();
     expect(registry.activeCount()).toBe(0);
+  });
+
+  it('lets the observer hear every player', async () => {
+    const observer = new RecordingObserver();
+    registry = new PlayerRegistry({ logger, observer, resolver, voice });
+
+    await registry.acquire('guild-1').play(REQUEST);
+    registry.get('guild-1')?.stop();
+
+    expect(observer.events).toEqual(['started:aaaaaaaaaaa', 'ended:stopped']);
   });
 
   it('isolates guilds from each other', async () => {

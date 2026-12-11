@@ -1,4 +1,3 @@
-import { ButtonStyle, ComponentType } from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
 import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
@@ -9,8 +8,6 @@ import {
   formatProgress,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
-  parseControlId,
-  playbackControls,
   queuedEmbed,
   queueEmbed,
   standardEmbed,
@@ -19,7 +16,6 @@ import {
 import { makeTrack } from '../../../fixtures/tracks.ts';
 
 const NOW = new Date('2026-11-14T12:00:00.000Z');
-const GUILD_ID = '123456789012345678';
 const BOT = { avatarUrl: 'https://cdn.discordapp.com/avatars/1/a.png', username: 'Saturn' };
 
 describe('embeds', () => {
@@ -65,7 +61,13 @@ describe('embeds', () => {
     const track = makeTrack({ durationMs: 200_000, requestedBy: '42' });
 
     expect(
-      nowPlayingProgressEmbed({ elapsedMs: 50_000, loop: 'off', paused: true, track }),
+      nowPlayingProgressEmbed({
+        channelId: undefined,
+        elapsedMs: 50_000,
+        loop: 'off',
+        paused: true,
+        track,
+      }),
     ).toEqual({
       author: {
         icon_url:
@@ -86,10 +88,9 @@ describe('embeds', () => {
     ['queue', '━━━━━●────────────── 0:50 / 3:20 · 🔁 Looping the queue'],
   ] as const)('shows a %s loop under the progress', (loop, text) => {
     const track = makeTrack({ durationMs: 200_000 });
+    const current = { channelId: undefined, elapsedMs: 50_000, loop, paused: false, track };
 
-    expect(
-      nowPlayingProgressEmbed({ elapsedMs: 50_000, loop, paused: false, track }).footer,
-    ).toEqual({ text });
+    expect(nowPlayingProgressEmbed(current).footer).toEqual({ text });
   });
 
   it('builds the queued embed without artwork when the track has none', () => {
@@ -109,6 +110,7 @@ describe('embeds', () => {
 
 describe('queue embed', () => {
   const current: NowPlaying = {
+    channelId: 'voice-1',
     elapsedMs: 61_000,
     loop: 'off',
     paused: false,
@@ -224,49 +226,5 @@ describe(formatDuration, () => {
     [3_723_000, '1:02:03'],
   ])('formats %i ms as %s', (durationMs, expected) => {
     expect(formatDuration(durationMs)).toBe(expected);
-  });
-});
-
-describe('playback controls', () => {
-  it('renders the four controls for the guild', () => {
-    expect(playbackControls(GUILD_ID)).toEqual({
-      components: [
-        ['pause', 'Pause', '⏸️', ButtonStyle.Secondary],
-        ['unpause', 'Resume', '▶️', ButtonStyle.Success],
-        ['skip', 'Skip', '⏭️', ButtonStyle.Primary],
-        ['stop', 'Stop', '🛑', ButtonStyle.Danger],
-      ].map(([control, label, emoji, style]) => ({
-        custom_id: `${String(control)}_${GUILD_ID}`,
-        emoji: { name: emoji },
-        label,
-        style,
-        type: ComponentType.Button,
-      })),
-      type: ComponentType.ActionRow,
-    });
-  });
-
-  it('parses the IDs it renders', () => {
-    const ids = playbackControls(GUILD_ID).components.map((button) =>
-      'custom_id' in button ? button.custom_id : '',
-    );
-
-    expect(ids.map((id) => parseControlId(id))).toEqual([
-      { control: 'pause', guildId: GUILD_ID },
-      { control: 'unpause', guildId: GUILD_ID },
-      { control: 'skip', guildId: GUILD_ID },
-      { control: 'stop', guildId: GUILD_ID },
-    ]);
-  });
-
-  it.each([
-    'pause',
-    `resume_${GUILD_ID}`,
-    `pause_`,
-    `pause_${GUILD_ID}_extra`,
-    'pause_not-a-guild',
-    `_${GUILD_ID}`,
-  ])('rejects the control ID %j', (customId) => {
-    expect(parseControlId(customId)).toBeUndefined();
   });
 });

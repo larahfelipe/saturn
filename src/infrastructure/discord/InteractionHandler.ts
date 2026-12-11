@@ -20,18 +20,17 @@ import {
   VoiceConnectionError,
 } from '../../application/errors.ts';
 import type { VoiceChannelProblem } from '../../application/errors.ts';
+import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
-import { runControl } from './commands.ts';
-import {
-  CONTROL_FAILED_MESSAGE,
-  CONTROL_MESSAGES,
-  EMPTY_QUEUE_MESSAGE,
-  errorEmbed,
-  parseControlId,
-} from './replies.ts';
-import type { BotProfile, Reply } from './replies.ts';
+import { controlMessage, queueReply, runControl } from './commands.ts';
+import type { Control, Reply } from './commands.ts';
+import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
+import type { PlayerAction } from './playerCard.ts';
+import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
+import { CONTROL_FAILED_MESSAGE, EMPTY_QUEUE_MESSAGE, errorEmbed } from './replies.ts';
+import type { BotProfile } from './replies.ts';
 
 export interface CommandMetrics {
   recordCommand(name: string): void;
@@ -39,6 +38,7 @@ export interface CommandMetrics {
 
 export interface InteractionHandlerOptions {
   readonly bot: () => BotProfile;
+  readonly cards: PlayerCardPresenter;
   readonly commands: CommandRegistry;
   readonly logger: Logger;
   readonly metrics: CommandMetrics;
@@ -56,6 +56,7 @@ const VOICE_CHANNEL_MESSAGES: Readonly<Record<VoiceChannelProblem, string>> = {
 
 export class InteractionHandler {
   readonly #bot: () => BotProfile;
+  readonly #cards: PlayerCardPresenter;
   readonly #commands: CommandRegistry;
   readonly #logger: Logger;
   readonly #metrics: CommandMetrics;
@@ -66,6 +67,7 @@ export class InteractionHandler {
     this.#commands = options.commands;
     this.#playback = options.playback;
     this.#bot = options.bot;
+    this.#cards = options.cards;
     this.#metrics = options.metrics;
     this.#logger = options.logger;
   }
@@ -114,30 +116,59 @@ export class InteractionHandler {
     }
   }
 
+  /**
+   * A press on the live player card updates it in place; a press on any other
+   * message, such as a reply sent before the card existed, gets a private
+   * confirmation. Only failures are reported privately on the card.
+   */
   async #handleButton(interaction: ButtonInteraction): Promise<void> {
     const logger = this.#logger.child({
       guildId: interaction.guildId,
       interactionId: interaction.id,
     });
-    const target = parseControlId(interaction.customId);
-    let content = CONTROL_FAILED_MESSAGE;
-    if (target?.guildId === interaction.guildId) {
-      const voiceChannelId = interaction.inCachedGuild()
-        ? (interaction.member.voice.channelId ?? undefined)
-        : undefined;
-      try {
-        if (runControl(this.#playback, target.control, target.guildId, voiceChannelId)) {
-          content = CONTROL_MESSAGES[target.control];
-        }
-      } catch (error) {
-        if (!(error instanceof UserInputError)) throw error;
-        logger.info({ control: target.control, err: error }, 'command rejected');
-        content = userErrorMessage(error) ?? CONTROL_FAILED_MESSAGE;
-      }
-    } else {
+    const target = parsePlayerAction(interaction.customId);
+    if (target?.guildId !== interaction.guildId) {
       logger.warn({ customId: interaction.customId }, 'rejected playback control');
+      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      return;
     }
-    await this.#respond(interaction, { content, ephemeral: true }, logger);
+    const { action, guildId } = target;
+    if (action === 'queue') {
+      const reply = queueReply(this.#bot(), this.#playback, guildId);
+      await this.#respond(interaction, { ...reply, ephemeral: true }, logger);
+      return;
+    }
+    const control = toControl(action, this.#playback.nowPlaying(guildId));
+    if (control === undefined) {
+      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      return;
+    }
+    const live = this.#cards.isLive(guildId, interaction.message.id);
+    const voiceChannelId = interaction.inCachedGuild()
+      ? (interaction.member.voice.channelId ?? undefined)
+      : undefined;
+    let changed: boolean;
+    try {
+      changed = runControl({ cards: this.#cards, playback: this.#playback }, control, {
+        guildId,
+        userId: interaction.user.id,
+        voiceChannelId,
+      });
+    } catch (error) {
+      if (!(error instanceof UserInputError)) throw error;
+      logger.info({ control: action, err: error }, 'command rejected');
+      const message = userErrorMessage(error) ?? CONTROL_FAILED_MESSAGE;
+      await this.#respond(interaction, privately(message), logger);
+      return;
+    }
+    if (!changed) {
+      const message = control.kind === 'shuffle' ? EMPTY_QUEUE_MESSAGE : CONTROL_FAILED_MESSAGE;
+      await this.#respond(interaction, privately(message), logger);
+    } else if (live) {
+      await this.#updateCard(interaction, guildId, control, logger);
+    } else {
+      await this.#respond(interaction, privately(controlMessage(control)), logger);
+    }
   }
 
   async #handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -161,6 +192,7 @@ export class InteractionHandler {
     this.#metrics.recordCommand(command.definition.name);
     const execute = (): Promise<Reply> | Reply =>
       command.execute({
+        channelId: interaction.channelId,
         guildId: interaction.guildId,
         integerOption: (name) => interaction.options.getInteger(name) ?? undefined,
         option: (name) => interaction.options.getString(name) ?? undefined,
@@ -183,12 +215,57 @@ export class InteractionHandler {
     reply: Reply,
     logger: Logger,
   ): Promise<void> {
-    const { ephemeral = false, ...message } = reply;
+    const { card, ephemeral = false, ...message } = reply;
+    if (card !== undefined) {
+      const sent = await this.#sendCard(interaction, card, logger);
+      if (sent || (message.content === undefined && message.embeds === undefined)) return;
+    }
     const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
     try {
       if (interaction.deferred) await interaction.editReply(message);
       else await interaction.reply({ ...message, ...flags });
     } catch (error) {
+      logger.error({ err: error }, 'failed to respond to interaction');
+    }
+  }
+
+  async #sendCard(
+    interaction: ButtonInteraction | ChatInputCommandInteraction,
+    card: CardClaim,
+    logger: Logger,
+  ): Promise<boolean> {
+    let message: CardMessage | undefined;
+    try {
+      if (interaction.deferred) {
+        message = await interaction.editReply(card.payload);
+      } else {
+        const response = await interaction.reply({ ...card.payload, withResponse: true });
+        message = response.resource?.message ?? undefined;
+      }
+      return true;
+    } catch (error) {
+      logger.warn({ err: error }, 'player card reply failed');
+      return false;
+    } finally {
+      card.settle(message);
+    }
+  }
+
+  /** Skips and stops replace the card soon, so only other controls render it here. */
+  async #updateCard(
+    interaction: ButtonInteraction,
+    guildId: string,
+    control: Control,
+    logger: Logger,
+  ): Promise<void> {
+    const payload =
+      control.kind === 'skip' || control.kind === 'stop'
+        ? undefined
+        : this.#cards.respond(guildId, interaction.message.id);
+    try {
+      await (payload === undefined ? interaction.deferUpdate() : interaction.update(payload));
+    } catch (error) {
+      if (payload !== undefined) this.#cards.refresh(guildId);
       logger.error({ err: error }, 'failed to respond to interaction');
     }
   }
@@ -232,4 +309,16 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'Saturn is shutting down. Please, try again later';
   }
   return undefined;
+}
+
+function privately(content: string): Reply {
+  return { content, ephemeral: true };
+}
+
+function toControl(
+  action: Exclude<PlayerAction, 'queue'>,
+  current: NowPlaying | undefined,
+): Control | undefined {
+  if (action !== 'loop') return { kind: action };
+  return current === undefined ? undefined : { kind: 'loop', mode: nextLoopMode(current.loop) };
 }

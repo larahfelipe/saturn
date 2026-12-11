@@ -31,6 +31,10 @@ accepted. Behavior differences from the Go implementation are listed in
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
   file-system discovery.
+- **Playback is observed, not polled.** `GuildPlayer` reports to a
+  `PlaybackObserver` port, synchronously, and logs anything the observer
+  throws, so the player card never changes or breaks playback. The
+  application layer stays free of discord.js.
 - **Typed error hierarchy** rooted at `SaturnError`. `UserInputError` and
   `ExternalServiceError` are mapped to replies in one place
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
@@ -153,6 +157,28 @@ structurally:
   skipped song stays in the rotation. `skipto` drops the songs it passes, as
   without a loop. A failed track is not requeued, so a broken video cannot
   loop forever, and the mode resets when the player leaves the channel.
+
+## Player card
+
+- **One live card per guild.** It is posted when a song starts, in the
+  channel of the latest `play`, and the previous one is deleted, so the channel
+  does not fill with stale controls. The first song's card is the `play` reply
+  itself. Queued songs get a compact reply without controls.
+- **Edits are coalesced.** Changes within 1 s become one edit, with one
+  request in flight per card, which stays far below Discord's rate limits
+  during bursts such as several queued songs or repeated button presses.
+- **No progress edits.** The card shows `Ends <t:…:R>`, which Discord clients
+  count down themselves, or the position while paused. `nowplaying` adds a
+  progress bar as of when it was sent. Editing a bar every few seconds would
+  spend the rate limit and still lag.
+- **Button presses answer with the card.** A press on the live card updates it
+  in the interaction response, so the member sees the change at once and no
+  separate reply is sent; only failures reply, privately. Presses on older
+  messages still work, with a private confirmation.
+- **Nobody is pinged.** Every card is sent with `allowedMentions: { parse: [] }`;
+  mentions only name members. Titles and artists are escaped as markdown.
+- **The card is optional.** Failing to post or edit it is logged once and
+  playback goes on. It never retries in a loop.
 
 ## Resource management
 

@@ -148,6 +148,12 @@ in my voice channel to do that`. Go accepted them from anyone.
 - A user may send 5 `play` requests in any 10 s; beyond that `play` replies
   `You are adding songs too quickly. Please, try again in N seconds`. Go had
   no limit.
+- Each song gets one live player card with its artwork, artist, countdown,
+  queue and six buttons (pause or resume, skip, stop, loop, shuffle, queue),
+  edited in place and turned into a session recap when playback ends. Go
+  replied to every `play` with an embed and four buttons. Queued songs get a
+  reply without buttons, and old `pause_`, `unpause_`, `skip_` and `stop_`
+  buttons keep working.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
 - New commands: `playnext`, `skipto`, `nowplaying`, `queue`, `remove`, `move`,

@@ -52,7 +52,9 @@
 - **YouTube Playback**: Audio is streamed through FFmpeg and encoded to Opus at the voice channel's bitrate.
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
-- **Playback Controls**: Slash commands plus Pause, Resume, Skip and Stop buttons on every track.
+- **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
+  Its buttons pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+- **Playback Controls**: Slash commands for everything the card's buttons do, and more.
 - **Queue Management**: Page through the queue, see the current song's progress, and reorder, shuffle or trim the queue.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
@@ -77,7 +79,7 @@ Anyone can view the queue and the current song.
 | `skip`       | None                     | Skip the current track                              |
 | `skipto`     | `position:<n>`           | Skip to a queued track, dropping the ones before it |
 | `stop`       | None                     | Stop playback and clear the queue                   |
-| `nowplaying` | None                     | Show the current track and its progress             |
+| `nowplaying` | None                     | Show the player card with the song's progress       |
 | `queue`      | `page:<n>` (optional)    | Show the queue, 10 tracks per page                  |
 | `remove`     | `position:<n>`           | Remove a track from the queue                       |
 | `move`       | `from:<n>` `to:<n>`      | Move a track to another queue position              |
@@ -93,7 +95,7 @@ Anyone can view the queue and the current song.
 ## Prerequisites
 
 - A Discord application and bot token from the [Discord Developer Portal](https://discord.com/developers/applications).
-  Invite the bot with the `bot` and `applications.commands` scopes and the View Channels, Connect and Speak permissions.
+  Invite the bot with the `bot` and `applications.commands` scopes and the View Channels, Send Messages, Connect and Speak permissions.
   No privileged gateway intents are needed.
 - **Docker** (recommended), or **Node.js 26** and **FFmpeg** with the `libopus` encoder.
 

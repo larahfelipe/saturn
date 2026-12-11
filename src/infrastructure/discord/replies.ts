@@ -1,5 +1,5 @@
-import { ButtonStyle, ComponentType, escapeMarkdown } from 'discord.js';
-import type { APIActionRowComponent, APIButtonComponent, APIEmbed } from 'discord.js';
+import { escapeMarkdown } from 'discord.js';
+import type { APIEmbed } from 'discord.js';
 
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
@@ -8,15 +8,6 @@ import type { Track } from '../../domain/music/Track.ts';
 export interface BotProfile {
   readonly avatarUrl: string | undefined;
   readonly username: string;
-}
-
-export type PlaybackControl = 'pause' | 'skip' | 'stop' | 'unpause';
-
-export interface Reply {
-  readonly components?: readonly APIActionRowComponent<APIButtonComponent>[];
-  readonly content?: string;
-  readonly embeds?: readonly APIEmbed[];
-  readonly ephemeral?: boolean;
 }
 
 export const IDLE_MESSAGE = 'There is no song playing right now';
@@ -35,11 +26,11 @@ const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
   track: '🔂 Looping this song',
 };
 export const CONTROL_FAILED_MESSAGE = 'Command could not be completed (player might be idle)';
-export const CONTROL_MESSAGES: Readonly<Record<PlaybackControl, string>> = {
+export const CONTROL_MESSAGES: Readonly<Record<'pause' | 'resume' | 'skip' | 'stop', string>> = {
   pause: 'Playback paused ⏸️',
+  resume: 'Playback resumed ▶️',
   skip: 'Song skipped ⏭️',
   stop: 'Playback stopped 🛑',
-  unpause: 'Playback resumed ▶️',
 };
 
 const COLORS = {
@@ -53,21 +44,6 @@ const PROGRESS_SEGMENTS = 20;
 
 const NOW_PLAYING_ICON =
   'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true';
-
-const CONTROL_BUTTONS: readonly {
-  readonly control: PlaybackControl;
-  readonly emoji: string;
-  readonly label: string;
-  readonly style:
-    ButtonStyle.Danger | ButtonStyle.Primary | ButtonStyle.Secondary | ButtonStyle.Success;
-}[] = [
-  { control: 'pause', emoji: '⏸️', label: 'Pause', style: ButtonStyle.Secondary },
-  { control: 'unpause', emoji: '▶️', label: 'Resume', style: ButtonStyle.Success },
-  { control: 'skip', emoji: '⏭️', label: 'Skip', style: ButtonStyle.Primary },
-  { control: 'stop', emoji: '🛑', label: 'Stop', style: ButtonStyle.Danger },
-];
-
-const CONTROLS: ReadonlySet<string> = new Set(CONTROL_BUTTONS.map(({ control }) => control));
 
 export function errorEmbed(bot: BotProfile, description: string, now = new Date()): APIEmbed {
   return {
@@ -104,6 +80,11 @@ export function formatProgress(elapsedMs: number, durationMs: number): string {
   return `${bar} ${formatPosition(elapsedMs, durationMs)}`;
 }
 
+export function markdownLink(text: string, url: string): string {
+  const label = escapeMarkdown(text).replaceAll(/[[\]]/g, String.raw`\$&`);
+  return `[${label}](${url.replaceAll(')', '%29')})`;
+}
+
 export function nowPlayingEmbed(track: Track): APIEmbed {
   return {
     ...trackDetails(track),
@@ -113,6 +94,7 @@ export function nowPlayingEmbed(track: Track): APIEmbed {
   };
 }
 
+/** The reply to `nowplaying` when Discord rejects the player card. */
 export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowPlaying): APIEmbed {
   return {
     ...trackDetails(track),
@@ -120,30 +102,6 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
     color: COLORS.playing,
     description: `Requested by <@${track.requestedBy}>`,
     footer: { text: withLoop(formatProgress(elapsedMs, track.durationMs), loop) },
-  };
-}
-
-export function parseControlId(
-  customId: string,
-): { readonly control: PlaybackControl; readonly guildId: string } | undefined {
-  const separator = customId.indexOf('_');
-  if (separator === -1) return undefined;
-  const control = customId.slice(0, separator);
-  const guildId = customId.slice(separator + 1);
-  if (!isControl(control) || !/^\d{17,20}$/.test(guildId)) return undefined;
-  return { control, guildId };
-}
-
-export function playbackControls(guildId: string): APIActionRowComponent<APIButtonComponent> {
-  return {
-    components: CONTROL_BUTTONS.map(({ control, emoji, label, style }) => ({
-      custom_id: `${control}_${guildId}`,
-      emoji: { name: emoji },
-      label,
-      style,
-      type: ComponentType.Button,
-    })),
-    type: ComponentType.ActionRow,
   };
 }
 
@@ -205,15 +163,11 @@ export function standardEmbed(bot: BotProfile, description: string, now = new Da
 }
 
 export function trackLink(track: Track): string {
-  return `[${escapeMarkdown(track.title).replaceAll(/[[\]]/g, String.raw`\$&`)}](${track.url})`;
+  return markdownLink(track.title, track.url);
 }
 
 function avatar(bot: BotProfile): { icon_url?: string } {
   return bot.avatarUrl === undefined ? {} : { icon_url: bot.avatarUrl };
-}
-
-function isControl(value: string): value is PlaybackControl {
-  return CONTROLS.has(value);
 }
 
 function queueEntry(track: Track, time: string): string {

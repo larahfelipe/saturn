@@ -12,12 +12,12 @@ src/
 ├── domain/music/        Track, TrackQueue, PlaybackState transitions, domain errors
 ├── application/
 │   ├── music/           GuildPlayer, PlayerRegistry, PlaybackService
-│   ├── ports/           TrackResolver, Voice (VoiceConnector, AudioSession), Logger
+│   ├── ports/           TrackResolver, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver over @distube/ytdl-core), cookie sign-in
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding
-│   ├── discord/         DiscordClient, InteractionHandler, commands, replies
+│   ├── discord/         DiscordClient, InteractionHandler, commands, replies, player card
 │   ├── logging/         pino logger factory
 │   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP)
 ├── config/              Environment loading and validation
@@ -46,6 +46,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
 
 - **`GuildPlayer`** owns one guild's queue, playback state, voice session and
   in-flight work. See [concurrency](decisions.md#concurrency-per-guild-serialization-and-epochs).
+  It tells a `PlaybackObserver` when a track starts, when what the player
+  shows changes, and when playback ends and why.
 - **`PlayerRegistry`** creates a player on first use, drops it once it is idle,
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
@@ -72,6 +74,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
 - **`InteractionHandler`** routes slash commands and playback buttons to
   handlers, acknowledges each interaction exactly once, maps errors to replies
   and counts commands. Deferred commands of a guild run in arrival order.
+- **`PlayerCardPresenter`** is the `PlaybackObserver`. It keeps one live player
+  card per guild (rendered by `playerCard`) and posts, edits, replaces and
+  ends it. See [player card](#player-card).
 - **`CommandRegistry`** pairs the command definitions (data sent to Discord)
   with their handlers (execution) and synchronizes the definitions.
 - **`DiscordClient`** wraps the discord.js `Client`: login, command
@@ -105,7 +110,7 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
       5. TrackQueue.enqueue → position
       6. start the playback loop if nothing is playing
       once the last request failed, leave the channel or free the reservation
-  ← "Now playing" or "Queued at position n" embed with control buttons
+  ← the player card when the song started, or a "Queued at position n" embed
 ```
 
 ### Playback loop
@@ -135,8 +140,9 @@ the member's voice channel; members outside the bot's channel are refused.
 These are synchronous state changes, so they never wait behind a slow `play`.
 `skip` aborts the current track's signal. `stop` aborts the player's epoch,
 which also cancels in-flight resolution and connection attempts. Button custom
-IDs carry the guild ID, and the handler acts only when it matches the
-interaction's guild.
+IDs are `player:<action>:<guildId>`, and the handler acts only when the guild
+matches the interaction's. The `pause_`, `unpause_`, `skip_` and `stop_<guildId>`
+IDs of replies sent before the player card still work.
 
 The queue edits work the same way. Positions count from 1 for the next track,
 as `queue` shows them; a position outside the queue is refused and nothing
@@ -149,6 +155,36 @@ playback loop puts it back before dequeuing the next one: at the front in
 or not. A failed track is never put back, a stop puts nothing back, and the
 mode returns to `off` when the player leaves the channel. The preload follows
 the mode, so a looped song is preloaded like any next song.
+
+### Player card
+
+```text
+GuildPlayer ─trackStarted→ PlayerCardPresenter   mark the card to be posted, in ~1 s
+  the play reply claims it first (first song):   the reply is sent as the card
+  otherwise: post it in the channel of the guild's latest play, delete the old one
+GuildPlayer ─playbackChanged→                    edit the card, in ~1 s
+button on the live card
+  pause, resume, loop, shuffle → the interaction updates the card in place
+  skip, stop                   → acknowledged; the next card or the end follows
+  queue                        → the queue, privately
+button on an older message     → applied, confirmed privately
+GuildPlayer ─playbackEnded→                      edit the card into the session recap
+```
+
+Changes within the delay become one edit, and a card has at most one request
+to Discord in flight; an edit identical to what is shown is skipped. Replies
+that take the card's place (`play`, `nowplaying`, a button press) cancel the
+pending edit, since they carry the same content. Controls run inside
+`PlayerCardPresenter.attribute`, so the card says who paused, skipped, looped,
+shuffled or stopped, and only when the change happened. The countdown is a
+Discord timestamp that each client counts down, so the card is not edited
+while a song plays.
+
+If the bot cannot post in the channel, it logs `player card unavailable` once
+and plays on without a card until `play` is used in another channel or
+playback starts again. If
+Discord rejects the card as a reply, the plain embed is sent instead and the
+card is posted separately.
 
 ### Empty channel
 

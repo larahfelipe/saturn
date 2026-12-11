@@ -11,6 +11,7 @@ import { CommandRegistry } from './infrastructure/discord/CommandRegistry.ts';
 import { createCommandHandlers } from './infrastructure/discord/commands.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
 import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
+import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';
 import { createLogger, flushLogger } from './infrastructure/logging/logger.ts';
 import { Metrics } from './infrastructure/metrics/Metrics.ts';
 import { MetricsServer } from './infrastructure/metrics/MetricsServer.ts';
@@ -54,8 +55,17 @@ async function main(): Promise<void> {
     logger,
     token: config.botToken,
   });
+  const cards = new PlayerCardPresenter({
+    channels: (channelId) => discord.textChannel(channelId),
+    logger,
+    playback: {
+      nowPlaying: (guildId) => playback.nowPlaying(guildId),
+      upcoming: (guildId) => playback.upcoming(guildId),
+    },
+  });
   const registry = new PlayerRegistry({
     logger,
+    observer: cards,
     resolver: new YouTubeTrackResolver(youtube),
     voice: new VoiceConnectionManager({
       channels: (target) => discord.voiceChannel(target),
@@ -63,12 +73,14 @@ async function main(): Promise<void> {
       logger,
     }),
   });
-  const playback = new PlaybackService(registry);
+  // Annotated to break a type inference cycle with the card presenter's closures above.
+  const playback: PlaybackService = new PlaybackService(registry);
   const bot = () => discord.botProfile;
   const commands = new CommandRegistry(
     COMMAND_DEFINITIONS,
     createCommandHandlers({
       bot,
+      cards,
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => discord.heartbeatLatency,
       playback,
@@ -79,7 +91,14 @@ async function main(): Promise<void> {
     commands: COMMAND_DEFINITIONS.map(({ name }) => name),
   });
   const metricsServer = new MetricsServer({ logger, source: metrics });
-  const interactions = new InteractionHandler({ bot, commands, logger, metrics, playback });
+  const interactions = new InteractionHandler({
+    bot,
+    cards,
+    commands,
+    logger,
+    metrics,
+    playback,
+  });
   discord.onInteraction((interaction) => interactions.handle(interaction));
   discord.onListenersChange((update) => {
     playback.updateListeners(update);
@@ -94,6 +113,7 @@ async function main(): Promise<void> {
         name: 'players',
         run: () => {
           registry.close();
+          cards.dispose();
         },
       },
       { name: 'discord gateway', run: () => discord.stop() },

@@ -1,7 +1,11 @@
 import { PassThrough } from 'node:stream';
-import { setImmediate as nextMacrotask } from 'node:timers/promises';
+import { setImmediate as nextMacrotask, setTimeout as sleep } from 'node:timers/promises';
 
 import type { Logger } from '../../src/application/ports/Logger.ts';
+import type {
+  PlaybackEndReason,
+  PlaybackObserver,
+} from '../../src/application/ports/PlaybackObserver.ts';
 import type {
   AudioSource,
   ResolvedTrack,
@@ -234,8 +238,34 @@ export class RecordingLogger implements Logger {
   }
 }
 
+/** Records observer calls as `started:<trackId>`, `changed` and `ended:<reason>`. */
+export class RecordingObserver implements PlaybackObserver {
+  readonly events: string[] = [];
+
+  playbackChanged(): void {
+    this.events.push('changed');
+  }
+
+  playbackEnded(_guildId: string, reason: PlaybackEndReason): void {
+    this.events.push(`ended:${reason}`);
+  }
+
+  trackStarted(_guildId: string, track: { readonly id: string }): void {
+    this.events.push(`started:${track.id}`);
+  }
+}
+
 export async function flush(turns = 3): Promise<void> {
   for (let turn = 0; turn < turns; turn++) await nextMacrotask();
+}
+
+/**
+ * Waits until the zero-delay timers scheduled so far have run, which Node runs
+ * in order, then lets the work they started finish.
+ */
+export async function flushTimers(): Promise<void> {
+  await sleep(0);
+  await flush();
 }
 
 export function trackUrl(id: string): string {

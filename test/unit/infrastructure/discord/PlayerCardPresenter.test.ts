@@ -1,0 +1,443 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
+import type { Track } from '../../../../src/domain/music/Track.ts';
+import type { CardPayload } from '../../../../src/infrastructure/discord/playerCard.ts';
+import {
+  CARD_UPDATE_DELAY_MS,
+  PlayerCardPresenter,
+} from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type {
+  CardClaim,
+  PlaybackView,
+} from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { RecordingLogger } from '../../../fixtures/fakes.ts';
+import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
+
+const GUILD = '123456789012345678';
+const TEXT_CHANNEL = '323456789012345678';
+const USER = '300000000000000003';
+
+class FakePlayback implements PlaybackView {
+  current: NowPlaying | undefined;
+  queue: Track[] = [];
+
+  nowPlaying(): NowPlaying | undefined {
+    return this.current;
+  }
+
+  upcoming(): readonly Track[] {
+    return this.queue;
+  }
+}
+
+function claimed(claim: CardClaim | undefined): CardClaim {
+  if (claim === undefined) throw new Error('nothing claimed');
+  return claim;
+}
+
+function contents(payload: CardPayload | undefined): string {
+  return JSON.stringify(payload);
+}
+
+async function settle(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(CARD_UPDATE_DELAY_MS);
+}
+
+describe(PlayerCardPresenter, () => {
+  let channel: FakeCardChannel;
+  let channels: Map<string, FakeCardChannel>;
+  let logger: RecordingLogger;
+  let playback: FakePlayback;
+  let presenter: PlayerCardPresenter;
+  let now: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    now = Date.UTC(2026, 11, 11, 21);
+    channel = new FakeCardChannel();
+    channels = new Map([[TEXT_CHANNEL, channel]]);
+    logger = new RecordingLogger();
+    playback = new FakePlayback();
+    presenter = new PlayerCardPresenter({
+      channels: (id) => channels.get(id),
+      logger,
+      now: () => now,
+      playback,
+    });
+  });
+
+  afterEach(() => {
+    presenter.dispose();
+    vi.useRealTimers();
+  });
+
+  function pause(): void {
+    const current = playback.current;
+    if (current === undefined) throw new Error('nothing playing');
+    playback.current = { ...current, paused: true };
+  }
+
+  function start(id: string, requestedBy = USER): Track {
+    const track = makeTrack({ id, requestedBy, title: `Song ${id}` });
+    playback.current = { channelId: 'voice-1', elapsedMs: 0, loop: 'off', paused: false, track };
+    presenter.trackStarted(GUILD, track);
+    return track;
+  }
+
+  async function startPosted(): Promise<FakeCardMessage> {
+    presenter.useChannel(GUILD, TEXT_CHANNEL);
+    start('aaaaaaaaaaa');
+    await settle();
+    const message = channel.messages.at(-1);
+    if (message === undefined) throw new Error('no card posted');
+    return message;
+  }
+
+  it('posts the card a moment after a track starts, in the channel last used', async () => {
+    presenter.useChannel(GUILD, TEXT_CHANNEL);
+    start('aaaaaaaaaaa');
+
+    await vi.advanceTimersByTimeAsync(CARD_UPDATE_DELAY_MS - 1);
+    expect(channel.messages).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(channel.messages).toHaveLength(1);
+    expect(contents(channel.messages[0]?.payload)).toContain('Song aaaaaaaaaaa');
+    expect(presenter.isLive(GUILD, 'message-1')).toBe(true);
+  });
+
+  it('turns a burst of changes into one edit and skips edits that change nothing', async () => {
+    const card = await startPosted();
+
+    playback.queue = [makeTrack({ id: 'bbbbbbbbbbb' })];
+    presenter.playbackChanged(GUILD);
+    playback.queue = [makeTrack({ id: 'bbbbbbbbbbb' }), makeTrack({ id: 'ccccccccccc' })];
+    presenter.playbackChanged(GUILD);
+    await settle();
+    presenter.playbackChanged(GUILD);
+    await settle();
+
+    expect(card.edits).toHaveLength(1);
+    expect(contents(card.edits[0])).toContain('1 more song');
+  });
+
+  it('replaces the card when the next track starts', async () => {
+    const first = await startPosted();
+
+    start('bbbbbbbbbbb');
+    await settle();
+
+    expect(channel.messages).toHaveLength(2);
+    expect(contents(channel.messages[1]?.payload)).toContain('Song bbbbbbbbbbb');
+    expect(first.deleted).toBe(true);
+  });
+
+  it('keeps one request in flight and applies later changes after it', async () => {
+    channel.manual = true;
+    presenter.useChannel(GUILD, TEXT_CHANNEL);
+    start('aaaaaaaaaaa');
+    await settle();
+
+    pause();
+    presenter.playbackChanged(GUILD);
+    await settle();
+    expect(channel.messages).toHaveLength(1);
+
+    channel.release();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(channel.messages).toHaveLength(1);
+    expect(contents(channel.messages[0]?.edits[0])).toContain('Paused at');
+  });
+
+  describe('replies', () => {
+    it('lets the reply to play become the card of the track it started', async () => {
+      start('aaaaaaaaaaa');
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+
+      const claim = presenter.claim(GUILD);
+      expect(contents(claim?.payload)).toContain('Song aaaaaaaaaaa');
+      const reply = new FakeCardMessage('reply-1', claimed(claim).payload);
+      claim?.settle(reply);
+      await settle();
+      expect(channel.messages).toHaveLength(0);
+
+      pause();
+      presenter.playbackChanged(GUILD);
+      await settle();
+      expect(reply.edits).toHaveLength(1);
+      expect(presenter.isLive(GUILD, 'reply-1')).toBe(true);
+    });
+
+    it('posts the card itself when the reply could not be sent', async () => {
+      start('aaaaaaaaaaa');
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+
+      presenter.claim(GUILD)?.settle(undefined);
+      await settle();
+
+      expect(channel.messages).toHaveLength(1);
+    });
+
+    it('claims only a card that is not posted yet, unless asked to replace it', async () => {
+      const card = await startPosted();
+
+      expect(presenter.claim(GUILD)).toBeUndefined();
+      const claim = presenter.claim(GUILD, { progress: true, replace: true });
+      expect(contents(claim?.payload)).toContain('●');
+      claim?.settle(new FakeCardMessage('reply-1', claim.payload));
+
+      expect(card.deleted).toBe(true);
+      expect(presenter.isLive(GUILD, 'reply-1')).toBe(true);
+    });
+
+    it('waits for a pending reply before posting the next card', async () => {
+      start('aaaaaaaaaaa');
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      const claim = presenter.claim(GUILD);
+
+      start('bbbbbbbbbbb');
+      await settle();
+      expect(channel.messages).toHaveLength(0);
+
+      const reply = new FakeCardMessage('reply-1', claimed(claim).payload);
+      claim?.settle(reply);
+      await settle();
+      expect(channel.messages).toHaveLength(1);
+      expect(reply.deleted).toBe(true);
+    });
+  });
+
+  describe('buttons', () => {
+    it('renders the card for a press on it and drops the pending edit', async () => {
+      const card = await startPosted();
+
+      pause();
+      presenter.playbackChanged(GUILD);
+      const payload = presenter.respond(GUILD, card.id);
+      await settle();
+
+      expect(contents(payload)).toContain('Paused at');
+      expect(card.edits).toHaveLength(0);
+    });
+
+    it('leaves other messages and a card with a request in flight to the presenter', async () => {
+      channel.manual = true;
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa');
+      await settle();
+
+      expect(presenter.respond(GUILD, 'message-1')).toBeUndefined();
+      channel.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(presenter.respond(GUILD, 'message-9')).toBeUndefined();
+      expect(presenter.respond(GUILD, 'message-1')).toBeDefined();
+    });
+
+    it('edits the card again after a button update failed', async () => {
+      const card = await startPosted();
+      presenter.respond(GUILD, card.id);
+
+      presenter.refresh(GUILD);
+      await settle();
+
+      expect(card.edits).toHaveLength(1);
+    });
+  });
+
+  describe('notes', () => {
+    it('shows who paused until the next track starts', async () => {
+      const card = await startPosted();
+
+      expect(presenter.attribute(GUILD, { kind: 'pause', userId: USER }, () => true)).toBe(true);
+      await settle();
+      expect(contents(card.edits[0])).toContain(`paused by <@${USER}>`);
+
+      start('bbbbbbbbbbb');
+      await settle();
+      expect(contents(channel.messages[1]?.payload)).not.toContain('paused by');
+    });
+
+    it('carries a skip over to the card of the next track only', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      const skipped = start('aaaaaaaaaaa');
+      await settle();
+
+      presenter.attribute(GUILD, { kind: 'skip', track: skipped, userId: USER }, () => true);
+      start('bbbbbbbbbbb');
+      await settle();
+      start('ccccccccccc');
+      await settle();
+
+      expect(contents(channel.messages[1]?.payload)).toContain('skipped “Song aaaaaaaaaaa”');
+      expect(contents(channel.messages[2]?.payload)).not.toContain('skipped');
+    });
+
+    it('credits who stopped playback at its end', async () => {
+      const card = await startPosted();
+
+      presenter.attribute(GUILD, { kind: 'stop', userId: USER }, () => {
+        presenter.playbackEnded(GUILD, 'stopped');
+        return true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(card.edits[0])).toContain(`Stopped by <@${USER}>.`);
+    });
+
+    it('credits nobody for a change that did not happen', async () => {
+      const card = await startPosted();
+
+      expect(presenter.attribute(GUILD, { kind: 'pause', userId: USER }, () => false)).toBe(false);
+      presenter.attribute(GUILD, { kind: 'stop', userId: USER }, () => false);
+      await settle();
+      presenter.playbackEnded(GUILD, 'stopped');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(card.edits).toHaveLength(1);
+      expect(contents(card.edits[0])).toContain('Playback was stopped.');
+    });
+
+    it('credits nobody once a failed change has thrown', async () => {
+      const card = await startPosted();
+      const failure = new Error('not listening');
+
+      expect(() =>
+        presenter.attribute(GUILD, { kind: 'stop', userId: USER }, () => {
+          throw failure;
+        }),
+      ).toThrow(failure);
+      presenter.playbackEnded(GUILD, 'stopped');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(card.edits[0])).toContain('Playback was stopped.');
+    });
+
+    it('leaves out earlier notes when playback ends for another reason', async () => {
+      const card = await startPosted();
+      presenter.attribute(GUILD, { kind: 'pause', userId: USER }, () => true);
+      await settle();
+
+      presenter.playbackEnded(GUILD, 'connection-lost');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(card.edits[1])).not.toContain('paused by');
+    });
+  });
+
+  describe('end of playback', () => {
+    it('turns the card into a summary without buttons', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa', '100000000000000001');
+      await settle();
+      start('bbbbbbbbbbb', '100000000000000002');
+      await settle();
+      now += 600_000;
+
+      presenter.playbackEnded(GUILD, 'channel-empty');
+      await vi.advanceTimersByTimeAsync(0);
+
+      const ended = contents(channel.messages[1]?.edits[0]);
+      expect(ended).toContain('Everyone left <#voice-1>, so I left too.');
+      expect(ended).toContain('2 songs · 10 minutes · from 2 people');
+      expect(ended).not.toContain('custom_id');
+      presenter.playbackChanged(GUILD);
+      await settle();
+      expect(channel.messages[1]?.edits).toHaveLength(1);
+    });
+
+    it('posts nothing for playback that ended before its card', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa');
+
+      presenter.playbackEnded(GUILD, 'finished');
+      await settle();
+
+      expect(channel.messages).toHaveLength(0);
+    });
+
+    it('ends a reply that was still being sent', async () => {
+      start('aaaaaaaaaaa');
+      const claim = presenter.claim(GUILD);
+      presenter.playbackEnded(GUILD, 'finished');
+
+      const reply = new FakeCardMessage('reply-1', claimed(claim).payload);
+      claim?.settle(reply);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(reply.edits[0])).toContain('The queue finished.');
+    });
+
+    it('starts a fresh card for the next session', async () => {
+      await startPosted();
+      presenter.playbackEnded(GUILD, 'finished');
+
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('bbbbbbbbbbb');
+      await settle();
+
+      expect(channel.messages).toHaveLength(2);
+      expect(channel.messages[0]?.deleted).toBe(false);
+    });
+  });
+
+  describe('failures', () => {
+    it('warns once and carries on without a card when posting fails', async () => {
+      channel.failSends = true;
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa');
+      await settle();
+      start('bbbbbbbbbbb');
+      await settle();
+
+      expect(logger.at('warn')).toMatchObject([{ message: 'player card unavailable' }]);
+    });
+
+    it('tries again in the channel of a later play', async () => {
+      channel.failSends = true;
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa');
+      await settle();
+      const other = new FakeCardChannel();
+      channels.set('423456789012345678', other);
+
+      presenter.useChannel(GUILD, '423456789012345678');
+      await settle();
+
+      expect(other.messages).toHaveLength(1);
+    });
+
+    it('stops editing a card it can no longer edit', async () => {
+      const card = await startPosted();
+      card.failEdits = true;
+
+      presenter.attribute(GUILD, { kind: 'pause', userId: USER }, () => true);
+      await settle();
+      start('bbbbbbbbbbb');
+      await settle();
+
+      expect(channel.messages).toHaveLength(1);
+      expect(logger.at('warn')).toHaveLength(1);
+    });
+
+    it('posts no card without a channel to post in', async () => {
+      start('aaaaaaaaaaa');
+      await settle();
+
+      expect(logger.at('warn')).toMatchObject([{ message: 'player card unavailable' }]);
+    });
+  });
+
+  it('forgets every card once disposed', async () => {
+    presenter.useChannel(GUILD, TEXT_CHANNEL);
+    start('aaaaaaaaaaa');
+
+    presenter.dispose();
+    await settle();
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(channel.messages).toHaveLength(0);
+  });
+});

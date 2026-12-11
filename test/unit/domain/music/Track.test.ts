@@ -5,6 +5,7 @@ import { createTrack } from '../../../../src/domain/music/Track.ts';
 import type { Track } from '../../../../src/domain/music/Track.ts';
 
 const VALID: Track = {
+  artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
   artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
   durationMs: 213_000,
   id: 'dQw4w9WgXcQ',
@@ -28,6 +29,14 @@ describe(createTrack, () => {
     expect(track.durationMs).toBe(0);
   });
 
+  it('trims the artist name and accepts an artist without a link', () => {
+    const track = createTrack({ ...VALID, artist: { name: ' Rick Astley ', url: undefined } });
+
+    expect(track.artist).toEqual({ name: 'Rick Astley', url: undefined });
+    expect(Object.isFrozen(track.artist)).toBe(true);
+    expect(createTrack({ ...VALID, artist: undefined }).artist).toBeUndefined();
+  });
+
   it.each([
     ['id', { id: '' }],
     ['title', { title: ' '.repeat(3) }],
@@ -37,6 +46,8 @@ describe(createTrack, () => {
     ['durationMs', { durationMs: 1.5 }],
     ['durationMs', { durationMs: NaN }],
     ['requestedBy', { requestedBy: '' }],
+    ['artist', { artist: { name: ' ', url: undefined } }],
+    ['artist', { artist: { name: 'Rick Astley', url: 'nope' } }],
   ] satisfies [string, Partial<Track>][])('rejects an invalid %s', (field, override) => {
     expect(() => createTrack({ ...VALID, ...override })).toThrow(new InvalidTrackError(field));
   });

@@ -22,6 +22,7 @@ import {
 } from '../../../fixtures/youtube.ts';
 
 const URL_OK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+const URL_CHANNEL = 'https://www.youtube.com/@RickAstleyYT';
 const REQUEST = { query: URL_OK, requestedBy: '42' };
 
 describe(parseYouTubeVideoUrl, () => {
@@ -102,6 +103,7 @@ describe(YouTubeTrackResolver, () => {
     );
 
     expect(track).toEqual({
+      artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
       artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
       durationMs: 213_000,
       id: 'dQw4w9WgXcQ',
@@ -110,6 +112,31 @@ describe(YouTubeTrackResolver, () => {
       url: URL_OK,
     });
     expect(client.infoCalls[0]?.video).toBe('dQw4w9WgXcQ');
+  });
+
+  it.each([
+    ['drops the Topic suffix', { name: 'Rick Astley - Topic' }, 'Rick Astley', URL_CHANNEL],
+    [
+      'upgrades an http link',
+      { url: URL_CHANNEL.replace(/^https:/u, 'http:') },
+      'Rick Astley',
+      URL_CHANNEL,
+    ],
+    ['keeps an artist without a link', { url: '' }, 'Rick Astley', undefined],
+  ])('%s of the channel', async (_, author, name, url) => {
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ author }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.artist).toEqual({ name, url });
+  });
+
+  it('leaves out a channel without a name', async () => {
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ author: { name: ' - Topic' } }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.artist).toBeUndefined();
   });
 
   it('refuses an invalid URL at once without calling YouTube', () => {

@@ -1,5 +1,6 @@
 import { PlayerUnavailableError } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
+import type { PlaybackObserver } from '../ports/PlaybackObserver.ts';
 import type { TrackResolver } from '../ports/TrackResolver.ts';
 import type { VoiceConnector } from '../ports/Voice.ts';
 import { GuildPlayer, MAX_QUEUE_LENGTH } from './GuildPlayer.ts';
@@ -7,6 +8,7 @@ import { GuildPlayer, MAX_QUEUE_LENGTH } from './GuildPlayer.ts';
 export interface PlayerRegistryOptions {
   readonly logger: Logger;
   readonly maxQueueLength?: number;
+  readonly observer?: PlaybackObserver;
   readonly resolver: TrackResolver;
   readonly voice: VoiceConnector;
 }
@@ -36,6 +38,7 @@ export class PlayerRegistry {
       guildId,
       logger: this.#options.logger.child({ guildId }),
       maxQueueLength: this.#options.maxQueueLength ?? MAX_QUEUE_LENGTH,
+      observer: this.#options.observer,
       onIdle: () => {
         this.#release(guildId, player);
       },

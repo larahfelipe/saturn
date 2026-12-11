@@ -1,5 +1,5 @@
 import { MessageFlags } from 'discord.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   InvalidTrackUrlError,
@@ -28,26 +28,36 @@ import {
   InteractionHandler,
   userErrorMessage,
 } from '../../../../src/infrastructure/discord/InteractionHandler.ts';
-import { playbackControls } from '../../../../src/infrastructure/discord/replies.ts';
+import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,
   flush,
+  flushTimers,
   RecordingLogger,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 import {
   FakeButtonInteraction,
+  FakeCardChannel,
+  FakeCardMessage,
   FakeCommandInteraction,
   FakeOtherInteraction,
   GUILD_ID,
   OTHER_GUILD_ID,
+  TEXT_CHANNEL_ID,
   USER_ID,
   VOICE_CHANNEL_ID,
 } from '../../../fixtures/interactions.ts';
+import type { ButtonInteractionOptions, ResponseCall } from '../../../fixtures/interactions.ts';
 
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const EPHEMERAL = MessageFlags.Ephemeral;
+const COMPONENTS_V2 = MessageFlags.IsComponentsV2;
+
+function optionsOf(response: ResponseCall | undefined): string {
+  return response !== undefined && 'options' in response ? JSON.stringify(response.options) : '';
+}
 
 function playInteraction(id = 'aaaaaaaaaaa', guildId = GUILD_ID): FakeCommandInteraction {
   return new FakeCommandInteraction('play', { guildId, options: { query: trackUrl(id) } });
@@ -61,17 +71,30 @@ describe(InteractionHandler, () => {
   let recorded: string[];
   let handlers: Record<CommandName, CommandHandler>;
   let handler: InteractionHandler;
+  let channel: FakeCardChannel;
+  let cards: PlayerCardPresenter;
 
   beforeEach(() => {
     resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
     logger = new RecordingLogger();
-    registry = new PlayerRegistry({ logger, resolver, voice });
+    channel = new FakeCardChannel();
+    cards = new PlayerCardPresenter({
+      channels: (id) => (id === TEXT_CHANNEL_ID ? channel : undefined),
+      logger,
+      playback: {
+        nowPlaying: (guildId) => playback.nowPlaying(guildId),
+        upcoming: (guildId) => playback.upcoming(guildId),
+      },
+      updateDelayMs: 0,
+    });
+    registry = new PlayerRegistry({ logger, observer: cards, resolver, voice });
     const playback = new PlaybackService(registry);
     recorded = [];
     handlers = {
       ...createCommandHandlers({
         bot: () => BOT,
+        cards,
         definitions: COMMAND_DEFINITIONS,
         heartbeatLatency: () => 37,
         playback,
@@ -79,6 +102,7 @@ describe(InteractionHandler, () => {
     };
     handler = new InteractionHandler({
       bot: () => BOT,
+      cards,
       commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
       logger,
       metrics: {
@@ -90,24 +114,95 @@ describe(InteractionHandler, () => {
     });
   });
 
+  afterEach(() => {
+    cards.dispose();
+  });
+
   describe('slash commands', () => {
-    it('defers play, then edits the reply with the result', async () => {
+    it('defers play, then turns the reply into the player card', async () => {
       const interaction = playInteraction();
 
       await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferReply' },
+        {
+          method: 'editReply',
+          options: expect.objectContaining({
+            allowedMentions: { parse: [] },
+            flags: COMPONENTS_V2,
+          }) as unknown,
+        },
+      ]);
+      expect(optionsOf(interaction.responses[1])).toContain(`player:pause:${GUILD_ID}`);
+      expect(cards.isLive(GUILD_ID, interaction.replyMessage.id)).toBe(true);
+      expect(channel.messages).toEqual([]);
+      expect(voice.calls[0]?.target).toEqual({ channelId: VOICE_CHANNEL_ID, guildId: GUILD_ID });
+      expect(recorded).toEqual(['play']);
+    });
+
+    it('falls back to the plain reply and posts the card itself when Discord rejects it', async () => {
+      const interaction = playInteraction();
+      interaction.rejectComponents = true;
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
 
       expect(interaction.responses).toEqual([
         { method: 'deferReply' },
         {
           method: 'editReply',
           options: {
-            components: [playbackControls(GUILD_ID)],
             embeds: [expect.objectContaining({ description: `Requested by <@${USER_ID}> Enjoy!` })],
           },
         },
       ]);
-      expect(voice.calls[0]?.target).toEqual({ channelId: VOICE_CHANNEL_ID, guildId: GUILD_ID });
-      expect(recorded).toEqual(['play']);
+      expect(logger.contextOf('warn', 'player card reply failed')).toMatchObject({
+        command: 'play',
+      });
+      expect(channel.messages).toHaveLength(1);
+      expect(cards.isLive(GUILD_ID, 'message-1')).toBe(true);
+    });
+
+    it('moves the card to the reply to nowplaying', async () => {
+      const play = playInteraction();
+      await handler.handle(play.asInteraction());
+      const interaction = new FakeCommandInteraction('nowplaying');
+      interaction.replyMessage = new FakeCardMessage('nowplaying-reply');
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: expect.objectContaining({ flags: COMPONENTS_V2, withResponse: true }) as unknown,
+        },
+      ]);
+      expect(play.replyMessage.deleted).toBe(true);
+      expect(cards.isLive(GUILD_ID, 'nowplaying-reply')).toBe(true);
+    });
+
+    it('answers nowplaying with the progress and keeps the card when Discord rejects it', async () => {
+      const play = playInteraction();
+      await handler.handle(play.asInteraction());
+      const interaction = new FakeCommandInteraction('nowplaying');
+      interaction.rejectComponents = true;
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            embeds: [expect.objectContaining({ footer: { text: expect.any(String) as string } })],
+          },
+        },
+      ]);
+      expect(play.replyMessage.deleted).toBe(false);
+      expect(cards.isLive(GUILD_ID, play.replyMessage.id)).toBe(true);
+      expect(channel.messages).toEqual([]);
     });
 
     it('defers before resolving the track', async () => {
@@ -284,6 +379,7 @@ describe(InteractionHandler, () => {
       };
       handler = new InteractionHandler({
         bot: () => BOT,
+        cards,
         commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
         logger,
         metrics: { recordCommand: () => undefined },
@@ -416,7 +512,7 @@ describe(InteractionHandler, () => {
     });
   });
 
-  describe('playback buttons', () => {
+  describe('buttons on replies sent before the player card', () => {
     beforeEach(async () => {
       await handler.handle(playInteraction('aaaaaaaaaaa').asInteraction());
       await handler.handle(playInteraction('bbbbbbbbbbb').asInteraction());
@@ -463,7 +559,9 @@ describe(InteractionHandler, () => {
       ['another voice channel', '200000000000000002'],
       ['no voice channel', null],
     ])('refuses members in %s', async (_, channelId) => {
-      const interaction = new FakeButtonInteraction(`stop_${GUILD_ID}`, GUILD_ID, channelId);
+      const interaction = new FakeButtonInteraction(`stop_${GUILD_ID}`, {
+        voiceChannelId: channelId,
+      });
 
       await handler.handle(interaction.asInteraction());
 
@@ -479,7 +577,9 @@ describe(InteractionHandler, () => {
 
     it('reports controls on a guild without a player', async () => {
       const idleGuildId = '111111111111111111';
-      const interaction = new FakeButtonInteraction(`skip_${idleGuildId}`, idleGuildId);
+      const interaction = new FakeButtonInteraction(`skip_${idleGuildId}`, {
+        guildId: idleGuildId,
+      });
 
       await handler.handle(interaction.asInteraction());
 
@@ -521,12 +621,177 @@ describe(InteractionHandler, () => {
     });
 
     it('rejects controls from outside a guild', async () => {
-      const interaction = new FakeButtonInteraction(`stop_${GUILD_ID}`, null);
+      const interaction = new FakeButtonInteraction(`stop_${GUILD_ID}`, { guildId: null });
 
       await handler.handle(interaction.asInteraction());
 
       expect(interaction.responses).toHaveLength(1);
       expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
+    });
+  });
+
+  describe('player card buttons', () => {
+    let card: FakeCardMessage;
+
+    beforeEach(async () => {
+      const first = playInteraction('aaaaaaaaaaa');
+      await handler.handle(first.asInteraction());
+      await handler.handle(playInteraction('bbbbbbbbbbb').asInteraction());
+      await handler.handle(playInteraction('ccccccccccc').asInteraction());
+      await flushTimers();
+      card = first.replyMessage;
+      card.edits.length = 0;
+      recorded = [];
+    });
+
+    function press(action: string, init: ButtonInteractionOptions = {}): FakeButtonInteraction {
+      return new FakeButtonInteraction(`player:${action}:${GUILD_ID}`, {
+        messageId: card.id,
+        ...init,
+      });
+    }
+
+    it.each([
+      ['pause', ['Resume', `paused by <@${USER_ID}>`]],
+      ['loop', ['Loop: Queue', `<@${USER_ID}> set the loop to queue`]],
+      ['shuffle', [`shuffled by <@${USER_ID}>`]],
+    ])('updates the card in place for %s', async (action, shown) => {
+      const interaction = press(action);
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([
+        { method: 'update', options: expect.objectContaining({ flags: COMPONENTS_V2 }) as unknown },
+      ]);
+      for (const text of shown) expect(optionsOf(interaction.responses[0])).toContain(text);
+      expect(card.edits).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+
+    it('resumes paused playback from the card', async () => {
+      await handler.handle(press('pause').asInteraction());
+      const interaction = press('resume');
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
+      expect(optionsOf(interaction.responses[0])).toContain(`resumed by <@${USER_ID}>`);
+    });
+
+    it('cycles the loop from the card', async () => {
+      await handler.handle(press('loop').asInteraction());
+      await handler.handle(press('loop').asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.loop).toBe('track');
+
+      await handler.handle(press('loop').asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.loop).toBe('off');
+    });
+
+    it('acknowledges a skip and replaces the card with the next track', async () => {
+      const interaction = press('skip');
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([{ method: 'deferUpdate' }]);
+      expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('bbbbbbbbbbb');
+      expect(card.deleted).toBe(true);
+      expect(channel.messages).toHaveLength(1);
+      expect(JSON.stringify(channel.messages[0]?.payload)).toContain(
+        `<@${USER_ID}> skipped “Track aaaaaaaaaaa”`,
+      );
+    });
+
+    it('acknowledges a stop and turns the card into a summary', async () => {
+      const interaction = press('stop');
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([{ method: 'deferUpdate' }]);
+      expect(registry.get(GUILD_ID)).toBeUndefined();
+      expect(JSON.stringify(card.edits.at(-1))).toContain(`Stopped by <@${USER_ID}>.`);
+    });
+
+    it('shows the queue privately to anyone', async () => {
+      const interaction = press('queue', { voiceChannelId: null });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            embeds: [expect.objectContaining({ footer: expect.anything() as unknown })],
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+      expect(optionsOf(interaction.responses[0])).toContain('Track bbbbbbbbbbb');
+    });
+
+    it('confirms privately a control pressed on a message that is no longer the card', async () => {
+      const interaction = press('shuffle', { messageId: 'older-card' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'reply', options: { content: 'Queue shuffled 🔀', flags: EPHEMERAL } },
+      ]);
+    });
+
+    it('reports privately what it could not do', async () => {
+      await handler.handle(press('skip').asInteraction());
+      await handler.handle(press('skip').asInteraction());
+      await flushTimers();
+      const shuffle = press('shuffle', { messageId: channel.messages.at(-1)?.id ?? '' });
+      const outsider = press('pause', { voiceChannelId: null });
+
+      await handler.handle(shuffle.asInteraction());
+      await handler.handle(outsider.asInteraction());
+
+      expect(shuffle.responses).toEqual([
+        { method: 'reply', options: { content: 'The queue is empty', flags: EPHEMERAL } },
+      ]);
+      expect(outsider.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'You need to be in my voice channel to do that', flags: EPHEMERAL },
+        },
+      ]);
+    });
+
+    it('refuses a loop when nothing plays', async () => {
+      const idleGuildId = '111111111111111111';
+      const interaction = new FakeButtonInteraction(`player:loop:${idleGuildId}`, {
+        guildId: idleGuildId,
+      });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            content: 'Command could not be completed (player might be idle)',
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+    });
+
+    it('edits the card itself when updating it through the press failed', async () => {
+      const interaction = press('pause');
+      interaction.failResponsesWith = new Error('Unknown interaction');
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(logger.contextOf('error', 'failed to respond to interaction')).toMatchObject({
+        err: interaction.failResponsesWith,
+      });
+      expect(JSON.stringify(card.edits.at(-1))).toContain(`paused by <@${USER_ID}>`);
     });
   });
 

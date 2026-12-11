@@ -12,10 +12,12 @@ import {
   VoiceConnectionError,
 } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
+import type { PlaybackEndReason, PlaybackObserver } from '../ports/PlaybackObserver.ts';
 import type { ResolvedTrack, TrackResolver } from '../ports/TrackResolver.ts';
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
 
 export interface NowPlaying {
+  readonly channelId: string | undefined;
   readonly elapsedMs: number;
   readonly loop: LoopMode;
   readonly paused: boolean;
@@ -43,6 +45,7 @@ export interface GuildPlayerOptions {
   readonly guildId: string;
   readonly logger: Logger;
   readonly maxQueueLength?: number;
+  readonly observer?: PlaybackObserver | undefined;
   readonly onIdle?: () => void;
   readonly preloadLeadMs?: number;
   readonly resolver: TrackResolver;
@@ -86,6 +89,7 @@ export class GuildPlayer {
     const state = this.#state;
     if (state.status !== 'playing' && state.status !== 'paused') return undefined;
     return {
+      channelId: this.channelId,
       elapsedMs: this.#session?.elapsedMs ?? 0,
       loop: this.#loop,
       paused: state.status === 'paused',
@@ -100,6 +104,8 @@ export class GuildPlayer {
     return this.#queue.snapshot().map(({ track }) => track);
   }
 
+  /** Whether the observer heard a track start since playback last ended. */
+  #announced = false;
   #connection: Promise<AudioSession> | undefined;
   #current: ResolvedTrack | undefined;
   #disposed = false;
@@ -109,6 +115,7 @@ export class GuildPlayer {
   readonly #logger: Logger;
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
+  readonly #observer: PlaybackObserver | undefined;
   readonly #onIdle: (() => void) | undefined;
   #pending = 0;
   #preload: { readonly controller: AbortController; readonly entry: ResolvedTrack } | undefined;
@@ -132,6 +139,7 @@ export class GuildPlayer {
     this.#logger = options.logger;
     this.#maxQueueLength = options.maxQueueLength ?? MAX_QUEUE_LENGTH;
     this.#emptyChannelTimeoutMs = options.emptyChannelTimeoutMs ?? EMPTY_CHANNEL_TIMEOUT_MS;
+    this.#observer = options.observer;
     this.#onIdle = options.onIdle;
     this.#preloadLeadMs = options.preloadLeadMs ?? PRELOAD_LEAD_MS;
   }
@@ -144,19 +152,21 @@ export class GuildPlayer {
   clear(): number {
     const removed = this.#queue.clear().length;
     this.#refreshPreload();
+    if (removed > 0) this.#changed();
     return removed;
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    if (!this.isIdle) this.#halt(new PlayerUnavailableError());
+    if (!this.isIdle) this.#halt(new PlayerUnavailableError(), 'stopped');
   }
 
   move(from: number, to: number): Track {
     const entry = this.#queue.move(from, to);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
+    this.#changed();
     return entry.track;
   }
 
@@ -197,6 +207,7 @@ export class GuildPlayer {
     const entry = this.#queue.remove(position);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
+    this.#changed();
     return entry.track;
   }
 
@@ -209,12 +220,14 @@ export class GuildPlayer {
     if (!this.#hasTrack()) return false;
     this.#loop = mode;
     this.#refreshPreload();
+    this.#changed();
     return true;
   }
 
   shuffle(): number {
     this.#queue.shuffle();
     this.#refreshPreload();
+    if (this.#queue.size > 0) this.#changed();
     return this.#queue.size;
   }
 
@@ -228,13 +241,14 @@ export class GuildPlayer {
     const entry = this.#queue.skipTo(position);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
+    this.#changed();
     this.#track?.abort();
     return entry.track;
   }
 
   stop(): boolean {
     if (this.#disposed || this.isIdle) return false;
-    this.#halt(new PlaybackCancelledError());
+    this.#halt(new PlaybackCancelledError(), 'stopped');
     return true;
   }
 
@@ -248,6 +262,13 @@ export class GuildPlayer {
         this.#leaveEmptyChannel();
       }, this.#emptyChannelTimeoutMs);
     }
+  }
+
+  #changed(): void {
+    if (!this.#announced) return;
+    this.#notify((observer) => {
+      observer.playbackChanged(this.guildId);
+    });
   }
 
   async #connect(channelId: string, epoch: AbortSignal): Promise<AudioSession> {
@@ -291,7 +312,9 @@ export class GuildPlayer {
       !apply(this.#session)
     )
       return false;
+    const previous = this.#state.status;
     this.#setState(event);
+    if (this.#state.status !== previous) this.#changed();
     return true;
   }
 
@@ -307,6 +330,14 @@ export class GuildPlayer {
     this.#target = undefined;
   }
 
+  #ended(reason: PlaybackEndReason): void {
+    if (!this.#announced) return;
+    this.#announced = false;
+    this.#notify((observer) => {
+      observer.playbackEnded(this.guildId, reason);
+    });
+  }
+
   #endPreloadWindow(): void {
     clearTimeout(this.#preloadTimer);
     this.#preloadTimer = undefined;
@@ -318,10 +349,11 @@ export class GuildPlayer {
     this.#track = undefined;
     this.#disconnect();
     this.#setState({ type: 'finish' });
+    this.#ended('finished');
     this.#notifyIfIdle();
   }
 
-  #halt(reason: Error): void {
+  #halt(reason: Error, end: PlaybackEndReason): void {
     const epoch = this.#epoch;
     this.#epoch = new AbortController();
     epoch.abort(reason);
@@ -332,13 +364,17 @@ export class GuildPlayer {
     if (canTransition(this.#state, { type: 'stop' })) this.#setState({ type: 'stop' });
     this.#disconnect();
     if (this.#state.status === 'stopping') this.#setState({ type: 'stopped' });
+    this.#ended(end);
     this.#notifyIfIdle();
   }
 
   #handleLost(epoch: AbortSignal, error: Error): void {
     if (epoch.aborted || epoch !== this.#epoch.signal) return;
     this.#logger.warn({ err: error }, 'voice connection lost');
-    this.#halt(new VoiceConnectionError('Voice connection lost', { cause: error }));
+    this.#halt(
+      new VoiceConnectionError('Voice connection lost', { cause: error }),
+      'connection-lost',
+    );
   }
 
   #hasTrack(): boolean {
@@ -357,7 +393,7 @@ export class GuildPlayer {
     this.#emptyChannelTimer = undefined;
     if (this.#disposed || !this.isActive) return;
     this.#logger.info({ channelId: this.channelId }, 'leaving empty voice channel');
-    this.#halt(new PlaybackCancelledError());
+    this.#halt(new PlaybackCancelledError(), 'channel-empty');
   }
 
   /** Puts `entry` back in the queue as the loop mode asks, unless playback stopped. */
@@ -365,6 +401,15 @@ export class GuildPlayer {
     if (epoch.aborted) return;
     if (this.#loop === 'queue') this.#queue.enqueue(entry);
     else if (!skipped && this.#loop === 'track') this.#queue.enqueueNext(entry);
+  }
+
+  #notify(event: (observer: PlaybackObserver) => void): void {
+    if (this.#disposed || this.#observer === undefined) return;
+    try {
+      event(this.#observer);
+    } catch (error) {
+      this.#logger.error({ err: error }, 'playback observer failed');
+    }
   }
 
   #notifyIfIdle(): void {
@@ -390,10 +435,11 @@ export class GuildPlayer {
     if (this.#state.status === 'connecting' || this.#state.status === 'waiting') {
       this.#runQueue(session, epoch).catch((error: unknown) => {
         this.#logger.error({ err: error }, 'playback loop failed');
-        if (!epoch.aborted) this.#halt(new PlaybackCancelledError());
+        if (!epoch.aborted) this.#halt(new PlaybackCancelledError(), 'stopped');
       });
       return { status: 'playing', track: resolved.track };
     }
+    this.#changed();
     return { position, status: 'queued', track: resolved.track };
   }
 
@@ -426,6 +472,10 @@ export class GuildPlayer {
       }
 
       this.#setState({ track: entry.track, type: 'start' });
+      this.#announced = true;
+      this.#notify((observer) => {
+        observer.trackStarted(this.guildId, entry.track);
+      });
       const track = new AbortController();
       this.#current = entry;
       this.#track = track;
@@ -464,8 +514,9 @@ export class GuildPlayer {
   /** Ends what the last request left behind once no request remains. */
   #settle(): void {
     if (this.#state.status === 'waiting') this.#finish();
-    else if (this.#state.status === 'connecting') this.#halt(new PlaybackCancelledError());
-    else {
+    else if (this.#state.status === 'connecting') {
+      this.#halt(new PlaybackCancelledError(), 'stopped');
+    } else {
       if (this.#state.status === 'idle') {
         this.#connection = undefined;
         this.#target = undefined;

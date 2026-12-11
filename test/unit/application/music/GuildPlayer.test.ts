@@ -21,6 +21,7 @@ import {
   FakeVoiceConnector,
   flush,
   RecordingLogger,
+  RecordingObserver,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 
@@ -543,6 +544,7 @@ describe(GuildPlayer, () => {
       session().elapsedMs = 42_000;
 
       expect(player.nowPlaying).toMatchObject({
+        channelId: 'voice-1',
         elapsedMs: 42_000,
         paused: false,
         track: { id: 'aaaaaaaaaaa' },
@@ -1214,6 +1216,106 @@ describe(GuildPlayer, () => {
         lookupMs: 500,
         trackId: 'aaaaaaaaaaa',
       });
+    });
+  });
+
+  describe('observer', () => {
+    let observer: RecordingObserver;
+
+    beforeEach(() => {
+      observer = new RecordingObserver();
+      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, onIdle, resolver, voice });
+    });
+
+    it('reports each track start, queue change and the end of the queue in order', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().current?.finish();
+      await flush();
+      session().current?.finish();
+      await flush();
+
+      expect(observer.events).toEqual([
+        'started:aaaaaaaaaaa',
+        'changed',
+        'started:bbbbbbbbbbb',
+        'ended:finished',
+      ]);
+    });
+
+    it('reports controls and queue edits that change something', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      observer.events.length = 0;
+
+      player.pause();
+      player.pause();
+      player.resume();
+      player.setLoop('queue');
+      player.shuffle();
+      player.move(1, 2);
+      player.remove(1);
+      player.clear();
+      player.clear();
+
+      expect(observer.events).toEqual(Array.from({ length: 7 }, () => 'changed'));
+    });
+
+    it.each([
+      ['stopped', (target: GuildPlayer) => target.stop()],
+      [
+        'connection-lost',
+        () => {
+          voice.calls[0]?.options.onLost(new Error('disconnected'));
+        },
+      ],
+    ] as const)('reports playback that ended as %s', async (reason, end) => {
+      await playAll('aaaaaaaaaaa');
+
+      end(player);
+
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa', `ended:${reason}`]);
+      expect(onIdle).toHaveBeenCalledOnce();
+    });
+
+    it('reports leaving an empty channel', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await playAll('aaaaaaaaaaa');
+        player.updateListeners('voice-1', 0);
+        vi.advanceTimersByTime(EMPTY_CHANNEL_TIMEOUT_MS);
+
+        expect(observer.events.at(-1)).toBe('ended:channel-empty');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reports nothing for requests that never started a track', async () => {
+      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
+      resolver.failWith = undefined;
+      voice.failWith = new VoiceConnectionError('timed out');
+      await expect(player.play(request('bbbbbbbbbbb'))).rejects.toThrow(VoiceConnectionError);
+
+      expect(observer.events).toEqual([]);
+    });
+
+    it('reports nothing once disposed', async () => {
+      await playAll('aaaaaaaaaaa');
+
+      player.dispose();
+
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa']);
+    });
+
+    it('keeps playing when the observer throws', async () => {
+      observer.trackStarted = () => {
+        throw new Error('broken observer');
+      };
+
+      await playAll('aaaaaaaaaaa');
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(logger.at('error')).toMatchObject([{ message: 'playback observer failed' }]);
     });
   });
 

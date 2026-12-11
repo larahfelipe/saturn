@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream';
 
 import { Client } from '@distube/ytdl-core';
 import type {
+  Author,
   DownloadOptions,
   LookupOptions,
   SearchOptions,
@@ -15,6 +16,7 @@ import type {
 import type { YouTubeClient } from '../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
 
 export interface VideoInfoOptions {
+  readonly author?: Partial<Author>;
   readonly formats?: readonly VideoFormat[];
   readonly id?: string;
   readonly lengthSeconds?: number;
@@ -97,6 +99,7 @@ export function makeVideoInfo(options: VideoInfoOptions = {}): VideoInfo {
         thumbnails: [],
         url: 'https://www.youtube.com/@RickAstleyYT',
         verified: undefined,
+        ...options.author,
       },
       availableCountries: undefined,
       category: undefined,

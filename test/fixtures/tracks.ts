@@ -4,6 +4,7 @@ import type { Track } from '../../src/domain/music/Track.ts';
 export function makeTrack(overrides: Partial<Track> = {}): Track {
   const id = overrides.id ?? 'dQw4w9WgXcQ';
   return createTrack({
+    artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
     artworkUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
     durationMs: 213_000,
     id,

@@ -3,7 +3,9 @@
 ## Discord application
 
 - Invite the bot with the `bot` and `applications.commands` scopes and the
-  **View Channels**, **Connect** and **Speak** permissions.
+  **View Channels**, **Send Messages**, **Connect** and **Speak** permissions.
+  Send Messages is for the player card, posted in the channel where `play` was
+  used; without it, songs still play.
 - Gateway intents: `Guilds` and `GuildVoiceStates`. Neither is privileged, so
   nothing needs enabling in the Developer Portal.
 - Slash commands are global and synchronized on every start with a bulk
@@ -156,6 +158,10 @@ Messages worth alerting or searching on:
 | `voice channel joined`                              | info         | Voice became ready after `joinMs`                                  |
 | `audio started`                                     | info         | First audio of a track played `startMs` after `play`; `preloaded`  |
 | `track preload failed`                              | warn         | The next track's early stream failed; it is opened again on start  |
+| `player card unavailable`                           | warn         | Posting or editing the card failed; playback goes on without one   |
+| `player card reply failed`                          | warn         | Discord rejected the card as a reply; a plain reply was sent       |
+| `old player card not deleted`                       | debug        | The previous card could not be deleted, e.g. already deleted       |
+| `playback observer failed`                          | error        | The player card threw on a playback event; playback goes on        |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
 | `shutting down`, `shutdown complete`                | info         | Shutdown reason and exit code                                      |
@@ -221,5 +227,6 @@ process is needed.
 | `You need to be in my voice channel…`                         | The member is not in the bot's voice channel. Only listeners control playback; disconnect the bot through Discord to stop it from elsewhere.                                                               |
 | Tracks skip right after starting                              | `track playback failed`: the message includes FFmpeg's last error line or the stream error. `Audio stream did not start`: no audio arrived within 20 s.                                                    |
 | Bot leaves voice unexpectedly                                 | `leaving empty voice channel`: no listeners for 30 s. `voice connection lost`: kicked, channel deleted, five rejoin attempts over 30 s failed, or a reconnect did not become ready within 15 s.            |
+| No player card after the first song                           | `player card unavailable`: grant the bot View Channels and Send Messages in the channel where `play` is used. The card returns once `play` is used in another channel or playback starts again.            |
 | `/health` shows `-1ms`                                        | No heartbeat acknowledged yet after connecting. Retry after a minute.                                                                                                                                      |
 | Discord shows "The application did not respond"               | Another instance uses the same token, or the process is overloaded or stopped. Check for `failed to respond to interaction`.                                                                               |
