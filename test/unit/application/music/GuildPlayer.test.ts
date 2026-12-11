@@ -100,17 +100,18 @@ describe(GuildPlayer, () => {
       expect(player.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' }, status: 'playing' });
     });
 
-    it('joins the voice channel while the track is still resolving', async () => {
+    it('joins the voice channel only once the track has resolved', async () => {
       resolver.manual = true;
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
-      expect(voice.calls).toHaveLength(1);
-      expect(player.state.status).toBe('connecting');
+      expect(voice.calls).toHaveLength(0);
+      expect(player.isIdle).toBe(false);
       const call = resolver.calls[0];
       call?.deferred.resolve(call.result);
 
       await expect(play).resolves.toMatchObject({ status: 'playing' });
+      expect(voice.calls).toHaveLength(1);
       expect(session().playbacks).toHaveLength(1);
     });
 
@@ -126,18 +127,16 @@ describe(GuildPlayer, () => {
       expect(voice.calls).toHaveLength(1);
     });
 
-    it('keeps joining for the requests left when one lookup fails', async () => {
+    it('joins for the next request when the first lookup fails', async () => {
       resolver.manual = true;
-      voice.manual = true;
       const first = player.play(request('aaaaaaaaaaa'));
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
       resolver.calls[0]?.deferred.reject(new TrackUnavailableError('PRIVATE'));
       await expect(first).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(false);
+      expect(voice.calls).toHaveLength(0);
 
-      voice.calls[0]?.deferred.resolve(session());
       const call = resolver.calls[1];
       call?.deferred.resolve(call.result);
       await expect(second).resolves.toMatchObject({
@@ -354,14 +353,35 @@ describe(GuildPlayer, () => {
       expect(player.upcoming).toEqual([]);
     });
 
-    it('leaves when the bot was moved before its first track resolved', async () => {
+    it('refuses requests from another channel while the first one resolves', async () => {
       resolver.manual = true;
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
+      expect(player.channelId).toBe('voice-1');
+      await expect(player.play(elsewhere)).rejects.toThrow(NotListeningError);
+      expect(resolver.calls).toHaveLength(1);
+      player.stop();
+      await expect(play).rejects.toThrow(PlaybackCancelledError);
+    });
+
+    it('frees the channel it reserved once every lookup has failed', async () => {
+      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
+      expect(player.channelId).toBeUndefined();
+
+      resolver.failWith = undefined;
+      await expect(player.play(elsewhere)).resolves.toMatchObject({ status: 'playing' });
+      expect(voice.calls.map(({ target }) => target.channelId)).toEqual(['voice-2']);
+    });
+
+    it('leaves when the bot was moved while joining for its first track', async () => {
+      voice.manual = true;
+      const play = player.play(request('aaaaaaaaaaa'));
+      await flush();
+
       session().channelId = 'voice-2';
-      const call = resolver.calls[0];
-      call?.deferred.resolve(call.result);
+      voice.calls[0]?.deferred.resolve(session());
 
       await expect(play).rejects.toThrow(NotListeningError);
       expect(session().destroyed).toBe(true);
@@ -987,9 +1007,8 @@ describe(GuildPlayer, () => {
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('cancels a request that is still resolving and its join', async () => {
+    it('cancels a request that is still resolving, without joining', async () => {
       resolver.manual = true;
-      voice.manual = true;
       const pending = player.play(request('aaaaaaaaaaa'));
       await flush();
 
@@ -997,8 +1016,9 @@ describe(GuildPlayer, () => {
 
       await expect(pending).rejects.toThrow(PlaybackCancelledError);
       expect(resolver.calls[0]?.signal.aborted).toBe(true);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(true);
+      expect(voice.calls).toHaveLength(0);
       expect(player.state.status).toBe('idle');
+      expect(player.channelId).toBeUndefined();
     });
 
     it('cancels requests waiting behind a slow one', async () => {
@@ -1100,49 +1120,22 @@ describe(GuildPlayer, () => {
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('propagates resolution errors and leaves the voice channel', async () => {
+    it('propagates resolution errors without joining', async () => {
       resolver.failWith = new TrackUnavailableError('NOT_FOUND');
 
       await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
-      expect(session().destroyed).toBe(true);
+      expect(voice.calls).toHaveLength(0);
       expect(player.isIdle).toBe(true);
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('cancels the join when the lookup fails first', async () => {
-      resolver.manual = true;
-      voice.manual = true;
-      const play = player.play(request('aaaaaaaaaaa'));
-      await flush();
-
-      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
-
-      await expect(play).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(true);
-      expect(player.isIdle).toBe(true);
-    });
-
-    it('reports the lookup error when joining fails too', async () => {
-      resolver.manual = true;
-      voice.failWith = new VoiceConnectionError('timed out');
-      const play = player.play(request('aaaaaaaaaaa'));
-      await flush();
-
-      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
-
-      await expect(play).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls).toHaveLength(1);
-    });
-
     it('fails every request waiting on a failed join without joining again', async () => {
-      resolver.manual = true;
       voice.manual = true;
       const first = player.play(request('aaaaaaaaaaa'));
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
       voice.calls[0]?.deferred.reject(new VoiceConnectionError('timed out'));
-      for (const call of resolver.calls) call.deferred.resolve(call.result);
 
       await expect(first).rejects.toThrow(VoiceConnectionError);
       await expect(second).rejects.toThrow(VoiceConnectionError);
@@ -1205,12 +1198,12 @@ describe(GuildPlayer, () => {
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
-      vi.advanceTimersByTime(300);
-      voice.calls[0]?.deferred.resolve(session());
-      await flush();
       vi.advanceTimersByTime(500);
       const call = resolver.calls[0];
       call?.deferred.resolve(call.result);
+      await flush();
+      vi.advanceTimersByTime(300);
+      voice.calls[0]?.deferred.resolve(session());
       await play;
 
       expect(logger.contextOf('info', 'voice channel joined')).toEqual({
@@ -1218,7 +1211,7 @@ describe(GuildPlayer, () => {
         joinMs: 300,
       });
       expect(logger.contextOf('info', 'track resolved')).toEqual({
-        lookupMs: 800,
+        lookupMs: 500,
         trackId: 'aaaaaaaaaaa',
       });
     });

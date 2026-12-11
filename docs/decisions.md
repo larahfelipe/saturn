@@ -116,21 +116,22 @@ structurally:
   request at a time, in arrival order, chained on a promise tail. Queue
   positions are assigned atomically by `enqueue`, and guilds never wait on each
   other.
-- **The first request joins while its lookup runs.** Joining takes several
-  round trips to Discord's voice server, so a request that finds the bot
-  outside voice starts joining as soon as it arrives, and requests arriving
-  meanwhile wait for that same join. The first song then starts after the
-  slower of the two steps instead of after both. The cost: when YouTube
-  refuses the video, the bot joins and leaves at once. An invalid URL is still
-  refused before joining, and a lookup error is reported ahead of a join
-  error.
+- **The bot joins once the first song is ready.** A request that finds the
+  bot outside voice reserves its voice channel at once, so requests from other
+  channels are refused before any lookup, but joins only after its song is
+  found and its audio format chosen. A video YouTube refuses never brings the
+  bot into the channel. Requests that finish their lookup meanwhile share
+  that join, and if it fails, they fail with it instead of joining again. The
+  cost: the first song starts after the lookup and the join, not after the
+  slower of the two. Once no request remains, a failed lookup frees the
+  reserved channel.
 - **Lookups have a deadline.** A YouTube lookup can take several requests, each
   limited to 10 s by ytdl; the whole lookup is limited to 20 s.
 - **Controls are synchronous.** `pause`, `resume`, `skip`, `stop` and the
   queue edits change state immediately and never queue behind a slow request.
   A pause or resume that arrives in the moment between two tracks is refused
   (the user gets the idle reply) instead of being confirmed and lost.
-- **Listeners only.** While the bot is in a voice channel, or joining one,
+- **Listeners only.** While the bot is in a voice channel, or about to join one,
   only members in that channel may add songs, use the controls or change the
   queue, commands and buttons alike, so buttons on old messages act only for
   current listeners. Viewing the queue and the current song is open to anyone.

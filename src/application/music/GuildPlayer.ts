@@ -53,14 +53,15 @@ export interface GuildPlayerOptions {
  * Playback coordinator for one guild.
  *
  * Play requests resolve concurrently and enqueue one at a time, in arrival
- * order. The request that finds no connection joins the voice channel while
- * its track resolves, and later requests share that join; once the last
- * request has failed, the player leaves. Controls are synchronous state
- * changes, so they never wait behind a slow request. Each activation owns an
- * epoch `AbortController`; stopping aborts it, which cancels in-flight
- * resolution, connection and playback, and makes every continuation of that
- * epoch a no-op. Shortly before a track ends, the next one is preloaded so it
- * starts without waiting for its stream.
+ * order. The first request reserves its voice channel and joins it once its
+ * track has resolved, so a failed lookup never joins; later requests share
+ * that join, and once the last request has failed, the player leaves or frees
+ * the reservation. Controls are synchronous state changes, so they never wait
+ * behind a slow request. Each activation owns an epoch `AbortController`;
+ * stopping aborts it, which cancels in-flight resolution, connection and
+ * playback, and makes every continuation of that epoch a no-op. Shortly before
+ * a track ends, the next one is preloaded so it starts without waiting for its
+ * stream.
  *
  * Looping puts a track that ended back in the queue: at the front for a track
  * loop, unless it was skipped, and at the end for a queue loop. A failed track
@@ -170,9 +171,10 @@ export class GuildPlayer {
       throw new QueueFullError(this.#maxQueueLength);
     }
     const epoch = this.#epoch.signal;
+    this.#target ??= request.voiceChannelId;
     this.#pending++;
     try {
-      const { query, requestedBy, voiceChannelId } = request;
+      const { query, requestedBy } = request;
       const requestedAt = performance.now();
       const resolution = this.#resolver.resolve({ query, requestedBy }, epoch);
       resolution.then(
@@ -184,15 +186,10 @@ export class GuildPlayer {
         },
         () => undefined,
       );
-      const connection =
-        this.#session === undefined ? this.#join(voiceChannelId, epoch) : undefined;
-      return await this.#serialize(() => this.#play(request, resolution, connection, epoch));
+      return await this.#serialize(() => this.#play(request, resolution, epoch));
     } finally {
       this.#pending--;
-      if (this.#pending === 0 && this.#state.status === 'waiting') this.#finish();
-      else if (this.#pending === 0 && this.#state.status === 'connecting') {
-        this.#halt(new PlaybackCancelledError());
-      } else this.#notifyIfIdle();
+      if (this.#pending === 0) this.#settle();
     }
   }
 
@@ -270,7 +267,10 @@ export class GuildPlayer {
       );
     } catch (error) {
       epoch.throwIfAborted();
-      this.#disconnect();
+      // The failed join stays shared until the last request settles, so the
+      // requests waiting for it fail with it instead of joining again.
+      clearTimeout(this.#emptyChannelTimer);
+      this.#emptyChannelTimer = undefined;
       this.#setState({ type: 'finish' });
       throw error;
     }
@@ -374,15 +374,13 @@ export class GuildPlayer {
   async #play(
     request: PlayRequest,
     resolution: Promise<ResolvedTrack>,
-    connection: Promise<AudioSession> | undefined,
     epoch: AbortSignal,
   ): Promise<PlayResult> {
     epoch.throwIfAborted();
     const resolved = await resolution;
     epoch.throwIfAborted();
 
-    const session =
-      this.#session ?? (await (connection ?? this.#join(request.voiceChannelId, epoch)));
+    const session = this.#session ?? (await this.#join(request.voiceChannelId, epoch));
     epoch.throwIfAborted();
     this.assertListener(request.voiceChannelId);
     const position =
@@ -460,6 +458,19 @@ export class GuildPlayer {
     this.#state = transition(this.#state, event);
     if (previous !== this.#state.status) {
       this.#logger.debug({ from: previous, to: this.#state.status }, 'playback state changed');
+    }
+  }
+
+  /** Ends what the last request left behind once no request remains. */
+  #settle(): void {
+    if (this.#state.status === 'waiting') this.#finish();
+    else if (this.#state.status === 'connecting') this.#halt(new PlaybackCancelledError());
+    else {
+      if (this.#state.status === 'idle') {
+        this.#connection = undefined;
+        this.#target = undefined;
+      }
+      this.#notifyIfIdle();
     }
   }
 

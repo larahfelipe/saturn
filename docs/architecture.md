@@ -92,18 +92,19 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
   → play handler → PlaybackService.play(guild, query, user, voice channel)
     refuse if the user is in no voice channel or over the request limit
     → PlayerRegistry.acquire(guild) → GuildPlayer.play
-      refuse if the bot is in another voice channel or the queue is full
+      refuse if the bot is in (or reserved) another voice channel or the queue is full
+      reserve the requester's voice channel when the bot is in none
       1. TrackResolver.resolve(query)        search (unless a link) + metadata + lazy
                                              AudioSource, starts at once; an invalid
                                              link or blank query is refused here
-      2. VoiceConnector.connect(channel)     starts at once when not connected yet;
-                                             later requests share the join
       ── wait for earlier requests of the guild (arrival order) ──
-      3. wait for the lookup, then the join  a lookup error wins over a join error
+      2. wait for the lookup                 a failed lookup never joins
+      3. VoiceConnector.connect(channel)     when not connected yet; later requests
+                                             share the join, and its failure
       4. refuse if the bot is in another voice channel by now
       5. TrackQueue.enqueue → position
       6. start the playback loop if nothing is playing
-      once the last request failed while joining, leave the channel
+      once the last request failed, leave the channel or free the reservation
   ← "Now playing" or "Queued at position n" embed with control buttons
 ```
 
