@@ -13,7 +13,7 @@ export interface ResolvedTrack {
   readonly track: Track;
 }
 
-/** A video a search also found, to offer when the chosen one is the wrong song. */
+/** A video to offer a member: another search result, or a song like the one playing. */
 export interface TrackAlternative {
   readonly artist: string | undefined;
   /** 0 for a live stream. */
@@ -32,4 +32,9 @@ export interface TrackRequest {
 export interface TrackResolver {
   /** Throws instead of rejecting for a query it can never resolve, before any I/O. */
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
+}
+
+export interface TrackSuggester {
+  /** Songs like `track`, best first; may include songs already queued. */
+  suggest(track: Track): Promise<readonly TrackAlternative[]>;
 }

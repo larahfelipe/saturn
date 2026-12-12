@@ -8,9 +8,13 @@ import {
   RequestNotFoundError,
 } from '../../../../src/application/errors.ts';
 import { EMPTY_CHANNEL_TIMEOUT_MS } from '../../../../src/application/music/GuildPlayer.ts';
-import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
+import {
+  PlaybackService,
+  SUGGESTION_LIMIT,
+} from '../../../../src/application/music/PlaybackService.ts';
 import type { PlayCommand } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
+import type { TrackAlternative } from '../../../../src/application/ports/TrackResolver.ts';
 import { RateLimiter } from '../../../../src/application/RateLimiter.ts';
 import {
   FakeResolver,
@@ -30,6 +34,10 @@ function command(guildId: string, overrides: Partial<PlayCommand> = {}): PlayCom
   };
 }
 
+function suggestion(id: string): TrackAlternative {
+  return { artist: 'Artist', durationMs: 180_000, title: `Song ${id}`, url: trackUrl(id) };
+}
+
 describe(PlaybackService, () => {
   let resolver: FakeResolver;
   let voice: FakeVoiceConnector;
@@ -40,7 +48,7 @@ describe(PlaybackService, () => {
     resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
     registry = new PlayerRegistry({ logger: new RecordingLogger(), resolver, voice });
-    service = new PlaybackService(registry);
+    service = new PlaybackService(registry, resolver);
   });
 
   it('requires the requester to be in a voice channel', async () => {
@@ -56,7 +64,7 @@ describe(PlaybackService, () => {
 
     beforeEach(() => {
       now = 0;
-      service = new PlaybackService(registry, {
+      service = new PlaybackService(registry, resolver, {
         playLimiter: new RateLimiter({ limit: 2, now: () => now, windowMs: 10_000 }),
       });
     });
@@ -87,6 +95,20 @@ describe(PlaybackService, () => {
         service.swap({ ...swap, userId: 'user', voiceChannelId: 'voice-guild-1' }),
       ).rejects.toThrow(RateLimitedError);
       expect(resolver.calls).toHaveLength(2);
+    });
+
+    it('counts suggestions as requests, after checking the channel', async () => {
+      await service.play(command('guild-1'));
+      await flush();
+      await expect(service.suggest('guild-1', 'voice-other', 'user')).rejects.toThrow(
+        NotListeningError,
+      );
+      await service.suggest('guild-1', 'voice-guild-1', 'user');
+
+      await expect(service.suggest('guild-1', 'voice-guild-1', 'user')).rejects.toThrow(
+        RateLimitedError,
+      );
+      expect(resolver.suggested).toHaveLength(1);
     });
 
     it('does not count requests from outside a voice channel', async () => {
@@ -130,6 +152,52 @@ describe(PlaybackService, () => {
     expect(() => service.skipTo('guild-1', 'voice-guild-1', 1)).toThrow(QueuePositionError);
     service.updateListeners({ channelId: 'voice-guild-1', guildId: 'guild-1', listeners: 0 });
     expect(registry.size).toBe(0);
+  });
+
+  describe('suggest', () => {
+    it('suggests nothing while idle, without asking YouTube', async () => {
+      await expect(service.suggest('guild-1', 'voice-guild-1', 'user')).resolves.toBeUndefined();
+      await service.play(command('guild-1', { voiceChannelId: 'voice-guild-1' }));
+      service.stop('guild-1', 'voice-guild-1');
+
+      await expect(service.suggest('guild-1', 'voice-guild-1', 'user')).resolves.toBeUndefined();
+      expect(resolver.suggested).toHaveLength(0);
+    });
+
+    it('suggests songs like the current one that are not queued yet', async () => {
+      await service.play(command('guild-1'));
+      await service.play(command('guild-1', { query: trackUrl('bbbbbbbbbbb') }));
+      await flush();
+      resolver.suggestions = [
+        suggestion('aaaaaaaaaaa'),
+        suggestion('ccccccccccc'),
+        suggestion('bbbbbbbbbbb'),
+        suggestion('ccccccccccc'),
+        ...['ddddddddddd', 'eeeeeeeeeee', 'fffffffffff', 'ggggggggggg', 'hhhhhhhhhhh'].map((id) =>
+          suggestion(id),
+        ),
+      ];
+
+      const result = await service.suggest('guild-1', 'voice-guild-1', 'user');
+
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa']);
+      expect(result?.track.id).toBe('aaaaaaaaaaa');
+      expect(result?.suggestions.map(({ url }) => url)).toEqual(
+        ['ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee', 'fffffffffff', 'ggggggggggg'].map((id) =>
+          trackUrl(id),
+        ),
+      );
+      expect(result?.suggestions).toHaveLength(SUGGESTION_LIMIT);
+    });
+
+    it('passes on a failed lookup', async () => {
+      await service.play(command('guild-1'));
+      await flush();
+      const failure = new Error('radio down');
+      resolver.suggestFailWith = failure;
+
+      await expect(service.suggest('guild-1', 'voice-guild-1', 'user')).rejects.toBe(failure);
+    });
   });
 
   it('finds no requests on guilds without a player', async () => {

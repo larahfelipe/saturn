@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
-import type { Track } from '../../../../src/domain/music/Track.ts';
+import type { Track, TrackChapter } from '../../../../src/domain/music/Track.ts';
 import type { CardPayload } from '../../../../src/infrastructure/discord/playerCard.ts';
 import {
   CARD_UPDATE_DELAY_MS,
@@ -18,6 +18,11 @@ import { makeTrack } from '../../../fixtures/tracks.ts';
 const GUILD = '123456789012345678';
 const TEXT_CHANNEL = '323456789012345678';
 const USER = '300000000000000003';
+const CHAPTERS = [
+  { startMs: 0, title: 'Intro' },
+  { startMs: 60_000, title: 'Harbor Lights' },
+  { startMs: 120_000, title: 'Outro' },
+];
 
 class FakePlayback implements PlaybackView {
   current: NowPlaying | undefined;
@@ -83,8 +88,8 @@ describe(PlayerCardPresenter, () => {
     playback.current = { ...current, paused: true };
   }
 
-  function start(id: string, requestedBy = USER): Track {
-    const track = makeTrack({ id, requestedBy, title: `Song ${id}` });
+  function start(id: string, requestedBy = USER, chapters: readonly TrackChapter[] = []): Track {
+    const track = makeTrack({ chapters, id, requestedBy, title: `Song ${id}` });
     playback.current = {
       channelId: 'voice-1',
       elapsedMs: 0,
@@ -97,13 +102,19 @@ describe(PlayerCardPresenter, () => {
     return track;
   }
 
-  async function startPosted(): Promise<FakeCardMessage> {
+  async function startPosted(chapters: readonly TrackChapter[] = []): Promise<FakeCardMessage> {
     presenter.useChannel(GUILD, TEXT_CHANNEL);
-    start('aaaaaaaaaaa');
+    start('aaaaaaaaaaa', USER, chapters);
     await settle();
     const message = channel.messages.at(-1);
     if (message === undefined) throw new Error('no card posted');
     return message;
+  }
+
+  function playTo(elapsedMs: number, paused = false): void {
+    const current = playback.current;
+    if (current === undefined) throw new Error('nothing playing');
+    playback.current = { ...current, elapsedMs, paused };
   }
 
   it('posts the card a moment after a track starts, in the channel last used', async () => {
@@ -361,6 +372,64 @@ describe(PlayerCardPresenter, () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(contents(card.edits[1])).not.toContain('paused by');
+    });
+  });
+
+  describe('chapters', () => {
+    it('edits the card only when the next chapter starts', async () => {
+      const card = await startPosted(CHAPTERS);
+      expect(contents(card.payload)).toContain('Chapter 1 of 3 · Intro');
+
+      await vi.advanceTimersByTimeAsync(60_000 - 1);
+      playTo(60_000);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(card.edits).toHaveLength(0);
+      await settle();
+
+      expect(card.edits).toHaveLength(1);
+      expect(contents(card.edits[0])).toContain('Chapter 2 of 3 · Harbor Lights');
+    });
+
+    it('times the next chapter from where playback is', async () => {
+      const card = await startPosted(CHAPTERS);
+      playTo(100_000);
+      presenter.playbackChanged(GUILD);
+      await settle();
+      expect(contents(card.edits[0])).toContain('Chapter 2 of 3');
+
+      await vi.advanceTimersByTimeAsync(20_000 - 1);
+      expect(card.edits).toHaveLength(1);
+      playTo(121_000);
+      await vi.advanceTimersByTimeAsync(1);
+      await settle();
+
+      expect(contents(card.edits[1])).toContain('Chapter 3 of 3 · Outro');
+    });
+
+    it('stops following chapters while paused and after the last one', async () => {
+      const card = await startPosted(CHAPTERS);
+      playTo(30_000, true);
+      presenter.playbackChanged(GUILD);
+      await settle();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(card.edits).toHaveLength(1);
+
+      playTo(130_000);
+      presenter.playbackChanged(GUILD);
+      await settle();
+
+      expect(contents(card.edits[1])).toContain('Chapter 3 of 3');
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('stops following chapters when playback ends', async () => {
+      await startPosted(CHAPTERS);
+      expect(vi.getTimerCount()).toBe(1);
+
+      presenter.playbackEnded(GUILD, 'stopped');
+
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 

@@ -12,7 +12,7 @@ src/
 ├── domain/music/        Track, TrackQueue, PlaybackState transitions, domain errors
 ├── application/
 │   ├── music/           GuildPlayer, PlayerRegistry, PlaybackService
-│   ├── ports/           TrackResolver, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
+│   ├── ports/           TrackResolver, TrackSuggester, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver over @distube/ytdl-core), cookie sign-in
@@ -56,25 +56,29 @@ module-level mutable state. The ports are where the tests substitute fakes.
   `move`, `shuffle`, `clear`, `skipTo`) and the request changes (`withdraw`,
   `swap`), addressed by guild ID, with the
   member's voice channel. Members outside the bot's voice channel are refused. `nowPlaying`
-  and `upcoming` read the queue for anyone, and `updateListeners` receives
-  listener counts.
+  and `upcoming` read the queue for anyone, `suggest` asks a `TrackSuggester`
+  for songs like the current one, and `updateListeners` receives listener
+  counts.
 - **`YouTubeTrackResolver`** reads a YouTube link, or searches YouTube for any
   other query and takes the first video that is not an upcoming premiere,
   keeping the other playable results as alternatives. It
   fetches metadata, picks an audio
   format and returns a `Track` plus an `AudioSource` whose stream is opened
   only shortly before the track starts. It throws for an invalid URL before any request,
-  so the player refuses it without joining. Its client answers YouTube's
-  `next` request (related videos, likes, chapters) locally, since Saturn reads
-  none of it; that saves up to a second per lookup.
+  so the player refuses it without joining. A track's chapters are the ones
+  its description lists. Its client answers YouTube's `next` request (related
+  videos, likes, chapters) locally, since Saturn reads none of it; that saves
+  up to a second per lookup. As the `TrackSuggester`, it asks YouTube Music for
+  the song's radio, a request to another endpoint that this leaves alone.
 - **`VoiceConnectionManager`** joins a voice channel and, once the connection
   is ready, returns a `DiscordAudioSession`.
 - **`DiscordAudioSession`** plays one track at a time: source stream → FFmpeg →
   Ogg/Opus → `@discordjs/voice` audio player. It can hold one more track
   preloaded, already streaming and encoded, for the next `play`. It owns the
   voice connection and recovers it from transient disconnects.
-- **`InteractionHandler`** routes slash commands, playback buttons and the
-  request components (Undo, the result picker) to handlers, acknowledges each
+- **`InteractionHandler`** routes slash commands, playback buttons, queue
+  page buttons and the pickers (Undo and the result picker of a request, the
+  similar songs picker) to handlers, acknowledges each
   interaction exactly once, maps errors to replies and counts commands.
   Deferred commands of a guild run in arrival order.
 - **`PlayerCardPresenter`** is the `PlaybackObserver`. It keeps one live player
@@ -149,6 +153,11 @@ IDs are `player:<action>:<guildId>`, and the handler acts only when the guild
 matches the interaction's. The `pause_`, `unpause_`, `skip_` and `stop_<guildId>`
 IDs of replies sent before the player card still work.
 
+`queue` shows 10 songs per page. When there are more, its reply has
+Previous page and Next page buttons, `queue:<page>:<guildId>`, which anyone
+can press: the reply is updated in place with that page of the queue as it is
+then, and becomes `The queue is empty` once playback ended.
+
 The queue edits work the same way. Positions count from 1 for the next track,
 as `queue` shows them; a position outside the queue is refused and nothing
 changes. `skipto` drops the tracks ahead of the chosen one, then skips the
@@ -201,6 +210,28 @@ The queued reply says when the song starts: what remains of the current song
 plus the songs ahead of it. It is left out behind a live stream, while paused
 and while the current song loops.
 
+### Similar songs
+
+```text
+✨ Similar on a card → defer a private reply
+       → PlaybackService.suggest    for a listener, while a song plays (counts
+                                    as a play request): the song's YouTube
+                                    Music radio, without songs playing or
+                                    queued, the first five
+       ← a picker, similar:<guildId>
+pick   → defer the update
+       → PlaybackService.play       in turn with the guild's other requests,
+                                    as the member's own request
+       ← the reply says where the song went; the picker keeps the others
+```
+
+The radio is one request to YouTube Music, sent without the cookie, made only
+when a member presses the button. A failure replies `Something went wrong
+while looking for similar songs`, and an empty radio
+`YouTube Music has no new songs like this one right now`. As with requests,
+the handler acts only on a value the picker offered and on IDs naming the
+interaction's guild.
+
 ### Player card
 
 ```text
@@ -212,6 +243,7 @@ button on the live card
   pause, resume, loop, shuffle → the interaction updates the card in place
   skip, previous, stop         → acknowledged; the next card or the end follows
   queue                        → the queue, privately
+  similar                      → similar songs, privately
 button on an older message     → applied, confirmed privately
 GuildPlayer ─playbackEnded→                      edit the card into the session recap
 ```
@@ -223,7 +255,9 @@ pending edit, since they carry the same content. Controls run inside
 `PlayerCardPresenter.attribute`, so the card says who paused, skipped, looped,
 shuffled or stopped, and only when the change happened. The countdown is a
 Discord timestamp that each client counts down, so the card is not edited
-while a song plays.
+while a song plays, except when a chapter starts: each render times one edit
+for the start of the next chapter, which a pause, the end of playback or the
+next render cancels.
 
 If the bot cannot post in the channel, it logs `player card unavailable` once
 and plays on without a card until `play` is used in another channel or

@@ -12,6 +12,7 @@ import type {
   TrackAlternative,
   TrackRequest,
   TrackResolver,
+  TrackSuggester,
 } from '../../src/application/ports/TrackResolver.ts';
 import type {
   AudioSession,
@@ -19,6 +20,7 @@ import type {
   VoiceConnector,
   VoiceTarget,
 } from '../../src/application/ports/Voice.ts';
+import type { Track } from '../../src/domain/music/Track.ts';
 import { makeTrack } from './tracks.ts';
 
 export interface ConnectCall {
@@ -143,13 +145,16 @@ export class FakeAudioSession implements AudioSession {
   }
 }
 
-export class FakeResolver implements TrackResolver {
+export class FakeResolver implements TrackResolver, TrackSuggester {
   alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
   durationMs: number | undefined;
   failWith: Error | undefined;
   manual = false;
   refuseWith: Error | undefined;
+  readonly suggested: Track[] = [];
+  suggestFailWith: Error | undefined;
+  suggestions: readonly TrackAlternative[] = [];
 
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
     if (this.refuseWith !== undefined) throw this.refuseWith;
@@ -168,6 +173,13 @@ export class FakeResolver implements TrackResolver {
     if (this.failWith !== undefined) deferred.reject(this.failWith);
     else if (!this.manual) deferred.resolve(result);
     return deferred.promise;
+  }
+
+  suggest(track: Track): Promise<readonly TrackAlternative[]> {
+    this.suggested.push(track);
+    return this.suggestFailWith === undefined
+      ? Promise.resolve(this.suggestions)
+      : Promise.reject(this.suggestFailWith);
   }
 }
 

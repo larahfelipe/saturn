@@ -63,10 +63,11 @@ async function main(): Promise<void> {
       upcoming: (guildId) => playback.upcoming(guildId),
     },
   });
+  const tracks = new YouTubeTrackResolver(youtube);
   const registry = new PlayerRegistry({
     logger,
     observer: cards,
-    resolver: new YouTubeTrackResolver(youtube),
+    resolver: tracks,
     voice: new VoiceConnectionManager({
       channels: (target) => discord.voiceChannel(target),
       ffmpegPath: config.ffmpegPath,
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
     }),
   });
   // Annotated to break a type inference cycle with the card presenter's closures above.
-  const playback: PlaybackService = new PlaybackService(registry);
+  const playback: PlaybackService = new PlaybackService(registry, tracks);
   const bot = () => discord.botProfile;
   const commands = new CommandRegistry(
     COMMAND_DEFINITIONS,

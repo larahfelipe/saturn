@@ -142,8 +142,7 @@ export function queueEmbed(
   page: number,
   now = new Date(),
 ): APIEmbed {
-  const pages = Math.max(1, Math.ceil(upcoming.length / QUEUE_PAGE_SIZE));
-  const shown = Math.min(Math.max(1, page), pages);
+  const { pages, shown } = queuePages(upcoming.length, page);
   const start = (shown - 1) * QUEUE_PAGE_SIZE;
   const entries = upcoming
     .slice(start, start + QUEUE_PAGE_SIZE)
@@ -172,6 +171,14 @@ export function queueEmbed(
   };
 }
 
+export function queuePages(
+  count: number,
+  page: number,
+): { readonly pages: number; readonly shown: number } {
+  const pages = Math.max(1, Math.ceil(count / QUEUE_PAGE_SIZE));
+  return { pages, shown: Math.min(Math.max(1, page), pages) };
+}
+
 export function standardEmbed(bot: BotProfile, description: string, now = new Date()): APIEmbed {
   return {
     author: { name: bot.username, ...avatar(bot) },
@@ -180,6 +187,12 @@ export function standardEmbed(bot: BotProfile, description: string, now = new Da
     footer: { text: 'From space' },
     timestamp: now.toISOString(),
   };
+}
+
+export function startText(startsInMs: number): string {
+  return startsInMs < 60_000
+    ? 'Starts in less than a minute'
+    : `Starts in about ${formatSpan(startsInMs)}`;
 }
 
 export function trackLink(track: Track): string {
@@ -204,12 +217,6 @@ function avatar(bot: BotProfile): { icon_url?: string } {
 
 function queueEntry(track: Track, time: string): string {
   return `${trackLink(track)} · \`${time}\` · <@${track.requestedBy}>`;
-}
-
-function startText(startsInMs: number): string {
-  return startsInMs < 60_000
-    ? 'Starts in less than a minute'
-    : `Starts in about ${formatSpan(startsInMs)}`;
 }
 
 function trackDetails(track: Track): APIEmbed {

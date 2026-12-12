@@ -37,8 +37,9 @@ describe('graceful shutdown', () => {
   beforeEach(async () => {
     voice = new FakeVoiceConnector();
     logger = new RecordingLogger();
-    registry = new PlayerRegistry({ logger, resolver: new FakeResolver(), voice });
-    playback = new PlaybackService(registry);
+    const resolver = new FakeResolver();
+    registry = new PlayerRegistry({ logger, resolver, voice });
+    playback = new PlaybackService(registry, resolver);
     const metrics = new Metrics({
       activePlayers: () => registry.activeCount(),
       commands: ['play'],

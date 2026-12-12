@@ -91,7 +91,7 @@ describe('command handlers', () => {
       resolver,
       voice,
     });
-    playback = new PlaybackService(registry);
+    playback = new PlaybackService(registry, resolver);
     handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
@@ -333,6 +333,16 @@ describe('command handlers', () => {
         '`11.` [Track track000011](https://www.youtube.com/watch?v=track000011)',
       );
       expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 2/2 · 11 songs · 39:03 total' });
+      expect(JSON.stringify(reply.components)).toContain(`"custom_id":"queue:1:${GUILD_ID}"`);
+    });
+
+    it('clamps the page to the queue', async () => {
+      await handlers.play.execute(context());
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
+
+      const reply = await handlers.queue.execute(context({ integers: { page: 9 } }));
+
+      expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 1/1 · 1 song · 3:33 total' });
     });
 
     it('starts at the first page', async () => {
@@ -342,6 +352,7 @@ describe('command handlers', () => {
       const reply = await handlers.queue.execute(context());
 
       expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 1/1 · 1 song · 3:33 total' });
+      expect(reply.components).toBeUndefined();
     });
   });
 
@@ -581,13 +592,14 @@ describe(runControl, () => {
       },
       updateDelayMs: 0,
     });
+    const resolver = new FakeResolver();
     const registry = new PlayerRegistry({
       logger: new RecordingLogger(),
       observer: cards,
-      resolver: new FakeResolver(),
+      resolver,
       voice: new FakeVoiceConnector(),
     });
-    playback = new PlaybackService(registry);
+    playback = new PlaybackService(registry, resolver);
     const handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
@@ -691,13 +703,15 @@ describe(withdrawRequest, () => {
       },
       updateDelayMs: 0,
     });
+    const resolver = new FakeResolver();
     playback = new PlaybackService(
       new PlayerRegistry({
         logger: new RecordingLogger(),
         observer: cards,
-        resolver: new FakeResolver(),
+        resolver,
         voice: new FakeVoiceConnector(),
       }),
+      resolver,
     );
     requestIds = [];
     for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb']) {

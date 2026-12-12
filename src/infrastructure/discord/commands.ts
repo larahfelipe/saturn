@@ -6,6 +6,7 @@ import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
+import { queuePageRows } from './queuePanel.ts';
 import {
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
@@ -18,6 +19,7 @@ import {
   QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
   queueEmbed,
+  queuePages,
   standardEmbed,
   trackLink,
 } from './replies.ts';
@@ -234,7 +236,10 @@ export function queueReply(
 ): Reply {
   const current = playback.nowPlaying(guildId);
   if (current === undefined) return { content: EMPTY_QUEUE_MESSAGE };
-  return { embeds: [queueEmbed(bot, current, playback.upcoming(guildId), page)] };
+  const upcoming = playback.upcoming(guildId);
+  const { pages, shown } = queuePages(upcoming.length, page);
+  const embeds = [queueEmbed(bot, current, upcoming, shown)];
+  return pages > 1 ? { components: queuePageRows(guildId, shown, pages), embeds } : { embeds };
 }
 
 /** Applies a control for a member and credits them on the player card. */

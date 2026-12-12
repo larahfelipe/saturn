@@ -30,7 +30,7 @@ export interface CommandInteractionOptions {
 }
 
 export type ResponseCall =
-  | { readonly method: 'deferReply' | 'deferUpdate' }
+  | { readonly method: 'deferReply' | 'deferUpdate'; readonly options?: unknown }
   | {
       readonly method: 'editReply' | 'followUp' | 'reply' | 'update';
       readonly options: unknown;
@@ -93,9 +93,11 @@ abstract class FakeRepliableInteraction {
     return this as unknown as Interaction;
   }
 
-  async deferReply(): Promise<void> {
+  async deferReply(options?: unknown): Promise<void> {
     this.#acknowledge();
-    this.responses.push({ method: 'deferReply' });
+    this.responses.push(
+      options === undefined ? { method: 'deferReply' } : { method: 'deferReply', options },
+    );
     await this.acknowledgement;
     this.deferred = true;
   }

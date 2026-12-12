@@ -53,11 +53,13 @@
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
+  In a long video whose description lists chapters, it also shows the chapter playing.
   Its buttons go back a song, pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+- **Similar Songs**: The card's ✨ Similar button privately lists five songs from YouTube Music's radio for the current song; picking one queues it.
 - **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
-- **Queue Management**: Page through the queue, see the current song's progress, and reorder, shuffle or trim the queue.
+- **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
 - **Observability**: Prometheus metrics on `:8080/metrics` and structured JSON logs.

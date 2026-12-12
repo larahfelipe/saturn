@@ -152,6 +152,8 @@ Messages worth alerting or searching on:
 | `discord gateway closed permanently`                | error        | Discord refused the session (e.g. token reset); exiting with 1     |
 | `command rejected`                                  | info         | User error (invalid URL, wrong or no voice channel, rate limited)  |
 | `rejected request change`                           | warn         | An Undo or picker ID or value that is malformed or not offered     |
+| `rejected suggestion`                               | warn         | A similar songs pick from another server or not offered            |
+| `suggestions failed`                                | warn         | YouTube Music's radio failed; the member got a private reply       |
 | `command failed`                                    | warn         | YouTube or voice failure reported to the user                      |
 | `command failed`, `interaction failed`              | error        | Unexpected error; the user got a generic reply                     |
 | `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |

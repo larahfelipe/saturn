@@ -85,6 +85,15 @@ function optionsOf(response: ResponseCall | undefined): string {
   return response !== undefined && 'options' in response ? JSON.stringify(response.options) : '';
 }
 
+function pageButton(from: ResponseCall | undefined, label: string): FakeButtonInteraction {
+  const { components = [] } = (from !== undefined && 'options' in from ? from.options : {}) as {
+    components?: readonly { components: readonly { custom_id: string; label: string }[] }[];
+  };
+  const button = components.flatMap((row) => row.components).find((item) => item.label === label);
+  if (button === undefined) throw new Error(`no ${label} button`);
+  return new FakeButtonInteraction(button.custom_id, { voiceChannelId: null });
+}
+
 function pick(
   from: ResponseCall | undefined,
   value: string,
@@ -96,6 +105,10 @@ function pick(
 
 function playInteraction(id = 'aaaaaaaaaaa', guildId = GUILD_ID): FakeCommandInteraction {
   return new FakeCommandInteraction('play', { guildId, options: { query: trackUrl(id) } });
+}
+
+function pressSimilar(init: ButtonInteractionOptions = {}): FakeButtonInteraction {
+  return new FakeButtonInteraction(`player:similar:${GUILD_ID}`, init);
 }
 
 describe(InteractionHandler, () => {
@@ -124,7 +137,7 @@ describe(InteractionHandler, () => {
       updateDelayMs: 0,
     });
     registry = new PlayerRegistry({ logger, observer: cards, resolver, voice });
-    const playback = new PlaybackService(registry);
+    const playback = new PlaybackService(registry, resolver);
     recorded = [];
     handlers = {
       ...createCommandHandlers({
@@ -422,7 +435,7 @@ describe(InteractionHandler, () => {
         commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
         logger,
         metrics: { recordCommand: () => undefined },
-        playback: new PlaybackService(registry),
+        playback: new PlaybackService(registry, resolver),
       });
       const interaction = new FakeCommandInteraction('ping');
 
@@ -1111,6 +1124,308 @@ describe(InteractionHandler, () => {
       ]);
       expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('zzzzzzzzzzz');
       expect(upcomingIds()).toEqual([]);
+    });
+  });
+
+  describe('similar songs', () => {
+    beforeEach(async () => {
+      await handler.handle(playInteraction('aaaaaaaaaaa').asInteraction());
+      await handler.handle(playInteraction('bbbbbbbbbbb').asInteraction());
+      await flushTimers();
+      resolver.suggestions = ['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd'].map((id) => ({
+        artist: 'Rick Astley',
+        durationMs: 213_000,
+        title: `Track ${id}`,
+        url: trackUrl(id),
+      }));
+    });
+
+    it('offers songs like the current one privately, and queues the ones picked', async () => {
+      const press = pressSimilar();
+
+      await handler.handle(press.asInteraction());
+
+      expect(press.responses).toEqual([
+        { method: 'deferReply', options: { flags: EPHEMERAL } },
+        {
+          method: 'editReply',
+          options: {
+            components: [expect.objectContaining({ type: ComponentType.ActionRow })],
+            content: 'Songs like **Track aaaaaaaaaaa** on YouTube Music:',
+          },
+        },
+      ]);
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa']);
+      const picker = componentOf(press.responses[1], ComponentType.StringSelect);
+      expect(picker.custom_id).toBe(`similar:${GUILD_ID}`);
+      expect(picker.options?.map(({ value }) => value)).toEqual([
+        trackUrl('ccccccccccc'),
+        trackUrl('ddddddddddd'),
+      ]);
+
+      const first = pick(press.responses[1], trackUrl('ccccccccccc'), true);
+      await handler.handle(first.asInteraction());
+      const last = pick(first.responses[1], trackUrl('ddddddddddd'), true);
+      await handler.handle(last.asInteraction());
+
+      expect(first.responses).toEqual([
+        { method: 'deferUpdate' },
+        {
+          method: 'editReply',
+          options: {
+            components: [expect.objectContaining({ type: ComponentType.ActionRow })],
+            content:
+              'Added **Track ccccccccccc** to the queue at position 2\nStarts in about 7 minutes',
+          },
+        },
+      ]);
+      expect(last.responses[1]).toEqual({
+        method: 'editReply',
+        options: {
+          components: [],
+          content:
+            'Added **Track ddddddddddd** to the queue at position 3\nStarts in about 11 minutes',
+        },
+      });
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
+      expect(resolver.calls.at(-1)?.request).toEqual({
+        query: trackUrl('ddddddddddd'),
+        requestedBy: USER_ID,
+      });
+    });
+
+    it('starts a song picked after playback ended, with a new card', async () => {
+      const press = pressSimilar();
+      await handler.handle(press.asInteraction());
+      await handler.handle(new FakeCommandInteraction('stop').asInteraction());
+      await flushTimers();
+      const posted = channel.messages.length;
+
+      const picked = pick(press.responses[1], trackUrl('ccccccccccc'), true);
+      await handler.handle(picked.asInteraction());
+      await flushTimers();
+
+      expect(optionsOf(picked.responses[1])).toContain('Playing **Track ccccccccccc**');
+      expect(channel.messages).toHaveLength(posted + 1);
+      expect(JSON.stringify(channel.messages.at(-1)?.payload)).toContain('Track ccccccccccc');
+    });
+
+    it('answers privately when there is nothing to suggest', async () => {
+      resolver.suggestions = [];
+      const empty = pressSimilar();
+      const idleGuildId = '111111111111111111';
+      const idle = new FakeButtonInteraction(`player:similar:${idleGuildId}`, {
+        guildId: idleGuildId,
+      });
+
+      await handler.handle(empty.asInteraction());
+      await handler.handle(idle.asInteraction());
+
+      expect(empty.responses[1]).toEqual({
+        method: 'editReply',
+        options: { content: 'YouTube Music has no new songs like this one right now' },
+      });
+      expect(idle.responses[1]).toEqual({
+        method: 'editReply',
+        options: { content: 'There is no song playing right now' },
+      });
+      expect(resolver.suggested).toHaveLength(1);
+    });
+
+    it('reports privately why it could not suggest songs', async () => {
+      const outsider = pressSimilar({ voiceChannelId: null });
+      await handler.handle(outsider.asInteraction());
+      const failure = new TrackResolutionError('timed out');
+      resolver.suggestFailWith = failure;
+      const failed = pressSimilar();
+
+      await handler.handle(failed.asInteraction());
+
+      expect(optionsOf(outsider.responses[1])).toContain(
+        'You need to be in my voice channel to do that',
+      );
+      expect(failed.responses[1]).toEqual({
+        method: 'editReply',
+        options: {
+          content: 'Something went wrong while looking for similar songs. Please, try again later',
+        },
+      });
+      expect(logger.contextOf('warn', 'suggestions failed')).toMatchObject({ err: failure });
+      expect(resolver.suggested).toHaveLength(1);
+    });
+
+    it('does not ask YouTube when the press cannot be acknowledged', async () => {
+      const press = pressSimilar();
+      press.acknowledgement = Promise.reject(new Error('Unknown interaction'));
+
+      await handler.handle(press.asInteraction());
+
+      expect(resolver.suggested).toHaveLength(0);
+      expect(logger.contextOf('error', 'failed to respond to interaction')).toBeDefined();
+    });
+
+    it('rejects a pick from another server or one it did not offer, before any lookup', async () => {
+      const press = pressSimilar();
+      await handler.handle(press.asInteraction());
+      const { options = [] } = componentOf(press.responses[1], ComponentType.StringSelect);
+      const lookups = resolver.calls.length;
+      const elsewhere = new FakeSelectInteraction(
+        `similar:${GUILD_ID}`,
+        [trackUrl('ccccccccccc')],
+        {
+          ephemeral: true,
+          guildId: OTHER_GUILD_ID,
+          options,
+        },
+      );
+      const unoffered = pick(press.responses[1], trackUrl('bbbbbbbbbbb'), true);
+
+      await handler.handle(elsewhere.asInteraction());
+      await handler.handle(unoffered.asInteraction());
+
+      for (const interaction of [elsewhere, unoffered]) {
+        expect(interaction.responses).toEqual([
+          {
+            method: 'reply',
+            options: {
+              content: 'Command could not be completed (player might be idle)',
+              flags: EPHEMERAL,
+            },
+          },
+        ]);
+      }
+      expect(resolver.calls).toHaveLength(lookups);
+      expect(logger.contextOf('warn', 'rejected suggestion')).toBeDefined();
+    });
+
+    it('reports privately a pick it could not queue and keeps the picker', async () => {
+      const press = pressSimilar();
+      await handler.handle(press.asInteraction());
+      resolver.failWith = new TrackUnavailableError('PRIVATE');
+
+      const picked = pick(press.responses[1], trackUrl('ccccccccccc'), true);
+      await handler.handle(picked.asInteraction());
+
+      expect(picked.responses).toEqual([
+        { method: 'deferUpdate' },
+        {
+          method: 'followUp',
+          options: {
+            embeds: [
+              expect.objectContaining({
+                description:
+                  'Something went wrong while searching your song. Please, try again later',
+              }),
+            ],
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+  });
+
+  describe('queue pages', () => {
+    beforeEach(async () => {
+      const player = registry.acquire(GUILD_ID);
+      for (let index = 0; index < 12; index++) {
+        const query = trackUrl(`track${String(index).padStart(6, '0')}`);
+        await player.play({
+          next: false,
+          query,
+          requestedBy: USER_ID,
+          voiceChannelId: VOICE_CHANNEL_ID,
+        });
+      }
+      await flushTimers();
+    });
+
+    it('turns the pages of the queue in place, for anyone', async () => {
+      const command = new FakeCommandInteraction('queue', { voiceChannelId: null });
+      await handler.handle(command.asInteraction());
+      const next = pageButton(command.responses[0], 'Next page');
+
+      await handler.handle(next.asInteraction());
+      const previous = pageButton(next.responses[0], 'Previous page');
+      await handler.handle(previous.asInteraction());
+
+      expect(optionsOf(command.responses[0])).toContain('Page 1/2');
+      expect(next.customId).toBe(`queue:2:${GUILD_ID}`);
+      expect(next.responses).toEqual([
+        {
+          method: 'update',
+          options: {
+            components: [expect.objectContaining({ type: ComponentType.ActionRow })],
+            embeds: [
+              expect.objectContaining({
+                footer: { text: 'Page 2/2 · 11 songs · 39:03 total' },
+              }),
+            ],
+          },
+        },
+      ]);
+      expect(optionsOf(next.responses[0])).toContain('Track track000011');
+      expect(previous.customId).toBe(`queue:1:${GUILD_ID}`);
+      expect(optionsOf(previous.responses[0])).toContain('Page 1/2');
+    });
+
+    it('shows a queue that ended or shrank as it is now', async () => {
+      const command = new FakeCommandInteraction('queue');
+      await handler.handle(command.asInteraction());
+      const shrunk = pageButton(command.responses[0], 'Next page');
+      const ended = pageButton(command.responses[0], 'Next page');
+      registry.get(GUILD_ID)?.clear();
+
+      await handler.handle(shrunk.asInteraction());
+      registry.get(GUILD_ID)?.stop();
+      await handler.handle(ended.asInteraction());
+
+      expect(shrunk.responses).toEqual([
+        {
+          method: 'update',
+          options: {
+            components: [],
+            embeds: [
+              expect.objectContaining({ footer: { text: 'Page 1/1 · 0 songs · 0:00 total' } }),
+            ],
+          },
+        },
+      ]);
+      expect(ended.responses).toEqual([
+        {
+          method: 'update',
+          options: { components: [], content: 'The queue is empty', embeds: [] },
+        },
+      ]);
+    });
+
+    it('rejects page buttons used in another server', async () => {
+      const press = new FakeButtonInteraction(`queue:2:${GUILD_ID}`, { guildId: OTHER_GUILD_ID });
+
+      await handler.handle(press.asInteraction());
+
+      expect(press.responses).toEqual([
+        {
+          method: 'reply',
+          options: {
+            content: 'Command could not be completed (player might be idle)',
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+    });
+
+    it('logs a page it could not show', async () => {
+      const failure = new Error('Unknown interaction');
+      const press = new FakeButtonInteraction(`queue:2:${GUILD_ID}`);
+      press.failResponsesWith = failure;
+
+      await handler.handle(press.asInteraction());
+
+      expect(press.responses).toEqual([]);
+      expect(logger.contextOf('error', 'failed to respond to interaction')).toMatchObject({
+        err: failure,
+      });
     });
   });
 

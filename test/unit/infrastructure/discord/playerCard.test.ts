@@ -108,11 +108,12 @@ describe(playerCard, () => {
       'Loop: Off',
       'Shuffle',
       'Queue',
+      'Similar',
     ]);
     expect(
       buttons(payload).map((button) => ('custom_id' in button ? button.custom_id : '')),
     ).toEqual(
-      ['previous', 'pause', 'skip', 'stop', 'loop', 'shuffle', 'queue'].map(
+      ['previous', 'pause', 'skip', 'stop', 'loop', 'shuffle', 'queue', 'similar'].map(
         (action) => `player:${action}:${GUILD}`,
       ),
     );
@@ -167,6 +168,31 @@ describe(playerCard, () => {
     );
   });
 
+  it('shows the chapter playing in a long video, paused or not', () => {
+    const album = makeTrack({
+      chapters: [
+        { startMs: 0, title: 'Intro' },
+        { startMs: 40_000, title: '*Harbor* Lights' },
+        { startMs: 120_000, title: '' },
+      ],
+    });
+
+    const playing = playerCard(view({ current: { elapsedMs: 50_000, track: album } }));
+    const paused = playerCard(
+      view({ current: { elapsedMs: 130_000, paused: true, track: album }, progress: true }),
+    );
+
+    expect(texts(playing)[2]).toBe(
+      [
+        String.raw`Chapter 2 of 3 · \*Harbor\* Lights`,
+        `Ends <t:${Math.round((NOW + 163_000) / 1000)}:R>`,
+      ].join('\n'),
+    );
+    expect(texts(paused)[2]).toBe(
+      ['Chapter 3 of 3', 'Paused at 2:10 of 3:33', '━━━━━━━━━━━━●─────── 2:10 / 3:33'].join('\n'),
+    );
+  });
+
   it('shows how long a live stream has played instead of when it ends', () => {
     const live = makeTrack({ artist: undefined, durationMs: 0 });
 
@@ -215,9 +241,17 @@ describe(playerCard, () => {
   it('stays within the component and text limits of Discord', () => {
     const upcoming = Array.from({ length: 100 }, (_, index) => longTrack(`id${index}`));
 
+    const current = makeTrack({
+      ...longTrack('current'),
+      chapters: [
+        { startMs: 0, title: 'C'.repeat(300) },
+        { startMs: 100_000, title: 'D'.repeat(300) },
+      ],
+    });
+
     const payload = playerCard(
       view({
-        current: { loop: 'queue', track: longTrack('current') },
+        current: { loop: 'queue', track: current },
         note: { kind: 'skip', track: longTrack('skipped'), userId: '300000000000000003' },
         progress: true,
         upcoming,
@@ -280,9 +314,12 @@ describe(endedCard, () => {
 });
 
 describe(parsePlayerAction, () => {
-  it.each(['shuffle', 'previous'] as const)('reads the %s action of a player button', (action) => {
-    expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });
-  });
+  it.each(['shuffle', 'previous', 'similar'] as const)(
+    'reads the %s action of a player button',
+    (action) => {
+      expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });
+    },
+  );
 
   it.each([
     ['pause', 'pause'],

@@ -5,6 +5,7 @@ import type {
   Author,
   DownloadOptions,
   LookupOptions,
+  RelatedOptions,
   SearchOptions,
   Thumbnail,
   VideoFormat,
@@ -24,13 +25,16 @@ import type {
   TrackAlternative,
   TrackRequest,
   TrackResolver,
+  TrackSuggester,
 } from '../../application/ports/TrackResolver.ts';
 import { createTrack } from '../../domain/music/Track.ts';
-import type { TrackArtist } from '../../domain/music/Track.ts';
+import type { Track, TrackArtist } from '../../domain/music/Track.ts';
+import { descriptionChapters } from './descriptionChapters.ts';
 
 export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
   getInfo(video: string, options?: LookupOptions): Promise<VideoInfo>;
+  getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]>;
   search(
     query: string,
     options: SearchOptions & { readonly type: typeof SearchType.Video },
@@ -74,7 +78,7 @@ const UNAVAILABLE_CODES: ReadonlySet<YtdlErrorCode> = new Set([
   YtdlErrorCode.REGION_BLOCKED,
 ]);
 
-export class YouTubeTrackResolver implements TrackResolver {
+export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
   readonly #client: YouTubeClient;
   readonly #timeoutMs: number;
 
@@ -95,6 +99,21 @@ export class YouTubeTrackResolver implements TrackResolver {
     }
     if (query.length === 0) throw new TrackNotFoundError();
     return this.#lookup({ search: query }, request.requestedBy, signal);
+  }
+
+  /** The track's YouTube Music radio: one request, sent without the account cookie. */
+  async suggest(track: Track): Promise<readonly TrackAlternative[]> {
+    const signal = AbortSignal.timeout(this.#timeoutMs);
+    let related: readonly VideoSummary[];
+    try {
+      related = await this.#client.getRelated(track.id, { music: true, signal });
+    } catch (error) {
+      if (signal.aborted) throw new TrackResolutionError('timed out', { cause: error });
+      throw toResolutionError(error);
+    }
+    return related
+      .filter(({ id, isUpcoming }) => !isUpcoming && id !== track.id)
+      .map((summary) => toAlternative(summary));
   }
 
   async #lookup(
@@ -136,12 +155,14 @@ export class YouTubeTrackResolver implements TrackResolver {
 
     const format = selectAudioFormat(info.formats);
     const details = info.videoDetails;
+    const durationMs = Number.isFinite(details.lengthSeconds)
+      ? Math.max(0, Math.round(details.lengthSeconds * 1000))
+      : 0;
     const track = createTrack({
       artist: toArtist(details.author),
       artworkUrl: selectArtwork(details.thumbnails),
-      durationMs: Number.isFinite(details.lengthSeconds)
-        ? Math.max(0, Math.round(details.lengthSeconds * 1000))
-        : 0,
+      chapters: descriptionChapters(details.description, durationMs),
+      durationMs,
       id: videoId,
       requestedBy,
       title: details.title.trim() || `YouTube video ${videoId}`,

@@ -6,6 +6,7 @@ export function makeTrack(overrides: Partial<Track> = {}): Track {
   return createTrack({
     artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
     artworkUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    chapters: [],
     durationMs: 213_000,
     id,
     requestedBy: '100000000000000001',

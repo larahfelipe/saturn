@@ -4,6 +4,7 @@ import type {
   PlaybackEndReason,
   PlaybackObserver,
 } from '../../application/ports/PlaybackObserver.ts';
+import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import { endedCard, playerCard } from './playerCard.ts';
 import type { CardNote, CardPayload, EndedCardView } from './playerCard.ts';
@@ -49,6 +50,8 @@ export const CARD_UPDATE_DELAY_MS = 1000;
 interface LiveCard {
   busy: boolean;
   channelId: string | undefined;
+  /** Edits the card when the next chapter starts, since the chapter line does not update itself. */
+  chapterTimer: ReturnType<typeof setTimeout> | undefined;
   claims: number;
   /** Posting failed; the session carries on without a card. */
   disabled: boolean;
@@ -139,7 +142,10 @@ export class PlayerCardPresenter implements PlaybackObserver {
   }
 
   dispose(): void {
-    for (const card of this.#cards.values()) clearTimeout(card.timer);
+    for (const card of this.#cards.values()) {
+      clearTimeout(card.timer);
+      clearTimeout(card.chapterTimer);
+    }
     this.#cards.clear();
     this.#channelIds.clear();
   }
@@ -160,6 +166,8 @@ export class PlayerCardPresenter implements PlaybackObserver {
     this.#channelIds.delete(guildId);
     clearTimeout(card.timer);
     card.timer = undefined;
+    clearTimeout(card.chapterTimer);
+    card.chapterTimer = undefined;
     const { recap } = card;
     const attribution = this.#attribution?.guildId === guildId ? this.#attribution : undefined;
     card.ended = {
@@ -269,6 +277,20 @@ export class PlayerCardPresenter implements PlaybackObserver {
     }
   }
 
+  /** Every render shows the playback as it is, so it also times the edit for the next chapter. */
+  #followChapters(guildId: string, card: LiveCard, current: NowPlaying | undefined): void {
+    clearTimeout(card.chapterTimer);
+    card.chapterTimer = undefined;
+    if (current === undefined || current.paused) return;
+    const { elapsedMs, track } = current;
+    const next = track.chapters[chapterAt(track.chapters, elapsedMs) + 1];
+    if (next === undefined) return;
+    card.chapterTimer = setTimeout(() => {
+      card.chapterTimer = undefined;
+      this.#change(guildId, card);
+    }, next.startMs - elapsedMs);
+  }
+
   async #post(guildId: string, card: LiveCard, payload: CardPayload): Promise<void> {
     const channelId = this.#channelIds.get(guildId);
     const channel = channelId === undefined ? undefined : this.#channels(channelId);
@@ -286,6 +308,7 @@ export class PlayerCardPresenter implements PlaybackObserver {
 
   #render(guildId: string, card: LiveCard, progress = false): CardPayload | undefined {
     const current = this.#playback.nowPlaying(guildId);
+    this.#followChapters(guildId, card, current);
     if (current === undefined) return undefined;
     card.channelId = current.channelId ?? card.channelId;
     return playerCard({
@@ -355,6 +378,7 @@ function newCard(now: number): LiveCard {
   return {
     busy: false,
     channelId: undefined,
+    chapterTimer: undefined,
     claims: 0,
     disabled: false,
     ended: undefined,

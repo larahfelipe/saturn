@@ -14,6 +14,7 @@ import {
   selectAudioFormat,
   YouTubeTrackResolver,
 } from '../../../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
 import {
   FakeYouTubeClient,
   makeFormat,
@@ -105,6 +106,7 @@ describe(YouTubeTrackResolver, () => {
     expect(track).toEqual({
       artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
       artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+      chapters: [],
       durationMs: 213_000,
       id: 'dQw4w9WgXcQ',
       requestedBy: '42',
@@ -170,6 +172,19 @@ describe(YouTubeTrackResolver, () => {
     expect(track.artworkUrl).toBeUndefined();
     expect(track.title).toBe('YouTube video dQw4w9WgXcQ');
     expect(track.durationMs).toBe(0);
+  });
+
+  it('reads the chapters the description lists', async () => {
+    const description = 'Tracklist:\n0:00 Intro\n1:00 Harbor Lights\n2:30 Outro';
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ description }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.chapters).toEqual([
+      { startMs: 0, title: 'Intro' },
+      { startMs: 60_000, title: 'Harbor Lights' },
+      { startMs: 150_000, title: 'Outro' },
+    ]);
   });
 
   it('rejects videos without an audio format', async () => {
@@ -448,6 +463,71 @@ describe(YouTubeTrackResolver, () => {
 
       await expect(pending).rejects.toBe(reason);
       expect(client.infoCalls).toHaveLength(0);
+    });
+  });
+
+  describe('suggest', () => {
+    const track = makeTrack({ id: 'dQw4w9WgXcQ' });
+
+    it('suggests the YouTube Music radio of the track, without premieres', async () => {
+      client.getRelatedImpl = () =>
+        Promise.resolve([
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: 'Rick Astley - Topic' },
+            id: 'aaaaaaaaaaa',
+            lengthSeconds: 199,
+            title: ' Together Forever ',
+          }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb', isUpcoming: true }),
+          makeVideoSummary({ id: 'dQw4w9WgXcQ' }),
+          makeVideoSummary({ id: 'ccccccccccc', lengthSeconds: 240, title: 'Take On Me' }),
+        ]);
+
+      await expect(resolver.suggest(track)).resolves.toEqual([
+        {
+          artist: 'Rick Astley',
+          durationMs: 199_000,
+          title: 'Together Forever',
+          url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+        },
+        {
+          artist: 'Rick Astley',
+          durationMs: 240_000,
+          title: 'Take On Me',
+          url: 'https://www.youtube.com/watch?v=ccccccccccc',
+        },
+      ]);
+      expect(client.relatedCalls.map(({ video }) => video)).toEqual(['dQw4w9WgXcQ']);
+      expect(client.relatedCalls[0]?.options?.music).toBe(true);
+      expect(client.relatedCalls[0]?.options?.signal?.aborted).toBe(false);
+      expect(client.infoCalls).toHaveLength(0);
+      expect(client.searchCalls).toHaveLength(0);
+    });
+
+    it('maps a failed radio request like a failed lookup', async () => {
+      const cause = new YtdlError(YtdlErrorCode.RATE_LIMITED, 'upstream');
+      client.getRelatedImpl = () => Promise.reject(cause);
+
+      await expect(resolver.suggest(track)).rejects.toMatchObject({
+        cause,
+        name: 'TrackResolutionError',
+        reason: YtdlErrorCode.RATE_LIMITED,
+      });
+    });
+
+    it('gives up on a radio request that exceeds the deadline', async () => {
+      resolver = new YouTubeTrackResolver(client, { timeoutMs: 20 });
+      client.getRelatedImpl = (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted by client'));
+          });
+        });
+
+      await expect(resolver.suggest(track)).rejects.toMatchObject({
+        name: 'TrackResolutionError',
+        reason: 'timed out',
+      });
     });
   });
 });

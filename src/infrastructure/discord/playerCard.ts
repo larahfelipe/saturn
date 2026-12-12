@@ -16,6 +16,7 @@ import type {
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
+import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import { formatDuration, formatProgress, formatSpan, markdownLink, trackLink } from './replies.ts';
 
@@ -42,7 +43,7 @@ export interface EndedCardView {
 }
 
 export type PlayerAction =
-  'loop' | 'pause' | 'previous' | 'queue' | 'resume' | 'shuffle' | 'skip' | 'stop';
+  'loop' | 'pause' | 'previous' | 'queue' | 'resume' | 'shuffle' | 'similar' | 'skip' | 'stop';
 
 export interface PlayerCardView {
   readonly current: NowPlaying;
@@ -68,6 +69,7 @@ const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
   'queue',
   'resume',
   'shuffle',
+  'similar',
   'skip',
   'stop',
 ]);
@@ -95,6 +97,7 @@ const LOOP_SUMMARIES: Readonly<Record<LoopMode, string | undefined>> = {
   queue: '🔁 Looping the queue',
   track: '🔂 Looping this song',
 };
+const MAX_CHAPTER_TITLE = 100;
 const MAX_QUOTED_TITLE = 60;
 
 export function endedCard(view: EndedCardView): CardPayload {
@@ -170,6 +173,7 @@ export function playerCard(view: PlayerCardView): CardPayload {
       ),
       button(guildId, 'shuffle', '🔀', 'Shuffle', ButtonStyle.Secondary),
       button(guildId, 'queue', '📜', 'Queue', ButtonStyle.Secondary),
+      button(guildId, 'similar', '✨', 'Similar', ButtonStyle.Secondary),
     ]),
   ]);
 }
@@ -210,6 +214,15 @@ function channelSuffix(channelId: string | undefined): string {
   return channelId === undefined ? '' : ` · <#${channelId}>`;
 }
 
+function chapterText(track: Track, positionMs: number): string | undefined {
+  const { chapters } = track;
+  const index = chapterAt(chapters, positionMs);
+  const chapter = chapters[index];
+  if (chapter === undefined) return undefined;
+  const count = `Chapter ${index + 1} of ${chapters.length}`;
+  return chapter.title === '' ? count : `${count} · ${excerpt(chapter.title, MAX_CHAPTER_TITLE)}`;
+}
+
 function duration(track: Track): string {
   return track.durationMs > 0 ? formatDuration(track.durationMs) : '🔴 Live';
 }
@@ -230,6 +243,12 @@ function endReason({ channelId, note, reason }: EndedCardView): string {
       return note?.kind === 'stop' ? `Stopped by <@${note.userId}>.` : 'Playback was stopped.';
     }
   }
+}
+
+/** `text` without markdown, shortened to at most `max` characters. */
+function excerpt(text: string, max: number): string {
+  const shortened = text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  return escapeMarkdown(shortened);
 }
 
 function isPlayerAction(value: string): value is PlayerAction {
@@ -255,7 +274,7 @@ function noteText(note: CardNote): string {
       return `shuffled by ${user}`;
     }
     case 'skip': {
-      return `${user} skipped “${quoted(note.track.title)}”`;
+      return `${user} skipped “${excerpt(note.track.title, MAX_QUOTED_TITLE)}”`;
     }
     case 'stop': {
       return `stopped by ${user}`;
@@ -282,12 +301,6 @@ function queueText(upcoming: readonly Track[], loop: LoopMode): string {
     ...(loopSummary === undefined ? [] : [loopSummary]),
   ].join(' · ');
   return `**Up next** · ${trackLink(next)}${artist} · ${duration(next)}\n-# ${summary}`;
-}
-
-function quoted(title: string): string {
-  const shortened =
-    title.length > MAX_QUOTED_TITLE ? `${title.slice(0, MAX_QUOTED_TITLE - 1).trimEnd()}…` : title;
-  return escapeMarkdown(shortened);
 }
 
 function recapText({ durationMs, requesters, songs }: SessionRecap): string {
@@ -317,7 +330,13 @@ function timeText({ current, now, progress = false }: PlayerCardView): string {
   } else {
     line = `Ends <t:${Math.round((now + track.durationMs - position) / 1000)}:R>`;
   }
-  return progress ? `${line}\n${formatProgress(elapsedMs, track.durationMs)}` : line;
+  const chapter = chapterText(track, position);
+  const lines = [
+    ...(chapter === undefined ? [] : [chapter]),
+    line,
+    ...(progress ? [formatProgress(elapsedMs, track.durationMs)] : []),
+  ];
+  return lines.join('\n');
 }
 
 function trackMeta(track: Track): string {

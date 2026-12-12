@@ -184,7 +184,19 @@ structurally:
 - **No progress edits.** The card shows `Ends <t:…:R>`, which Discord clients
   count down themselves, or the position while paused. `nowplaying` adds a
   progress bar as of when it was sent. Editing a bar every few seconds would
-  spend the rate limit and still lag.
+  spend the rate limit and still lag. The one timed edit is at a chapter
+  boundary, at most once per chapter, which are at least 10 s apart.
+- **Chapters from the description.** The chapters are the timestamps the
+  video's description lists, under YouTube's own rules (from 0:00, at least
+  three, each at least 10 s long). The lookup already returns the
+  description, while YouTube's chapter data comes with the `next` request that
+  Saturn skips to save up to a second per song. Chapters YouTube generates
+  itself are not in the description, so those videos show none.
+- **Similar songs on request.** ✨ Similar asks YouTube Music once, when a
+  member presses it, never ahead of time or per song. It counts against the
+  play rate limit, as it sends a request to YouTube. The list is private, so
+  each member gets their own and picking from it queues the song as theirs.
+  Songs already playing or queued are left out.
 - **Button presses answer with the card.** A press on the live card updates it
   in the interaction response, so the member sees the change at once and no
   separate reply is sent; only failures reply, privately. Presses on older
@@ -209,6 +221,10 @@ structurally:
   counts against the same rate limit.
 - **A wrong song is not looped back.** Undo of a playing song and a swap skip
   it without the loop putting it back, since the member said it was not wanted.
+- **Queue pages turn in place.** Page buttons update the reply instead of
+  sending a new one, and render the queue as it is at the press, so a page
+  never shows songs that have gone. Anyone can turn them, as anyone can read
+  the queue.
 - **The estimate is rough and fixed.** It is rounded to minutes and not
   updated, and it is left out when it cannot hold: behind a live stream, while
   paused, or while the current song loops.

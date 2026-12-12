@@ -11,6 +11,7 @@ import {
   nowPlayingProgressEmbed,
   queuedEmbed,
   queueEmbed,
+  queuePages,
   standardEmbed,
   trackLink,
   withdrawnEmbed,
@@ -225,6 +226,18 @@ describe('queue embed', () => {
     expect(embed.footer).toEqual({
       text: 'Page 1/1 · 2 songs · 2:00 total · 🔁 Looping the queue',
     });
+  });
+});
+
+describe(queuePages, () => {
+  it.each([
+    [0, 1, { pages: 1, shown: 1 }],
+    [10, 2, { pages: 1, shown: 1 }],
+    [11, 2, { pages: 2, shown: 2 }],
+    [21, 0, { pages: 3, shown: 1 }],
+    [21, 4, { pages: 3, shown: 3 }],
+  ])('pages %i songs, showing page %i as %o', (count, page, expected) => {
+    expect(queuePages(count, page)).toEqual(expected);
   });
 });
 

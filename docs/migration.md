@@ -149,8 +149,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   `You are adding songs too quickly. Please, try again in N seconds`. Go had
   no limit.
 - Each song gets one live player card with its artwork, artist, countdown,
-  queue and seven buttons (previous, pause or resume, skip, stop, loop,
-  shuffle, queue),
+  chapter, queue and eight buttons (previous, pause or resume, skip, stop,
+  loop, shuffle, queue, similar),
   edited in place and turned into a session recap when playback ends. Go
   replied to every `play` with an embed and four buttons. Queued songs get a
   reply without playback buttons, and old `pause_`, `unpause_`, `skip_` and
@@ -158,6 +158,8 @@ in my voice channel to do that`. Go accepted them from anyone.
 - A queued song's reply says roughly when it starts and has Undo for the member
   who added it. A search's reply lists its other results, so that member can
   swap in another video. Go had neither.
+- The card's ✨ Similar button privately offers songs from YouTube Music's
+  radio to queue, and `queue` has page buttons. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
 - New commands: `playnext`, `previous`, `skipto`, `nowplaying`, `queue`,
