@@ -145,7 +145,8 @@ try other words`. Go accepted links only.
 - While the bot is in a voice channel, `play`, the control commands and the
   buttons work only for members in that channel; others get `You need to be
 in my voice channel to do that`. Go accepted them from anyone.
-- A user may send 5 `play` requests in any 10 s; beyond that `play` replies
+- A user may send 5 `play` requests in any 10 s, counting swaps and ✨ Similar
+  lists; beyond that `play` replies
   `You are adding songs too quickly. Please, try again in N seconds`. Go had
   no limit.
 - Each song gets one live player card with its artwork, artist, countdown,

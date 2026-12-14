@@ -15,9 +15,11 @@ src/
 │   ├── ports/           TrackResolver, TrackSuggester, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
-│   ├── youtube/         YouTubeTrackResolver (TrackResolver over @distube/ytdl-core), cookie sign-in
+│   ├── youtube/         YouTubeTrackResolver (TrackResolver and TrackSuggester over @distube/ytdl-core),
+│   │                    description chapters, cookie sign-in
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding
-│   ├── discord/         DiscordClient, InteractionHandler, commands, replies, player card
+│   ├── discord/         DiscordClient, InteractionHandler, commands, replies, player card,
+│   │                    request, similar songs and queue panels
 │   ├── logging/         pino logger factory
 │   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP)
 ├── config/              Environment loading and validation

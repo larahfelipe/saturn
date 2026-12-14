@@ -21,11 +21,11 @@ accepted. Behavior differences from the Go implementation are listed in
 
 ## Architecture
 
-- **Ports and adapters.** The playback engine depends on three interfaces
-  (`TrackResolver`, `VoiceConnector`/`AudioSession`, `Logger`), not on
-  discord.js, YouTube or FFmpeg. That allows deterministic tests of the hardest
-  logic (ordering, cancellation, races) and keeps library churn out of
-  `application/`.
+- **Ports and adapters.** The playback engine depends on interfaces
+  (`TrackResolver`, `TrackSuggester`, `VoiceConnector`/`AudioSession`,
+  `PlaybackObserver`, `Logger`), not on discord.js, YouTube or FFmpeg. That
+  allows deterministic tests of the hardest logic (ordering, cancellation,
+  races) and keeps library churn out of `application/`.
 - **Constructor injection, composed in `main.ts`.** No DI container and no
   singletons. The object graph is small enough to read in one file.
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
@@ -244,10 +244,11 @@ structurally:
   requests still resolving. Further `play` requests are refused before any
   YouTube lookup.
 - **Per-user request limit.** A user may send 5 `play` requests in any 10 s,
-  across guilds, so one user cannot flood YouTube with lookups and get the
-  bot's IP address rate-limited for every guild. Refused requests do not count,
-  and limits for inactive users are forgotten. The limit lives in memory, so
-  each instance and restart counts from zero.
+  counting swaps and ✨ Similar lists, across guilds, so one user cannot flood
+  YouTube with lookups and get the bot's IP address rate-limited for every
+  guild. Refused requests do not count, and limits for inactive users are
+  forgotten. The limit lives in memory, so each instance and restart counts
+  from zero.
 - **One owner per resource.** The audio session owns the voice connection. A
   track's abort signal owns its FFmpeg process (spawned with that signal and
   killed with `SIGKILL`) and destroys the source stream. Every exit path

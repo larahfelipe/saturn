@@ -61,9 +61,10 @@ test/
   `test/integration/infrastructure/audio/ffmpeg.test.ts` and
   `test/ffmpeg/infrastructure/audio/ffmpeg.test.ts`.
 - Fakes implement the ports (`FakeResolver`, `FakeVoiceConnector`,
-  `FakeAudioSession`, `RecordingLogger`). Set `manual = true` to settle calls
-  yourself and reproduce interleavings. `flush()` lets pending continuations
-  run.
+  `FakeAudioSession`, `RecordingLogger`, `RecordingObserver`). Set
+  `manual = true` to settle calls yourself and reproduce interleavings.
+  `flush()` lets pending continuations run, and `flushTimers()` the
+  zero-delay timers scheduled so far.
 - `test/fixtures/ffmpeg/*.ts` are executable stand-ins for FFmpeg, passed as
   `ffmpegPath`, so process handling is tested without FFmpeg installed.
 - Tests must not reach external services: no Internet access and no real
