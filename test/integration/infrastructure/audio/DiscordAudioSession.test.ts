@@ -1,15 +1,18 @@
+import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   AudioPlayerStatus,
   createAudioPlayer,
+  createAudioResource,
   entersState,
   NoSubscriberBehavior,
+  StreamType,
   VoiceConnectionDisconnectReason,
   VoiceConnectionStatus,
 } from '@discordjs/voice';
 import type { AudioPlayer, AudioPlayerPlayingState } from '@discordjs/voice';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AudioStreamError, VoiceConnectionError } from '../../../../src/application/errors.ts';
 import { DiscordAudioSession } from '../../../../src/infrastructure/audio/DiscordAudioSession.ts';
@@ -55,6 +58,12 @@ describe(DiscordAudioSession, () => {
     sessions.push(session);
     return session;
   }
+
+  // @discordjs/voice runs `ffmpeg -h` synchronously when it builds its first resource. Do it
+  // here, where it does not count against the first track's start deadline.
+  beforeAll(() => {
+    createAudioResource(Readable.from([]), { inputType: StreamType.OggOpus }).playStream.destroy();
+  });
 
   beforeEach(() => {
     connection = new FakeVoiceConnection();
