@@ -52,8 +52,14 @@
 - **YouTube Playback**: Audio is streamed through FFmpeg and encoded to Opus at the voice channel's bitrate.
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
-- **Playback Controls**: Slash commands plus Pause, Resume, Skip and Stop buttons on every track.
-- **Queue Management**: Page through the queue, see the current song's progress, and reorder, shuffle or trim the queue.
+- **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
+  In a long video whose description lists chapters, it also shows the chapter playing.
+  Its buttons go back a song, pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+- **Similar Songs**: The card's ✨ Similar button privately lists five songs from YouTube Music's radio for the current song; picking one queues it.
+- **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
+- **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
+- **Playback Controls**: Slash commands for everything the card's buttons do, and more.
+- **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
 - **Observability**: Prometheus metrics on `:8080/metrics` and structured JSON logs.
@@ -74,10 +80,11 @@ Anyone can view the queue and the current song.
 | `playnext`   | `query:<link-or-search>` | Queue a YouTube video's audio ahead of the others   |
 | `pause`      | None                     | Pause playback                                      |
 | `unpause`    | None                     | Resume playback                                     |
+| `previous`   | None                     | Play the previous song again, then the current one  |
 | `skip`       | None                     | Skip the current track                              |
 | `skipto`     | `position:<n>`           | Skip to a queued track, dropping the ones before it |
 | `stop`       | None                     | Stop playback and clear the queue                   |
-| `nowplaying` | None                     | Show the current track and its progress             |
+| `nowplaying` | None                     | Show the player card with the song's progress       |
 | `queue`      | `page:<n>` (optional)    | Show the queue, 10 tracks per page                  |
 | `remove`     | `position:<n>`           | Remove a track from the queue                       |
 | `move`       | `from:<n>` `to:<n>`      | Move a track to another queue position              |
@@ -93,7 +100,7 @@ Anyone can view the queue and the current song.
 ## Prerequisites
 
 - A Discord application and bot token from the [Discord Developer Portal](https://discord.com/developers/applications).
-  Invite the bot with the `bot` and `applications.commands` scopes and the View Channels, Connect and Speak permissions.
+  Invite the bot with the `bot` and `applications.commands` scopes and the View Channels, Send Messages, Connect and Speak permissions.
   No privileged gateway intents are needed.
 - **Docker** (recommended), or **Node.js 26** and **FFmpeg** with the `libopus` encoder.
 

@@ -2,8 +2,10 @@ import type { Readable } from 'node:stream';
 
 import { parseVideoId, SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
 import type {
+  Author,
   DownloadOptions,
   LookupOptions,
+  RelatedOptions,
   SearchOptions,
   Thumbnail,
   VideoFormat,
@@ -20,14 +22,19 @@ import {
 } from '../../application/errors.ts';
 import type {
   ResolvedTrack,
+  TrackAlternative,
   TrackRequest,
   TrackResolver,
+  TrackSuggester,
 } from '../../application/ports/TrackResolver.ts';
 import { createTrack } from '../../domain/music/Track.ts';
+import type { Track, TrackArtist } from '../../domain/music/Track.ts';
+import { descriptionChapters } from './descriptionChapters.ts';
 
 export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
   getInfo(video: string, options?: LookupOptions): Promise<VideoInfo>;
+  getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]>;
   search(
     query: string,
     options: SearchOptions & { readonly type: typeof SearchType.Video },
@@ -71,7 +78,7 @@ const UNAVAILABLE_CODES: ReadonlySet<YtdlErrorCode> = new Set([
   YtdlErrorCode.REGION_BLOCKED,
 ]);
 
-export class YouTubeTrackResolver implements TrackResolver {
+export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
   readonly #client: YouTubeClient;
   readonly #timeoutMs: number;
 
@@ -94,6 +101,21 @@ export class YouTubeTrackResolver implements TrackResolver {
     return this.#lookup({ search: query }, request.requestedBy, signal);
   }
 
+  /** The track's YouTube Music radio: one request, sent without the account cookie. */
+  async suggest(track: Track): Promise<readonly TrackAlternative[]> {
+    const signal = AbortSignal.timeout(this.#timeoutMs);
+    let related: readonly VideoSummary[];
+    try {
+      related = await this.#client.getRelated(track.id, { music: true, signal });
+    } catch (error) {
+      if (signal.aborted) throw new TrackResolutionError('timed out', { cause: error });
+      throw toResolutionError(error);
+    }
+    return related
+      .filter(({ id, isUpcoming }) => !isUpcoming && id !== track.id)
+      .map((summary) => toAlternative(summary));
+  }
+
   async #lookup(
     video: string | { readonly search: string },
     requestedBy: string,
@@ -111,6 +133,7 @@ export class YouTubeTrackResolver implements TrackResolver {
     };
 
     let videoId: string;
+    let alternatives: readonly TrackAlternative[] = [];
     if (typeof video === 'string') {
       videoId = video;
     } else {
@@ -121,19 +144,25 @@ export class YouTubeTrackResolver implements TrackResolver {
           type: SearchType.Video,
         }),
       );
-      const match = results.find((result) => !result.isUpcoming);
+      const [match, ...others] = results.filter((result) => !result.isUpcoming);
       if (match === undefined) throw new TrackNotFoundError();
       videoId = match.id;
+      alternatives = others
+        .filter(({ id }) => id !== match.id)
+        .map((summary) => toAlternative(summary));
     }
     const info = await request(() => this.#client.getInfo(videoId, { signal: lookup }));
 
     const format = selectAudioFormat(info.formats);
     const details = info.videoDetails;
+    const durationMs = Number.isFinite(details.lengthSeconds)
+      ? Math.max(0, Math.round(details.lengthSeconds * 1000))
+      : 0;
     const track = createTrack({
+      artist: toArtist(details.author),
       artworkUrl: selectArtwork(details.thumbnails),
-      durationMs: Number.isFinite(details.lengthSeconds)
-        ? Math.max(0, Math.round(details.lengthSeconds * 1000))
-        : 0,
+      chapters: descriptionChapters(details.description, durationMs),
+      durationMs,
       id: videoId,
       requestedBy,
       title: details.title.trim() || `YouTube video ${videoId}`,
@@ -141,6 +170,7 @@ export class YouTubeTrackResolver implements TrackResolver {
     });
 
     return {
+      alternatives,
       source: {
         open: (streamSignal) =>
           this.#client.download(info, {
@@ -194,6 +224,27 @@ function selectArtwork(thumbnails: readonly Thumbnail[]): string | undefined {
         widest === undefined || (thumbnail.width ?? 0) > (widest.width ?? 0) ? thumbnail : widest,
       undefined,
     )?.url;
+}
+
+function toAlternative(summary: VideoSummary): TrackAlternative {
+  const seconds = summary.lengthSeconds ?? 0;
+  const artist = summary.author.name?.replace(/ - Topic$/u, '').trim() ?? '';
+  return {
+    artist: artist.length > 0 ? artist : undefined,
+    durationMs:
+      summary.isLive || !Number.isFinite(seconds) ? 0 : Math.max(0, Math.round(seconds * 1000)),
+    title: summary.title.trim() || `YouTube video ${summary.id}`,
+    url: `https://www.youtube.com/watch?v=${summary.id}`,
+  };
+}
+
+/** The channel as an artist, without the " - Topic" of YouTube's generated music channels. */
+function toArtist(author: Author): TrackArtist | undefined {
+  const name = author.name.replace(/ - Topic$/u, '').trim();
+  if (name.length === 0) return undefined;
+  const url = URL.parse(author.url);
+  if (url?.protocol === 'http:') url.protocol = 'https:';
+  return { name, url: url?.protocol === 'https:' ? url.href : undefined };
 }
 
 function toResolutionError(error: unknown): Error {

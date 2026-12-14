@@ -10,6 +10,7 @@ import {
   YouTubeCookieError,
 } from '../../../../src/infrastructure/youtube/createYouTubeClient.ts';
 import { YouTubeTrackResolver } from '../../../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
 
 const SAPISID = 'placeholder-sapisid-value';
 const SESSION = 'placeholder-session-value';
@@ -35,6 +36,7 @@ const PLAYER_RESPONSE = {
   },
   videoDetails: {
     lengthSeconds: '213',
+    shortDescription: 'Official video\n\n0:00 Intro\n1:00 Verse\n2:00 Outro',
     thumbnail: { thumbnails: [{ height: 720, url: ARTWORK_URL, width: 1280 }] },
     title: 'Never Gonna Give You Up',
     videoId: VIDEO_ID,
@@ -177,10 +179,36 @@ describe(createYouTubeClient, () => {
         durationMs: 213_000,
         title: 'Never Gonna Give You Up',
       });
+      expect(track.chapters.map(({ title }) => title)).toEqual(['Intro', 'Verse', 'Outro']);
       expect(requests).toEqual([
         'GET https://www.youtube.com/sw.js_data',
         'POST https://www.youtube.com/youtubei/v1/player',
       ]);
+    });
+
+    /** YouTube's consent cookie, `SOCS`, goes with every request; the session's must not. */
+    it('asks YouTube Music for the radio of a song, signed out even with a cookie', async () => {
+      const signedIn: string[] = [];
+      const youTube = youTubeFake(requests);
+      vi.stubGlobal('fetch', ((input, init) => {
+        const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+        const session = headers
+          .values()
+          .some((value) => value.includes(SAPISID) || value.includes(SESSION));
+        if (session || headers.has('authorization')) {
+          const url = new URL(input instanceof Request ? input.url : input);
+          signedIn.push(`${url.origin}${url.pathname}`);
+        }
+        return youTube(input, init);
+      }) satisfies typeof fetch);
+      const client = await createYouTubeClient(await cookieFile(SIGNED_IN_EXPORT));
+
+      await expect(
+        new YouTubeTrackResolver(client).suggest(makeTrack({ id: VIDEO_ID })),
+      ).rejects.toMatchObject({ name: 'TrackResolutionError' });
+
+      expect(requests).toContain('POST https://music.youtube.com/youtubei/v1/next');
+      expect(signedIn).toEqual([]);
     });
   });
 });

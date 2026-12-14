@@ -2,17 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   InvalidTrackUrlError,
+  NoPreviousTrackError,
   NotListeningError,
+  NotRequesterError,
   PlaybackCancelledError,
   PlayerUnavailableError,
   QueueFullError,
   QueuePositionError,
+  RequestNotFoundError,
   TrackUnavailableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   GuildPlayer,
+  HISTORY_LENGTH,
   PRELOAD_LEAD_MS,
 } from '../../../../src/application/music/GuildPlayer.ts';
 import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
@@ -21,6 +25,7 @@ import {
   FakeVoiceConnector,
   flush,
   RecordingLogger,
+  RecordingObserver,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 
@@ -89,6 +94,33 @@ describe(GuildPlayer, () => {
     await flush();
   }
 
+  async function requestTrack(id: string, durationMs?: number): Promise<string> {
+    resolver.durationMs = durationMs;
+    const result = await player.play(request(id));
+    resolver.durationMs = undefined;
+    await flush();
+    return result.requestId;
+  }
+
+  function swapFor(requestId: string, userId = 'user') {
+    return player.swap({
+      query: trackUrl('zzzzzzzzzzz'),
+      requestId,
+      userId,
+      voiceChannelId: 'voice-1',
+    });
+  }
+
+  async function finish(): Promise<void> {
+    session().current?.finish();
+    await flush();
+  }
+
+  async function goBack(): Promise<void> {
+    expect(player.previous()).toBe(true);
+    await flush();
+  }
+
   describe('queue processing', () => {
     it('connects to the requester channel and starts the first track', async () => {
       const result = await player.play(request('aaaaaaaaaaa'));
@@ -100,17 +132,18 @@ describe(GuildPlayer, () => {
       expect(player.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' }, status: 'playing' });
     });
 
-    it('joins the voice channel while the track is still resolving', async () => {
+    it('joins the voice channel only once the track has resolved', async () => {
       resolver.manual = true;
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
-      expect(voice.calls).toHaveLength(1);
-      expect(player.state.status).toBe('connecting');
+      expect(voice.calls).toHaveLength(0);
+      expect(player.isIdle).toBe(false);
       const call = resolver.calls[0];
       call?.deferred.resolve(call.result);
 
       await expect(play).resolves.toMatchObject({ status: 'playing' });
+      expect(voice.calls).toHaveLength(1);
       expect(session().playbacks).toHaveLength(1);
     });
 
@@ -126,18 +159,16 @@ describe(GuildPlayer, () => {
       expect(voice.calls).toHaveLength(1);
     });
 
-    it('keeps joining for the requests left when one lookup fails', async () => {
+    it('joins for the next request when the first lookup fails', async () => {
       resolver.manual = true;
-      voice.manual = true;
       const first = player.play(request('aaaaaaaaaaa'));
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
       resolver.calls[0]?.deferred.reject(new TrackUnavailableError('PRIVATE'));
       await expect(first).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(false);
+      expect(voice.calls).toHaveLength(0);
 
-      voice.calls[0]?.deferred.resolve(session());
       const call = resolver.calls[1];
       call?.deferred.resolve(call.result);
       await expect(second).resolves.toMatchObject({
@@ -354,14 +385,35 @@ describe(GuildPlayer, () => {
       expect(player.upcoming).toEqual([]);
     });
 
-    it('leaves when the bot was moved before its first track resolved', async () => {
+    it('refuses requests from another channel while the first one resolves', async () => {
       resolver.manual = true;
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
+      expect(player.channelId).toBe('voice-1');
+      await expect(player.play(elsewhere)).rejects.toThrow(NotListeningError);
+      expect(resolver.calls).toHaveLength(1);
+      player.stop();
+      await expect(play).rejects.toThrow(PlaybackCancelledError);
+    });
+
+    it('frees the channel it reserved once every lookup has failed', async () => {
+      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
+      expect(player.channelId).toBeUndefined();
+
+      resolver.failWith = undefined;
+      await expect(player.play(elsewhere)).resolves.toMatchObject({ status: 'playing' });
+      expect(voice.calls.map(({ target }) => target.channelId)).toEqual(['voice-2']);
+    });
+
+    it('leaves when the bot was moved while joining for its first track', async () => {
+      voice.manual = true;
+      const play = player.play(request('aaaaaaaaaaa'));
+      await flush();
+
       session().channelId = 'voice-2';
-      const call = resolver.calls[0];
-      call?.deferred.resolve(call.result);
+      voice.calls[0]?.deferred.resolve(session());
 
       await expect(play).rejects.toThrow(NotListeningError);
       expect(session().destroyed).toBe(true);
@@ -523,6 +575,7 @@ describe(GuildPlayer, () => {
       session().elapsedMs = 42_000;
 
       expect(player.nowPlaying).toMatchObject({
+        channelId: 'voice-1',
         elapsedMs: 42_000,
         paused: false,
         track: { id: 'aaaaaaaaaaa' },
@@ -743,6 +796,210 @@ describe(GuildPlayer, () => {
         reachPreloadWindow();
 
         expect(session().preloaded).toBe(sourceOf(0));
+      });
+    });
+  });
+
+  describe('previous', () => {
+    it('is refused while nothing plays', () => {
+      expect(player.previous()).toBe(false);
+    });
+
+    it('has nothing to go back to before a song ended', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('plays the song before the current one, then the current one again', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+      const interrupted = session().current;
+
+      await goBack();
+
+      expect(interrupted?.signal.aborted).toBe(true);
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(session().current?.source).toBe(sourceOf(0));
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+    });
+
+    it('goes back through skipped songs, newest first', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      player.skip();
+      await flush();
+      player.skip();
+      await flush();
+
+      await goBack();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc']);
+
+      await goBack();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    it('steps back through a queue loop without playing a song twice', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      player.setLoop('queue');
+      await finish();
+      await finish();
+      expect(upcomingIds()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      await goBack();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'aaaaaaaaaaa']);
+
+      await goBack();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'aaaaaaaaaaa']);
+    });
+
+    it('skips the repeats of a track loop', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      player.setLoop('track');
+      await finish();
+      await finish();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+
+      await goBack();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('does not count the only song of a queue loop as played before itself', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.setLoop('queue');
+      await finish();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('resumes playback when going back from a paused song', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      await finish();
+      player.pause();
+
+      await goBack();
+
+      expect(player.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' }, status: 'playing' });
+    });
+
+    it('goes back twice before the first step starts, without repeating a song', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await finish();
+      await finish();
+
+      expect(player.previous()).toBe(true);
+      expect(player.previous()).toBe(true);
+      await flush();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    });
+
+    it(`remembers the last ${HISTORY_LENGTH} songs`, async () => {
+      const ids = Array.from({ length: HISTORY_LENGTH + 2 }, (_, index) =>
+        String(index).padStart(11, 'x'),
+      );
+      await playAll(...ids);
+      for (let ended = 0; ended < HISTORY_LENGTH + 1; ended++) await finish();
+      expect(playingId()).toBe(ids.at(-1));
+
+      for (let step = 0; step < HISTORY_LENGTH; step++) await goBack();
+
+      expect(playingId()).toBe(ids[1]);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    it('forgets songs that failed', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().current?.fail(new Error('stream broke'));
+      await flush();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('forgets a song its requester withdrew', async () => {
+      const first = await requestTrack('aaaaaaaaaaa');
+      await requestTrack('bbbbbbbbbbb');
+      player.setLoop('queue');
+      await finish();
+      expect(player.nowPlaying?.hasPrevious).toBe(true);
+
+      player.withdraw(first, 'user');
+
+      expect(upcomingIds()).toEqual([]);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('forgets a song swapped for another', async () => {
+      const first = await requestTrack('aaaaaaaaaaa');
+      await requestTrack('bbbbbbbbbbb');
+      player.setLoop('queue');
+      await finish();
+
+      await swapFor(first);
+
+      expect(upcomingIds()).toEqual(['zzzzzzzzzzz']);
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+    });
+
+    it('starts over once playback ended', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      await finish();
+      player.stop();
+      await flush();
+
+      await playAll('ccccccccccc', 'ddddddddddd');
+
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    describe('preloading', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('preloads the song it goes back to, even in a track loop', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        await finish();
+        player.setLoop('track');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        expect(player.previous()).toBe(true);
+        expect(session().preloaded).toBe(sourceOf(0));
+
+        await flush();
+        expect(session().current?.source).toBe(sourceOf(0));
+        expect(session().preloads.at(-1)?.signal.aborted).toBe(false);
       });
     });
   });
@@ -987,9 +1244,8 @@ describe(GuildPlayer, () => {
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('cancels a request that is still resolving and its join', async () => {
+    it('cancels a request that is still resolving, without joining', async () => {
       resolver.manual = true;
-      voice.manual = true;
       const pending = player.play(request('aaaaaaaaaaa'));
       await flush();
 
@@ -997,8 +1253,9 @@ describe(GuildPlayer, () => {
 
       await expect(pending).rejects.toThrow(PlaybackCancelledError);
       expect(resolver.calls[0]?.signal.aborted).toBe(true);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(true);
+      expect(voice.calls).toHaveLength(0);
       expect(player.state.status).toBe('idle');
+      expect(player.channelId).toBeUndefined();
     });
 
     it('cancels requests waiting behind a slow one', async () => {
@@ -1100,49 +1357,22 @@ describe(GuildPlayer, () => {
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('propagates resolution errors and leaves the voice channel', async () => {
+    it('propagates resolution errors without joining', async () => {
       resolver.failWith = new TrackUnavailableError('NOT_FOUND');
 
       await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
-      expect(session().destroyed).toBe(true);
+      expect(voice.calls).toHaveLength(0);
       expect(player.isIdle).toBe(true);
       expect(onIdle).toHaveBeenCalledOnce();
     });
 
-    it('cancels the join when the lookup fails first', async () => {
-      resolver.manual = true;
-      voice.manual = true;
-      const play = player.play(request('aaaaaaaaaaa'));
-      await flush();
-
-      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
-
-      await expect(play).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls[0]?.options.signal.aborted).toBe(true);
-      expect(player.isIdle).toBe(true);
-    });
-
-    it('reports the lookup error when joining fails too', async () => {
-      resolver.manual = true;
-      voice.failWith = new VoiceConnectionError('timed out');
-      const play = player.play(request('aaaaaaaaaaa'));
-      await flush();
-
-      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
-
-      await expect(play).rejects.toThrow(TrackUnavailableError);
-      expect(voice.calls).toHaveLength(1);
-    });
-
     it('fails every request waiting on a failed join without joining again', async () => {
-      resolver.manual = true;
       voice.manual = true;
       const first = player.play(request('aaaaaaaaaaa'));
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
       voice.calls[0]?.deferred.reject(new VoiceConnectionError('timed out'));
-      for (const call of resolver.calls) call.deferred.resolve(call.result);
 
       await expect(first).rejects.toThrow(VoiceConnectionError);
       await expect(second).rejects.toThrow(VoiceConnectionError);
@@ -1205,12 +1435,12 @@ describe(GuildPlayer, () => {
       const play = player.play(request('aaaaaaaaaaa'));
       await flush();
 
-      vi.advanceTimersByTime(300);
-      voice.calls[0]?.deferred.resolve(session());
-      await flush();
       vi.advanceTimersByTime(500);
       const call = resolver.calls[0];
       call?.deferred.resolve(call.result);
+      await flush();
+      vi.advanceTimersByTime(300);
+      voice.calls[0]?.deferred.resolve(session());
       await play;
 
       expect(logger.contextOf('info', 'voice channel joined')).toEqual({
@@ -1218,9 +1448,403 @@ describe(GuildPlayer, () => {
         joinMs: 300,
       });
       expect(logger.contextOf('info', 'track resolved')).toEqual({
-        lookupMs: 800,
+        lookupMs: 500,
         trackId: 'aaaaaaaaaaa',
       });
+    });
+  });
+
+  describe('requests', () => {
+    const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+
+    it('names each request and passes the alternatives of a search on', async () => {
+      const alternatives = [
+        { artist: 'Rick Astley', durationMs: 1000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
+      ];
+      resolver.alternatives = alternatives;
+      const first = await player.play(request('aaaaaaaaaaa'));
+      resolver.alternatives = undefined;
+      const second = await player.play(request('bbbbbbbbbbb'));
+
+      expect(first).toMatchObject({ alternatives, status: 'playing' });
+      expect(second).toMatchObject({ alternatives: [], status: 'queued' });
+      expect(first.requestId).toMatch(uuid);
+      expect(second.requestId).toMatch(uuid);
+      expect(second.requestId).not.toBe(first.requestId);
+    });
+
+    describe('start estimate', () => {
+      it('adds what remains of the current track to the tracks ahead', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        session().elapsedMs = 13_000;
+        resolver.durationMs = 60_000;
+
+        const second = await player.play(request('bbbbbbbbbbb'));
+        const third = await player.play(request('ccccccccccc'));
+        const next = await player.play({ ...request('ddddddddddd'), next: true });
+
+        expect(second).toMatchObject({ position: 1, startsInMs: 200_000 });
+        expect(third).toMatchObject({ position: 2, startsInMs: 260_000 });
+        expect(next).toMatchObject({ position: 1, startsInMs: 200_000 });
+      });
+
+      it('counts nothing left of a track played past its length', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        session().elapsedMs = 300_000;
+
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: 0 });
+      });
+
+      it('gives none behind a live stream', async () => {
+        await requestTrack('aaaaaaaaaaa', 0);
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        session().current?.finish();
+        await flush();
+        resolver.durationMs = 0;
+        await player.play(request('ccccccccccc'));
+        resolver.durationMs = undefined;
+        expect(await player.play(request('ddddddddddd'))).toMatchObject({
+          startsInMs: undefined,
+        });
+        expect(await player.play({ ...request('eeeeeeeeeee'), next: true })).toMatchObject({
+          startsInMs: 213_000,
+        });
+      });
+
+      it('gives none while paused', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        player.pause();
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        player.resume();
+        expect(await player.play(request('ccccccccccc'))).toMatchObject({ startsInMs: 426_000 });
+      });
+
+      it('gives none while the current track loops, but counts a queue loop', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        player.setLoop('track');
+        expect(await player.play(request('bbbbbbbbbbb'))).toMatchObject({ startsInMs: undefined });
+
+        player.setLoop('queue');
+        expect(await player.play(request('ccccccccccc'))).toMatchObject({ startsInMs: 426_000 });
+      });
+    });
+
+    describe('withdraw', () => {
+      it('removes a queued request for its requester', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+
+        expect(player.withdraw(second, 'user')).toEqual({
+          playing: false,
+          track: expect.objectContaining({ id: 'bbbbbbbbbbb' }) as unknown,
+        });
+        expect(upcomingIds()).toEqual(['ccccccccccc']);
+        expect(() => player.withdraw(second, 'user')).toThrow(RequestNotFoundError);
+      });
+
+      it('refuses anyone else and unknown requests, changing nothing', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+
+        expect(() => player.withdraw(second, 'someone')).toThrow(NotRequesterError);
+        expect(() => player.withdraw(first, 'someone')).toThrow(NotRequesterError);
+        expect(() => player.withdraw('unknown', 'user')).toThrow(RequestNotFoundError);
+        expect(playingId()).toBe('aaaaaaaaaaa');
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+
+      it('skips a playing request without looping it back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+
+        expect(player.withdraw(first, 'user')).toMatchObject({
+          playing: true,
+          track: { id: 'aaaaaaaaaaa' },
+        });
+        expect(() => player.withdraw(first, 'user')).toThrow(RequestNotFoundError);
+        await flush();
+
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(upcomingIds()).toEqual([]);
+        session().current?.finish();
+        await flush();
+        expect(playingId()).toBe('bbbbbbbbbbb');
+      });
+
+      it('plays the next track after a request withdrawn during a track loop', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('track');
+
+        player.withdraw(first, 'user');
+        await flush();
+
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds a request the queue loop put back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+        session().current?.finish();
+        await flush();
+
+        expect(player.withdraw(first, 'user')).toMatchObject({ playing: false });
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds nothing once the request has finished', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        session().current?.finish();
+        await flush();
+
+        expect(() => player.withdraw(first, 'user')).toThrow(RequestNotFoundError);
+      });
+    });
+
+    describe('swap', () => {
+      it('replaces a queued request in its place, keeping its ID and requester', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+
+        const result = await swapFor(second);
+
+        expect(result).toEqual({
+          position: 1,
+          previous: expect.objectContaining({ id: 'bbbbbbbbbbb' }) as unknown,
+          startsInMs: 213_000,
+          status: 'queued',
+          track: expect.objectContaining({ id: 'zzzzzzzzzzz', requestedBy: 'user' }) as unknown,
+        });
+        expect(resolver.calls.at(-1)?.request).toEqual({
+          query: trackUrl('zzzzzzzzzzz'),
+          requestedBy: 'user',
+        });
+        expect(upcomingIds()).toEqual(['zzzzzzzzzzz', 'ccccccccccc']);
+        expect(player.withdraw(second, 'user')).toMatchObject({ track: { id: 'zzzzzzzzzzz' } });
+      });
+
+      it('plays the replacement at once for a playing request, without looping either back', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        await requestTrack('bbbbbbbbbbb');
+        player.setLoop('queue');
+
+        const result = await swapFor(first);
+        await flush();
+
+        expect(result).toMatchObject({
+          previous: { id: 'aaaaaaaaaaa' },
+          status: 'playing',
+          track: { id: 'zzzzzzzzzzz' },
+        });
+        expect(playingId()).toBe('zzzzzzzzzzz');
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+        expect(player.withdraw(first, 'user')).toMatchObject({ playing: true });
+      });
+
+      it('refuses anyone else and unknown requests before looking anything up', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        const lookups = resolver.calls.length;
+
+        await expect(swapFor(second, 'someone')).rejects.toThrow(NotRequesterError);
+        await expect(swapFor('unknown')).rejects.toThrow(RequestNotFoundError);
+        expect(resolver.calls).toHaveLength(lookups);
+      });
+
+      it('reports a lookup failure and keeps the request', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.failWith = new TrackUnavailableError('PRIVATE');
+
+        await expect(swapFor(second)).rejects.toThrow(TrackUnavailableError);
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+
+      it('finds nothing once the request was removed during the lookup', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        player.remove(1);
+        const call = resolver.calls.at(-1);
+        call?.deferred.resolve(call.result);
+
+        await expect(swapped).rejects.toThrow(RequestNotFoundError);
+        expect(upcomingIds()).toEqual([]);
+      });
+
+      it('finds nothing once playback stopped during the lookup', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        player.stop();
+
+        await expect(swapped).rejects.toThrow(RequestNotFoundError);
+      });
+
+      it('refuses a requester who is no longer a listener when the lookup ends', async () => {
+        await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        resolver.manual = true;
+        const swapped = swapFor(second);
+        session().channelId = 'voice-2';
+        const call = resolver.calls.at(-1);
+        call?.deferred.resolve(call.result);
+
+        await expect(swapped).rejects.toThrow(NotListeningError);
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      });
+    });
+
+    describe('with the preload window open', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('preloads what plays after a withdrawn or swapped request', async () => {
+        const first = await requestTrack('aaaaaaaaaaa');
+        const second = await requestTrack('bbbbbbbbbbb');
+        await requestTrack('ccccccccccc');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        await swapFor(second);
+        expect(session().preloaded).toBe(sourceOf(3));
+
+        player.setLoop('track');
+        player.withdraw(first, 'user');
+        expect(session().preloaded).toBe(sourceOf(3));
+      });
+    });
+  });
+
+  describe('observer', () => {
+    let observer: RecordingObserver;
+
+    beforeEach(() => {
+      observer = new RecordingObserver();
+      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, onIdle, resolver, voice });
+    });
+
+    it('reports each track start, queue change and the end of the queue in order', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().current?.finish();
+      await flush();
+      session().current?.finish();
+      await flush();
+
+      expect(observer.events).toEqual([
+        'started:aaaaaaaaaaa',
+        'changed',
+        'started:bbbbbbbbbbb',
+        'ended:finished',
+      ]);
+    });
+
+    it('reports controls and queue edits that change something', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      observer.events.length = 0;
+
+      player.pause();
+      player.pause();
+      player.resume();
+      player.setLoop('queue');
+      player.shuffle();
+      player.move(1, 2);
+      player.remove(1);
+      player.clear();
+      player.clear();
+
+      expect(observer.events).toEqual(Array.from({ length: 7 }, () => 'changed'));
+    });
+
+    it('reports requests withdrawn or swapped in the queue', async () => {
+      await playAll('aaaaaaaaaaa');
+      const second = await player.play(request('bbbbbbbbbbb'));
+      const third = await player.play(request('ccccccccccc'));
+      observer.events.length = 0;
+
+      await player.swap({
+        query: trackUrl('zzzzzzzzzzz'),
+        requestId: second.requestId,
+        userId: 'user',
+        voiceChannelId: 'voice-1',
+      });
+      player.withdraw(third.requestId, 'user');
+
+      expect(observer.events).toEqual(['changed', 'changed']);
+    });
+
+    it.each([
+      ['stopped', (target: GuildPlayer) => target.stop()],
+      [
+        'connection-lost',
+        () => {
+          voice.calls[0]?.options.onLost(new Error('disconnected'));
+        },
+      ],
+    ] as const)('reports playback that ended as %s', async (reason, end) => {
+      await playAll('aaaaaaaaaaa');
+
+      end(player);
+
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa', `ended:${reason}`]);
+      expect(onIdle).toHaveBeenCalledOnce();
+    });
+
+    it('reports leaving an empty channel', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await playAll('aaaaaaaaaaa');
+        player.updateListeners('voice-1', 0);
+        vi.advanceTimersByTime(EMPTY_CHANNEL_TIMEOUT_MS);
+
+        expect(observer.events.at(-1)).toBe('ended:channel-empty');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('reports nothing for requests that never started a track', async () => {
+      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
+      resolver.failWith = undefined;
+      voice.failWith = new VoiceConnectionError('timed out');
+      await expect(player.play(request('bbbbbbbbbbb'))).rejects.toThrow(VoiceConnectionError);
+
+      expect(observer.events).toEqual([]);
+    });
+
+    it('reports nothing once disposed', async () => {
+      await playAll('aaaaaaaaaaa');
+
+      player.dispose();
+
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa']);
+    });
+
+    it('keeps playing when the observer throws', async () => {
+      observer.trackStarted = () => {
+        throw new Error('broken observer');
+      };
+
+      await playAll('aaaaaaaaaaa');
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(logger.at('error')).toMatchObject([{ message: 'playback observer failed' }]);
     });
   });
 

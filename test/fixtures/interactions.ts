@@ -1,9 +1,26 @@
-import type { Interaction } from 'discord.js';
+import { MessageFlags } from 'discord.js';
+import type { APISelectMenuOption, Interaction } from 'discord.js';
+
+import type { CardPayload } from '../../src/infrastructure/discord/playerCard.ts';
+import type {
+  CardChannel,
+  CardMessage,
+} from '../../src/infrastructure/discord/PlayerCardPresenter.ts';
 
 export const GUILD_ID = '123456789012345678';
 export const OTHER_GUILD_ID = '876543210987654321';
+export const TEXT_CHANNEL_ID = '400000000000000001';
 export const USER_ID = '100000000000000001';
 export const VOICE_CHANNEL_ID = '200000000000000001';
+
+export interface ButtonInteractionOptions {
+  /** Whether the message the component belongs to is private. */
+  readonly ephemeral?: boolean;
+  readonly guildId?: string | null;
+  readonly messageId?: string;
+  readonly userId?: string;
+  readonly voiceChannelId?: string | null;
+}
 
 export interface CommandInteractionOptions {
   readonly cached?: boolean;
@@ -13,40 +30,92 @@ export interface CommandInteractionOptions {
 }
 
 export type ResponseCall =
-  | { readonly method: 'deferReply' }
-  | { readonly method: 'editReply' | 'reply'; readonly options: unknown };
+  | { readonly method: 'deferReply' | 'deferUpdate'; readonly options?: unknown }
+  | {
+      readonly method: 'editReply' | 'followUp' | 'reply' | 'update';
+      readonly options: unknown;
+    };
+
+export interface SelectInteractionOptions extends ButtonInteractionOptions {
+  /** The options of the select menu on the message. */
+  readonly options: readonly APISelectMenuOption[];
+}
+
+export class FakeCardMessage implements CardMessage {
+  deleted = false;
+  readonly edits: CardPayload[] = [];
+  failEdits = false;
+  readonly id: string;
+  readonly payload: CardPayload | undefined;
+
+  constructor(id: string, payload?: CardPayload) {
+    this.id = id;
+    this.payload = payload;
+  }
+
+  delete(): Promise<void> {
+    this.deleted = true;
+    return Promise.resolve();
+  }
+
+  edit(payload: CardPayload): Promise<void> {
+    if (this.failEdits) return Promise.reject(new Error('Missing Access'));
+    this.edits.push(payload);
+    return Promise.resolve();
+  }
+}
 
 abstract class FakeRepliableInteraction {
   acknowledgement: Promise<void> | undefined;
+  readonly channelId = TEXT_CHANNEL_ID;
   deferred = false;
   failResponsesWith: Error | undefined;
   readonly guildId: string | null;
   readonly id = '300000000000000001';
+  /** Rejects replies that use components, as Discord would if it refused them. */
+  rejectComponents = false;
   replied = false;
+  replyMessage = new FakeCardMessage('reply-message');
   readonly responses: ResponseCall[] = [];
-  readonly user = { id: USER_ID };
+  readonly user: { readonly id: string };
 
-  constructor(guildId: string | null) {
+  constructor(guildId: string | null, userId = USER_ID) {
     this.guildId = guildId;
+    this.user = { id: userId };
+  }
+
+  /** Throws unless this is the first response to the interaction. */
+  acknowledgeOnce(): void {
+    this.#acknowledge();
   }
 
   asInteraction(): Interaction {
     return this as unknown as Interaction;
   }
 
-  async deferReply(): Promise<void> {
+  async deferReply(options?: unknown): Promise<void> {
     this.#acknowledge();
-    this.responses.push({ method: 'deferReply' });
+    this.responses.push(
+      options === undefined ? { method: 'deferReply' } : { method: 'deferReply', options },
+    );
     await this.acknowledgement;
     this.deferred = true;
   }
 
-  editReply(options: unknown): Promise<void> {
+  editReply(options: unknown): Promise<FakeCardMessage> {
     if (!this.deferred && !this.replied) throw new Error('Interaction was not acknowledged');
     this.#fail();
+    this.#rejectComponents(options);
     this.responses.push({ method: 'editReply', options });
     this.replied = true;
-    return Promise.resolve();
+    return Promise.resolve(this.replyMessage);
+  }
+
+  followUp(options: unknown): Promise<FakeCardMessage> {
+    if (!this.deferred && !this.replied) throw new Error('Interaction was not acknowledged');
+    this.#fail();
+    this.responses.push({ method: 'followUp', options });
+    return Promise.resolve(new FakeCardMessage('follow-up-message'));
   }
 
   isButton(): boolean {
@@ -57,11 +126,17 @@ abstract class FakeRepliableInteraction {
     return false;
   }
 
-  reply(options: unknown): Promise<void> {
+  isStringSelectMenu(): boolean {
+    return false;
+  }
+
+  reply(options: unknown): Promise<{ resource: { message: FakeCardMessage } } | undefined> {
     this.#acknowledge();
+    this.#rejectComponents(options);
     this.responses.push({ method: 'reply', options });
     this.replied = true;
-    return Promise.resolve();
+    const withResponse = (options as { withResponse?: boolean }).withResponse === true;
+    return Promise.resolve(withResponse ? { resource: { message: this.replyMessage } } : undefined);
   }
 
   #acknowledge(): void {
@@ -72,28 +147,89 @@ abstract class FakeRepliableInteraction {
   #fail(): void {
     if (this.failResponsesWith !== undefined) throw this.failResponsesWith;
   }
+
+  #rejectComponents(options: unknown): void {
+    const { flags = 0 } = options as { flags?: number };
+    if (this.rejectComponents && (flags & MessageFlags.IsComponentsV2) !== 0) {
+      throw new Error('Invalid Form Body');
+    }
+  }
 }
 
-export class FakeButtonInteraction extends FakeRepliableInteraction {
+abstract class FakeComponentInteraction extends FakeRepliableInteraction {
   readonly customId: string;
   readonly member: { readonly voice: { readonly channelId: string | null } };
+  readonly message: {
+    readonly flags: { has(flag: MessageFlags): boolean };
+    readonly id: string;
+  };
 
-  constructor(
-    customId: string,
-    guildId: string | null = GUILD_ID,
-    voiceChannelId: string | null = VOICE_CHANNEL_ID,
-  ) {
-    super(guildId);
+  constructor(customId: string, init: ButtonInteractionOptions) {
+    super(init.guildId === undefined ? GUILD_ID : init.guildId, init.userId);
     this.customId = customId;
-    this.member = { voice: { channelId: voiceChannelId } };
+    this.member = {
+      voice: {
+        channelId: init.voiceChannelId === undefined ? VOICE_CHANNEL_ID : init.voiceChannelId,
+      },
+    };
+    const ephemeral = init.ephemeral === true;
+    this.message = {
+      flags: { has: (flag) => ephemeral && flag === MessageFlags.Ephemeral },
+      id: init.messageId ?? 'old-message',
+    };
+  }
+
+  deferUpdate(): Promise<void> {
+    this.acknowledgeOnce();
+    this.responses.push({ method: 'deferUpdate' });
+    this.replied = true;
+    return Promise.resolve();
   }
 
   inCachedGuild(): boolean {
     return this.guildId !== null;
   }
 
+  update(options: unknown): Promise<void> {
+    this.acknowledgeOnce();
+    this.responses.push({ method: 'update', options });
+    this.replied = true;
+    return Promise.resolve();
+  }
+}
+
+export class FakeButtonInteraction extends FakeComponentInteraction {
+  constructor(customId: string, init: ButtonInteractionOptions = {}) {
+    super(customId, init);
+  }
+
   override isButton(): boolean {
     return true;
+  }
+}
+
+export class FakeCardChannel implements CardChannel {
+  failSends = false;
+  /** Holds each send until `release` is called. */
+  manual = false;
+  readonly messages: FakeCardMessage[] = [];
+
+  readonly #waiting: (() => void)[] = [];
+
+  release(): void {
+    this.#waiting.shift()?.();
+  }
+
+  send(payload: CardPayload): Promise<CardMessage> {
+    if (this.failSends) return Promise.reject(new Error('Missing Permissions'));
+    const message = new FakeCardMessage(`message-${this.messages.length + 1}`, payload);
+    this.messages.push(message);
+    if (!this.manual) return Promise.resolve(message);
+    const { promise, resolve } = Promise.withResolvers<CardMessage>();
+    this.#waiting.push(() => {
+      resolve(message);
+    });
+    return promise;
   }
 }
 
@@ -141,5 +277,20 @@ export class FakeCommandInteraction extends FakeRepliableInteraction {
 export class FakeOtherInteraction extends FakeRepliableInteraction {
   constructor() {
     super(GUILD_ID);
+  }
+}
+
+export class FakeSelectInteraction extends FakeComponentInteraction {
+  readonly component: { readonly options: readonly APISelectMenuOption[] };
+  readonly values: readonly string[];
+
+  constructor(customId: string, values: readonly string[], init: SelectInteractionOptions) {
+    super(customId, init);
+    this.component = { options: init.options };
+    this.values = values;
+  }
+
+  override isStringSelectMenu(): boolean {
+    return true;
   }
 }

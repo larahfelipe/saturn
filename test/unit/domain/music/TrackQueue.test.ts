@@ -82,6 +82,18 @@ describe(TrackQueue, () => {
     expect(queue.snapshot()).toEqual(['a', 'c']);
   });
 
+  it('replaces the item at a position and keeps the others in place', () => {
+    const queue = new TrackQueue<string>();
+    for (const item of ['a', 'b', 'c']) queue.enqueue(item);
+
+    expect(queue.replace(2, 'x')).toBe('b');
+    expect(queue.snapshot()).toEqual(['a', 'x', 'c']);
+    expect(queue.replace(0, 'y')).toBeUndefined();
+    expect(queue.replace(4, 'y')).toBeUndefined();
+    expect(queue.replace(1.5, 'y')).toBeUndefined();
+    expect(queue.snapshot()).toEqual(['a', 'x', 'c']);
+  });
+
   it('moves an item to another position', () => {
     const queue = new TrackQueue<string>();
     for (const item of ['a', 'b', 'c', 'd']) queue.enqueue(item);

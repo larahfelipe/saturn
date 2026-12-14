@@ -14,6 +14,7 @@ import {
   selectAudioFormat,
   YouTubeTrackResolver,
 } from '../../../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
 import {
   FakeYouTubeClient,
   makeFormat,
@@ -22,6 +23,7 @@ import {
 } from '../../../fixtures/youtube.ts';
 
 const URL_OK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+const URL_CHANNEL = 'https://www.youtube.com/@RickAstleyYT';
 const REQUEST = { query: URL_OK, requestedBy: '42' };
 
 describe(parseYouTubeVideoUrl, () => {
@@ -102,7 +104,9 @@ describe(YouTubeTrackResolver, () => {
     );
 
     expect(track).toEqual({
+      artist: { name: 'Rick Astley', url: 'https://www.youtube.com/@RickAstleyYT' },
       artworkUrl: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+      chapters: [],
       durationMs: 213_000,
       id: 'dQw4w9WgXcQ',
       requestedBy: '42',
@@ -110,6 +114,37 @@ describe(YouTubeTrackResolver, () => {
       url: URL_OK,
     });
     expect(client.infoCalls[0]?.video).toBe('dQw4w9WgXcQ');
+  });
+
+  it('offers no alternatives for a link', async () => {
+    const { alternatives } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(alternatives).toEqual([]);
+  });
+
+  it.each([
+    ['drops the Topic suffix', { name: 'Rick Astley - Topic' }, 'Rick Astley', URL_CHANNEL],
+    [
+      'upgrades an http link',
+      { url: URL_CHANNEL.replace(/^https:/u, 'http:') },
+      'Rick Astley',
+      URL_CHANNEL,
+    ],
+    ['keeps an artist without a link', { url: '' }, 'Rick Astley', undefined],
+  ])('%s of the channel', async (_, author, name, url) => {
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ author }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.artist).toEqual({ name, url });
+  });
+
+  it('leaves out a channel without a name', async () => {
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ author: { name: ' - Topic' } }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.artist).toBeUndefined();
   });
 
   it('refuses an invalid URL at once without calling YouTube', () => {
@@ -137,6 +172,19 @@ describe(YouTubeTrackResolver, () => {
     expect(track.artworkUrl).toBeUndefined();
     expect(track.title).toBe('YouTube video dQw4w9WgXcQ');
     expect(track.durationMs).toBe(0);
+  });
+
+  it('reads the chapters the description lists', async () => {
+    const description = 'Tracklist:\n0:00 Intro\n1:00 Harbor Lights\n2:30 Outro';
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ description }));
+
+    const { track } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(track.chapters).toEqual([
+      { startMs: 0, title: 'Intro' },
+      { startMs: 60_000, title: 'Harbor Lights' },
+      { startMs: 150_000, title: 'Outro' },
+    ]);
   });
 
   it('rejects videos without an audio format', async () => {
@@ -284,6 +332,45 @@ describe(YouTubeTrackResolver, () => {
       });
     });
 
+    it('offers the other playable results as alternatives, best first', async () => {
+      client.searchImpl = () =>
+        Promise.resolve([
+          makeVideoSummary({ id: 'aaaaaaaaaaa', isUpcoming: true }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: 'Rick Astley - Topic' },
+            id: 'ccccccccccc',
+            lengthSeconds: 212.6,
+            title: ' Never Gonna Give You Up (Remastered) ',
+          }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: undefined },
+            id: 'ddddddddddd',
+            isLive: true,
+            lengthSeconds: undefined,
+            title: ' ',
+          }),
+        ]);
+
+      const { alternatives } = await search('never gonna give you up');
+
+      expect(alternatives).toEqual([
+        {
+          artist: 'Rick Astley',
+          durationMs: 212_600,
+          title: 'Never Gonna Give You Up (Remastered)',
+          url: 'https://www.youtube.com/watch?v=ccccccccccc',
+        },
+        {
+          artist: undefined,
+          durationMs: 0,
+          title: 'YouTube video ddddddddddd',
+          url: 'https://www.youtube.com/watch?v=ddddddddddd',
+        },
+      ]);
+    });
+
     it('skips premieres that have not started', async () => {
       client.searchImpl = () =>
         Promise.resolve([
@@ -376,6 +463,71 @@ describe(YouTubeTrackResolver, () => {
 
       await expect(pending).rejects.toBe(reason);
       expect(client.infoCalls).toHaveLength(0);
+    });
+  });
+
+  describe('suggest', () => {
+    const track = makeTrack({ id: 'dQw4w9WgXcQ' });
+
+    it('suggests the YouTube Music radio of the track, without premieres', async () => {
+      client.getRelatedImpl = () =>
+        Promise.resolve([
+          makeVideoSummary({
+            author: { ...makeVideoSummary().author, name: 'Rick Astley - Topic' },
+            id: 'aaaaaaaaaaa',
+            lengthSeconds: 199,
+            title: ' Together Forever ',
+          }),
+          makeVideoSummary({ id: 'bbbbbbbbbbb', isUpcoming: true }),
+          makeVideoSummary({ id: 'dQw4w9WgXcQ' }),
+          makeVideoSummary({ id: 'ccccccccccc', lengthSeconds: 240, title: 'Take On Me' }),
+        ]);
+
+      await expect(resolver.suggest(track)).resolves.toEqual([
+        {
+          artist: 'Rick Astley',
+          durationMs: 199_000,
+          title: 'Together Forever',
+          url: 'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+        },
+        {
+          artist: 'Rick Astley',
+          durationMs: 240_000,
+          title: 'Take On Me',
+          url: 'https://www.youtube.com/watch?v=ccccccccccc',
+        },
+      ]);
+      expect(client.relatedCalls.map(({ video }) => video)).toEqual(['dQw4w9WgXcQ']);
+      expect(client.relatedCalls[0]?.options?.music).toBe(true);
+      expect(client.relatedCalls[0]?.options?.signal?.aborted).toBe(false);
+      expect(client.infoCalls).toHaveLength(0);
+      expect(client.searchCalls).toHaveLength(0);
+    });
+
+    it('maps a failed radio request like a failed lookup', async () => {
+      const cause = new YtdlError(YtdlErrorCode.RATE_LIMITED, 'upstream');
+      client.getRelatedImpl = () => Promise.reject(cause);
+
+      await expect(resolver.suggest(track)).rejects.toMatchObject({
+        cause,
+        name: 'TrackResolutionError',
+        reason: YtdlErrorCode.RATE_LIMITED,
+      });
+    });
+
+    it('gives up on a radio request that exceeds the deadline', async () => {
+      resolver = new YouTubeTrackResolver(client, { timeoutMs: 20 });
+      client.getRelatedImpl = (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted by client'));
+          });
+        });
+
+      await expect(resolver.suggest(track)).rejects.toMatchObject({
+        name: 'TrackResolutionError',
+        reason: 'timed out',
+      });
     });
   });
 });

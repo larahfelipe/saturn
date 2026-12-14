@@ -20,6 +20,12 @@ export class NoAudioFormatError extends ExternalServiceError {
   }
 }
 
+export class NoPreviousTrackError extends UserInputError {
+  constructor() {
+    super('No track played before the current one');
+  }
+}
+
 export class NotInVoiceChannelError extends UserInputError {
   constructor() {
     super('The requester is not connected to a voice channel');
@@ -29,6 +35,12 @@ export class NotInVoiceChannelError extends UserInputError {
 export class NotListeningError extends UserInputError {
   constructor() {
     super("Requester is not in the bot's voice channel");
+  }
+}
+
+export class NotRequesterError extends UserInputError {
+  constructor() {
+    super('Only the requester can change their request');
   }
 }
 
@@ -68,6 +80,12 @@ export class RateLimitedError extends UserInputError {
   constructor(retryAfterMs: number) {
     super(`Too many requests; allowed again in ${retryAfterMs} ms`);
     this.retryAfterMs = retryAfterMs;
+  }
+}
+
+export class RequestNotFoundError extends UserInputError {
+  constructor() {
+    super('The requested song is no longer queued or playing');
   }
 }
 

@@ -21,16 +21,20 @@ accepted. Behavior differences from the Go implementation are listed in
 
 ## Architecture
 
-- **Ports and adapters.** The playback engine depends on three interfaces
-  (`TrackResolver`, `VoiceConnector`/`AudioSession`, `Logger`), not on
-  discord.js, YouTube or FFmpeg. That allows deterministic tests of the hardest
-  logic (ordering, cancellation, races) and keeps library churn out of
-  `application/`.
+- **Ports and adapters.** The playback engine depends on interfaces
+  (`TrackResolver`, `TrackSuggester`, `VoiceConnector`/`AudioSession`,
+  `PlaybackObserver`, `Logger`), not on discord.js, YouTube or FFmpeg. That
+  allows deterministic tests of the hardest logic (ordering, cancellation,
+  races) and keeps library churn out of `application/`.
 - **Constructor injection, composed in `main.ts`.** No DI container and no
   singletons. The object graph is small enough to read in one file.
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
   file-system discovery.
+- **Playback is observed, not polled.** `GuildPlayer` reports to a
+  `PlaybackObserver` port, synchronously, and logs anything the observer
+  throws, so the player card never changes or breaks playback. The
+  application layer stays free of discord.js.
 - **Typed error hierarchy** rooted at `SaturnError`. `UserInputError` and
   `ExternalServiceError` are mapped to replies in one place
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
@@ -116,21 +120,22 @@ structurally:
   request at a time, in arrival order, chained on a promise tail. Queue
   positions are assigned atomically by `enqueue`, and guilds never wait on each
   other.
-- **The first request joins while its lookup runs.** Joining takes several
-  round trips to Discord's voice server, so a request that finds the bot
-  outside voice starts joining as soon as it arrives, and requests arriving
-  meanwhile wait for that same join. The first song then starts after the
-  slower of the two steps instead of after both. The cost: when YouTube
-  refuses the video, the bot joins and leaves at once. An invalid URL is still
-  refused before joining, and a lookup error is reported ahead of a join
-  error.
+- **The bot joins once the first song is ready.** A request that finds the
+  bot outside voice reserves its voice channel at once, so requests from other
+  channels are refused before any lookup, but joins only after its song is
+  found and its audio format chosen. A video YouTube refuses never brings the
+  bot into the channel. Requests that finish their lookup meanwhile share
+  that join, and if it fails, they fail with it instead of joining again. The
+  cost: the first song starts after the lookup and the join, not after the
+  slower of the two. Once no request remains, a failed lookup frees the
+  reserved channel.
 - **Lookups have a deadline.** A YouTube lookup can take several requests, each
   limited to 10 s by ytdl; the whole lookup is limited to 20 s.
-- **Controls are synchronous.** `pause`, `resume`, `skip`, `stop` and the
+- **Controls are synchronous.** `pause`, `resume`, `skip`, `previous`, `stop` and the
   queue edits change state immediately and never queue behind a slow request.
   A pause or resume that arrives in the moment between two tracks is refused
   (the user gets the idle reply) instead of being confirmed and lost.
-- **Listeners only.** While the bot is in a voice channel, or joining one,
+- **Listeners only.** While the bot is in a voice channel, or about to join one,
   only members in that channel may add songs, use the controls or change the
   queue, commands and buttons alike, so buttons on old messages act only for
   current listeners. Viewing the queue and the current song is open to anyone.
@@ -152,6 +157,77 @@ structurally:
   skipped song stays in the rotation. `skipto` drops the songs it passes, as
   without a loop. A failed track is not requeued, so a broken video cannot
   loop forever, and the mode resets when the player leaves the channel.
+- **Previous requeues too.** Going back puts the remembered track and then the
+  current one at the front of the queue and skips, so the queue view, the
+  preload and the loop treat them like any other entry, and the interrupted
+  song is not lost. Entries are remembered by identity, so in a queue loop the
+  remembered track leaves the end of the queue instead of playing twice, and
+  repeated presses walk back through the rotation in order. The history keeps
+  20 tracks, enough to go back through a session without holding every source
+  of a long one. Repeats of a track loop are not remembered, so going back
+  leaves the loop for the song before it. Failed tracks are left out, as are
+  tracks withdrawn or swapped by their requester, since they were not wanted.
+  It does not restart the current song: `previous` always means the song
+  before.
+
+## Player card
+
+- **One live card per guild.** It is posted when a song starts, in the
+  channel of the latest `play`, and the previous one is deleted, so the channel
+  does not fill with stale controls. The first song's card is the `play` reply
+  itself. Queued songs get a compact reply with Undo but no playback controls.
+  The Previous button is disabled until a song has played before the current
+  one.
+- **Edits are coalesced.** Changes within 1 s become one edit, with one
+  request in flight per card, which stays far below Discord's rate limits
+  during bursts such as several queued songs or repeated button presses.
+- **No progress edits.** The card shows `Ends <t:…:R>`, which Discord clients
+  count down themselves, or the position while paused. `nowplaying` adds a
+  progress bar as of when it was sent. Editing a bar every few seconds would
+  spend the rate limit and still lag. The one timed edit is at a chapter
+  boundary, at most once per chapter, which are at least 10 s apart.
+- **Chapters from the description.** The chapters are the timestamps the
+  video's description lists, under YouTube's own rules (from 0:00, at least
+  three, each at least 10 s long). The lookup already returns the
+  description, while YouTube's chapter data comes with the `next` request that
+  Saturn skips to save up to a second per song. Chapters YouTube generates
+  itself are not in the description, so those videos show none.
+- **Similar songs on request.** ✨ Similar asks YouTube Music once, when a
+  member presses it, never ahead of time or per song. It counts against the
+  play rate limit, as it sends a request to YouTube. The list is private, so
+  each member gets their own and picking from it queues the song as theirs.
+  Songs already playing or queued are left out.
+- **Button presses answer with the card.** A press on the live card updates it
+  in the interaction response, so the member sees the change at once and no
+  separate reply is sent; only failures reply, privately. Presses on older
+  messages still work, with a private confirmation.
+- **Nobody is pinged.** Every card is sent with `allowedMentions: { parse: [] }`;
+  mentions only name members. Titles and artists are escaped as markdown.
+- **The card is optional.** Failing to post or edit it is logged once and
+  playback goes on. It never retries in a loop.
+
+## Requests
+
+- **IDs, not positions.** Undo and the picker name a request by an ID the
+  player gives each `play`, since positions shift as songs play, move or go.
+  The ID stays with the song while it is queued, playing or looped back, so
+  the reply keeps working until the song is gone for good.
+- **Only the requester.** The reply is public, so anyone can press its
+  components; the player refuses anyone but the member who made the request,
+  and only listeners, as for every control.
+- **No extra YouTube requests.** The picker offers the other results of the
+  search that found the song (up to four), and the start estimate adds up
+  durations already known. The picked video is looked up like any `play`, and
+  counts against the same rate limit.
+- **A wrong song is not looped back.** Undo of a playing song and a swap skip
+  it without the loop putting it back, since the member said it was not wanted.
+- **Queue pages turn in place.** Page buttons update the reply instead of
+  sending a new one, and render the queue as it is at the press, so a page
+  never shows songs that have gone. Anyone can turn them, as anyone can read
+  the queue.
+- **The estimate is rough and fixed.** It is rounded to minutes and not
+  updated, and it is left out when it cannot hold: behind a live stream, while
+  paused, or while the current song loops.
 
 ## Resource management
 
@@ -168,10 +244,11 @@ structurally:
   requests still resolving. Further `play` requests are refused before any
   YouTube lookup.
 - **Per-user request limit.** A user may send 5 `play` requests in any 10 s,
-  across guilds, so one user cannot flood YouTube with lookups and get the
-  bot's IP address rate-limited for every guild. Refused requests do not count,
-  and limits for inactive users are forgotten. The limit lives in memory, so
-  each instance and restart counts from zero.
+  counting swaps and ✨ Similar lists, across guilds, so one user cannot flood
+  YouTube with lookups and get the bot's IP address rate-limited for every
+  guild. Refused requests do not count, and limits for inactive users are
+  forgotten. The limit lives in memory, so each instance and restart counts
+  from zero.
 - **One owner per resource.** The audio session owns the voice connection. A
   track's abort signal owns its FFmpeg process (spawned with that signal and
   killed with `SIGKILL`) and destroys the source stream. Every exit path

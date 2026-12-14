@@ -130,9 +130,6 @@ try other words`. Go accepted links only.
   hosts YouTube answers with `BOT_CHECK`. Go always looked videos up signed out.
 - When the queue runs out while another `play` request is still being looked
   up, the bot stays in the channel for it. Go left and joined again.
-- The first `play` joins the voice channel while the video is looked up, so
-  the song starts sooner. When YouTube refuses the video, the bot joins and
-  leaves at once. Go joined only after a successful lookup.
 - Stream failures surface when a track starts, not at request time: they are
   logged and the queue advances, so the `…while retrieving your song…` reply is
   gone.
@@ -148,13 +145,27 @@ try other words`. Go accepted links only.
 - While the bot is in a voice channel, `play`, the control commands and the
   buttons work only for members in that channel; others get `You need to be
 in my voice channel to do that`. Go accepted them from anyone.
-- A user may send 5 `play` requests in any 10 s; beyond that `play` replies
+- A user may send 5 `play` requests in any 10 s, counting swaps and ✨ Similar
+  lists; beyond that `play` replies
   `You are adding songs too quickly. Please, try again in N seconds`. Go had
   no limit.
+- Each song gets one live player card with its artwork, artist, countdown,
+  chapter, queue and eight buttons (previous, pause or resume, skip, stop,
+  loop, shuffle, queue, similar),
+  edited in place and turned into a session recap when playback ends. Go
+  replied to every `play` with an embed and four buttons. Queued songs get a
+  reply without playback buttons, and old `pause_`, `unpause_`, `skip_` and
+  `stop_` buttons keep working.
+- A queued song's reply says roughly when it starts and has Undo for the member
+  who added it. A search's reply lists its other results, so that member can
+  swap in another video. Go had neither.
+- The card's ✨ Similar button privately offers songs from YouTube Music's
+  radio to queue, and `queue` has page buttons. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
-- New commands: `playnext`, `skipto`, `nowplaying`, `queue`, `remove`, `move`,
-  `shuffle`, `clear` and `loop`. Go only had the eight commands above.
+- New commands: `playnext`, `previous`, `skipto`, `nowplaying`, `queue`,
+  `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
+  commands above.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.
 - `saturn_commands_processed_total` exports every command at zero from startup,
@@ -174,26 +185,26 @@ in my voice channel to do that`. Go accepted them from anyone.
 
 ## Edge cases
 
-| Case                                      | Expected behavior                                                         |
-| ----------------------------------------- | ------------------------------------------------------------------------- |
-| Empty queue on skip                       | Current track stops; player goes idle and disconnects                     |
-| Missing / invalid URL, unsupported host   | User-input error reply, nothing enqueued                                  |
-| Unavailable, private or bot-checked video | Resolution error reply, nothing enqueued; a bot that joined for it leaves |
-| No audio formats                          | `No suitable audio track…` reply                                          |
-| Missing thumbnail                         | Embed without thumbnail                                                   |
-| Stream failure mid-queue                  | Error logged, next track starts                                           |
-| Voice connection failure / disconnect     | Join error reply; on disconnect, up to five rejoins, then playback stops  |
-| Concurrent `play` requests                | Looked up in parallel, enqueued in arrival order; unique positions        |
-| Request flood                             | Per-user limit and a 100-song queue limit, refused before any lookup      |
-| Rapid pause/unpause, concurrent controls  | Applied in order; final state matches last operation                      |
-| Pause or resume between two tracks        | Refused with the idle reply                                               |
-| Control from outside the bot's channel    | Refused; only listeners control playback                                  |
-| Stop during resolution                    | Resolution and join aborted; no track starts afterwards                   |
-| Skip while the track is ending            | Exactly one advancement                                                   |
-| Queue position outside the queue          | Refused with the queue size, or `The queue is empty`; nothing changes     |
-| Last listener leaves the voice channel    | Playback stops after 30 s unless someone joins again                      |
-| Interaction timeout                       | `play` defers before any I/O                                              |
-| Termination during playback               | Streams aborted, FFmpeg killed, voice disconnected, then gateway closed   |
+| Case                                      | Expected behavior                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------ |
+| Empty queue on skip                       | Current track stops; player goes idle and disconnects                    |
+| Missing / invalid URL, unsupported host   | User-input error reply, nothing enqueued                                 |
+| Unavailable, private or bot-checked video | Resolution error reply, nothing enqueued; the bot does not join for it   |
+| No audio formats                          | `No suitable audio track…` reply                                         |
+| Missing thumbnail                         | Embed without thumbnail                                                  |
+| Stream failure mid-queue                  | Error logged, next track starts                                          |
+| Voice connection failure / disconnect     | Join error reply; on disconnect, up to five rejoins, then playback stops |
+| Concurrent `play` requests                | Looked up in parallel, enqueued in arrival order; unique positions       |
+| Request flood                             | Per-user limit and a 100-song queue limit, refused before any lookup     |
+| Rapid pause/unpause, concurrent controls  | Applied in order; final state matches last operation                     |
+| Pause or resume between two tracks        | Refused with the idle reply                                              |
+| Control from outside the bot's channel    | Refused; only listeners control playback                                 |
+| Stop during resolution                    | Resolution and join aborted; no track starts afterwards                  |
+| Skip while the track is ending            | Exactly one advancement                                                  |
+| Queue position outside the queue          | Refused with the queue size, or `The queue is empty`; nothing changes    |
+| Last listener leaves the voice channel    | Playback stops after 30 s unless someone joins again                     |
+| Interaction timeout                       | `play` defers before any I/O                                             |
+| Termination during playback               | Streams aborted, FFmpeg killed, voice disconnected, then gateway closed  |
 
 ## Parity matrix
 

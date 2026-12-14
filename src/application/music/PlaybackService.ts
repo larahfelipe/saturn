@@ -1,8 +1,21 @@
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { NotInVoiceChannelError, QueuePositionError, RateLimitedError } from '../errors.ts';
+import {
+  NotInVoiceChannelError,
+  QueuePositionError,
+  RateLimitedError,
+  RequestNotFoundError,
+} from '../errors.ts';
+import type { TrackAlternative, TrackSuggester } from '../ports/TrackResolver.ts';
 import { RateLimiter } from '../RateLimiter.ts';
-import type { GuildPlayer, NowPlaying, PlayResult } from './GuildPlayer.ts';
+import type {
+  GuildPlayer,
+  NowPlaying,
+  PlayResult,
+  SwapRequest,
+  SwapResult,
+  Withdrawal,
+} from './GuildPlayer.ts';
 import type { PlayerRegistry } from './PlayerRegistry.ts';
 
 export interface ListenerUpdate {
@@ -25,12 +38,30 @@ export interface PlaybackServiceOptions {
   readonly playLimiter?: RateLimiter;
 }
 
+export interface Suggestions {
+  /** Not playing or queued, best first. */
+  readonly suggestions: readonly TrackAlternative[];
+  readonly track: Track;
+}
+
+export const SUGGESTION_LIMIT = 5;
+
+export interface SwapCommand extends SwapRequest {
+  readonly guildId: string;
+}
+
 export class PlaybackService {
   readonly #playLimiter: RateLimiter;
   readonly #registry: PlayerRegistry;
+  readonly #suggester: TrackSuggester;
 
-  constructor(registry: PlayerRegistry, options: PlaybackServiceOptions = {}) {
+  constructor(
+    registry: PlayerRegistry,
+    suggester: TrackSuggester,
+    options: PlaybackServiceOptions = {},
+  ) {
     this.#registry = registry;
+    this.#suggester = suggester;
     this.#playLimiter = options.playLimiter ?? new RateLimiter(PLAY_RATE_LIMIT);
   }
 
@@ -59,9 +90,12 @@ export class PlaybackService {
   async play(command: PlayCommand): Promise<PlayResult> {
     const { guildId, next = false, query, requestedBy, voiceChannelId } = command;
     if (voiceChannelId === undefined) throw new NotInVoiceChannelError();
-    const limit = this.#playLimiter.tryAcquire(requestedBy);
-    if (!limit.allowed) throw new RateLimitedError(limit.retryAfterMs);
+    this.#limitPlay(requestedBy);
     return this.#registry.acquire(guildId).play({ next, query, requestedBy, voiceChannelId });
+  }
+
+  previous(guildId: string, voiceChannelId: string | undefined): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.previous()) ?? false;
   }
 
   remove(guildId: string, voiceChannelId: string | undefined, position: number): Track {
@@ -92,12 +126,61 @@ export class PlaybackService {
     return this.#control(guildId, voiceChannelId, (player) => player.stop()) ?? false;
   }
 
+  /**
+   * Songs like the current one, for a listener; `undefined` while idle.
+   * Counts as a play request for the rate limit, since it asks YouTube.
+   */
+  async suggest(
+    guildId: string,
+    voiceChannelId: string | undefined,
+    userId: string,
+  ): Promise<Suggestions | undefined> {
+    const player = this.#registry.get(guildId);
+    const track = player?.nowPlaying?.track;
+    if (player === undefined || track === undefined) return undefined;
+    player.assertListener(voiceChannelId);
+    this.#limitPlay(userId);
+    const found = await this.#suggester.suggest(track);
+    const taken = new Set([track, ...player.upcoming].map(({ url }) => url));
+    const suggestions: TrackAlternative[] = [];
+    for (const suggestion of found) {
+      if (suggestions.length === SUGGESTION_LIMIT) break;
+      if (taken.has(suggestion.url)) continue;
+      taken.add(suggestion.url);
+      suggestions.push(suggestion);
+    }
+    return { suggestions, track };
+  }
+
+  /** Counts as a play request for the rate limit, since it looks a video up. */
+  async swap(command: SwapCommand): Promise<SwapResult> {
+    const { guildId, ...request } = command;
+    const player = this.#registry.get(guildId);
+    if (player === undefined) throw new RequestNotFoundError();
+    player.assertListener(request.voiceChannelId);
+    this.#limitPlay(request.userId);
+    return player.swap(request);
+  }
+
   upcoming(guildId: string): readonly Track[] {
     return this.#registry.get(guildId)?.upcoming ?? [];
   }
 
   updateListeners(update: ListenerUpdate): void {
     this.#registry.get(update.guildId)?.updateListeners(update.channelId, update.listeners);
+  }
+
+  withdraw(
+    guildId: string,
+    voiceChannelId: string | undefined,
+    requestId: string,
+    userId: string,
+  ): Withdrawal {
+    const withdrawal = this.#control(guildId, voiceChannelId, (player) =>
+      player.withdraw(requestId, userId),
+    );
+    if (withdrawal === undefined) throw new RequestNotFoundError();
+    return withdrawal;
   }
 
   #control<T>(
@@ -109,6 +192,11 @@ export class PlaybackService {
     if (player === undefined) return undefined;
     player.assertListener(voiceChannelId);
     return apply(player);
+  }
+
+  #limitPlay(userId: string): void {
+    const limit = this.#playLimiter.tryAcquire(userId);
+    if (!limit.allowed) throw new RateLimitedError(limit.retryAfterMs);
   }
 }
 

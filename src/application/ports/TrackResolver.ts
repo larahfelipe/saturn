@@ -7,8 +7,20 @@ export interface AudioSource {
 }
 
 export interface ResolvedTrack {
+  /** Other playable videos a search found, best first; none for a link. */
+  readonly alternatives?: readonly TrackAlternative[];
   readonly source: AudioSource;
   readonly track: Track;
+}
+
+/** A video to offer a member: another search result, or a song like the one playing. */
+export interface TrackAlternative {
+  readonly artist: string | undefined;
+  /** 0 for a live stream. */
+  readonly durationMs: number;
+  readonly title: string;
+  /** A link the resolver resolves to this video. */
+  readonly url: string;
 }
 
 export interface TrackRequest {
@@ -20,4 +32,9 @@ export interface TrackRequest {
 export interface TrackResolver {
   /** Throws instead of rejecting for a query it can never resolve, before any I/O. */
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
+}
+
+export interface TrackSuggester {
+  /** Songs like `track`, best first; may include songs already queued. */
+  suggest(track: Track): Promise<readonly TrackAlternative[]>;
 }

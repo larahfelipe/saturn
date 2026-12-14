@@ -3,8 +3,10 @@ import type { Readable } from 'node:stream';
 
 import { Client } from '@distube/ytdl-core';
 import type {
+  Author,
   DownloadOptions,
   LookupOptions,
+  RelatedOptions,
   SearchOptions,
   Thumbnail,
   VideoFormat,
@@ -15,6 +17,8 @@ import type {
 import type { YouTubeClient } from '../../src/infrastructure/youtube/YouTubeTrackResolver.ts';
 
 export interface VideoInfoOptions {
+  readonly author?: Partial<Author>;
+  readonly description?: string;
   readonly formats?: readonly VideoFormat[];
   readonly id?: string;
   readonly lengthSeconds?: number;
@@ -29,6 +33,7 @@ export class FakeYouTubeClient implements YouTubeClient {
     stream: PassThrough;
   }[] = [];
   readonly infoCalls: { options: LookupOptions | undefined; video: string }[] = [];
+  readonly relatedCalls: { options: RelatedOptions | undefined; video: string }[] = [];
   readonly searchCalls: { options: SearchOptions; query: string }[] = [];
 
   download(info: VideoInfo, options?: DownloadOptions): Readable {
@@ -45,6 +50,14 @@ export class FakeYouTubeClient implements YouTubeClient {
 
   getInfoImpl: (video: string, options?: LookupOptions) => Promise<VideoInfo> = () =>
     Promise.resolve(makeVideoInfo());
+
+  getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]> {
+    this.relatedCalls.push({ options, video });
+    return this.getRelatedImpl(video, options);
+  }
+
+  getRelatedImpl: (video: string, options?: RelatedOptions) => Promise<readonly VideoSummary[]> =
+    () => Promise.resolve([]);
 
   search(query: string, options: SearchOptions): Promise<readonly VideoSummary[]> {
     this.searchCalls.push({ options, query });
@@ -97,11 +110,12 @@ export function makeVideoInfo(options: VideoInfoOptions = {}): VideoInfo {
         thumbnails: [],
         url: 'https://www.youtube.com/@RickAstleyYT',
         verified: undefined,
+        ...options.author,
       },
       availableCountries: undefined,
       category: undefined,
       chapters: [],
-      description: undefined,
+      description: options.description,
       id,
       isAgeRestricted: false,
       isFamilySafe: undefined,

@@ -10,6 +10,7 @@ import type { Logger } from '../../application/ports/Logger.ts';
 import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
+import type { CardChannel } from './PlayerCardPresenter.ts';
 import type { BotProfile } from './replies.ts';
 
 export interface DiscordClientOptions {
@@ -112,6 +113,12 @@ export class DiscordClient {
   async stop(): Promise<void> {
     this.#stopping = true;
     await this.#client.destroy();
+  }
+
+  textChannel(channelId: string): CardChannel | undefined {
+    const channel = this.#client.channels.cache.get(channelId);
+    if (channel?.isSendable() !== true) return undefined;
+    return { send: (payload) => channel.send(payload) };
   }
 
   voiceChannel(target: VoiceTarget): VoiceChannelInfo | undefined {

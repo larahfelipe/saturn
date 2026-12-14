@@ -1,6 +1,12 @@
+import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
+
+import type { Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
+import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
+import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
+import { queuePageRows } from './queuePanel.ts';
 import {
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
@@ -9,17 +15,20 @@ import {
   LOOP_MESSAGES,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
-  playbackControls,
   QUEUE_CLEARED_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
   queueEmbed,
+  queuePages,
   standardEmbed,
   trackLink,
 } from './replies.ts';
-import type { BotProfile, PlaybackControl, Reply } from './replies.ts';
+import type { BotProfile } from './replies.ts';
+import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';
 
 export interface CommandContext {
+  /** The text channel the command was used in. */
+  readonly channelId: string | undefined;
   readonly guildId: string;
   readonly integerOption: (name: string) => number | undefined;
   readonly option: (name: string) => string | undefined;
@@ -27,11 +36,10 @@ export interface CommandContext {
   readonly voiceChannelId: string | undefined;
 }
 
-export interface CommandDependencies {
+export interface CommandDependencies extends ControlDependencies {
   readonly bot: () => BotProfile;
   readonly definitions: readonly CommandDefinition[];
   readonly heartbeatLatency: () => number;
-  readonly playback: PlaybackService;
 }
 
 export interface CommandHandler {
@@ -39,16 +47,63 @@ export interface CommandHandler {
   execute(context: CommandContext): Promise<Reply> | Reply;
 }
 
+/** A playback change a member can make with a command or a player card button. */
+export type Control =
+  | { readonly kind: 'loop'; readonly mode: LoopMode }
+  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' };
+
+export interface ControlContext {
+  readonly guildId: string;
+  readonly userId: string;
+  readonly voiceChannelId: string | undefined;
+}
+
+export interface ControlDependencies {
+  readonly cards: PlayerCardPresenter;
+  readonly playback: PlaybackService;
+}
+
+export interface Reply {
+  /**
+   * Sends the live player card instead of the other fields, which become the
+   * fallback for when Discord rejects the card.
+   */
+  readonly card?: CardClaim;
+  readonly components?: readonly APIActionRowComponent<APIComponentInMessageActionRow>[];
+  readonly content?: string;
+  readonly embeds?: readonly APIEmbed[];
+  readonly ephemeral?: boolean;
+  readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
+}
+
+export function controlMessage(control: Control): string {
+  switch (control.kind) {
+    case 'loop': {
+      return LOOP_MESSAGES[control.mode];
+    }
+    case 'pause':
+    case 'previous':
+    case 'resume':
+    case 'skip':
+    case 'stop': {
+      return CONTROL_MESSAGES[control.kind];
+    }
+    case 'shuffle': {
+      return QUEUE_SHUFFLED_MESSAGE;
+    }
+  }
+}
+
 export function createCommandHandlers(
   dependencies: CommandDependencies,
 ): Readonly<Record<CommandName, CommandHandler>> {
-  const { bot, definitions, heartbeatLatency, playback } = dependencies;
+  const { bot, cards, definitions, heartbeatLatency, playback } = dependencies;
 
-  const control = (name: PlaybackControl): CommandHandler => ({
-    execute: ({ guildId, voiceChannelId }) => ({
-      content: runControl(playback, name, guildId, voiceChannelId)
-        ? CONTROL_MESSAGES[name]
-        : IDLE_MESSAGE,
+  const control = (value: Control, unchanged = IDLE_MESSAGE): CommandHandler => ({
+    execute: ({ guildId, userId, voiceChannelId }) => ({
+      content: runControl(dependencies, value, { guildId, userId, voiceChannelId })
+        ? controlMessage(value)
+        : unchanged,
     }),
   });
 
@@ -62,7 +117,7 @@ export function createCommandHandlers(
 
   const play = (next: boolean): CommandHandler => ({
     defer: true,
-    async execute({ guildId, option, userId, voiceChannelId }) {
+    async execute({ channelId, guildId, option, userId, voiceChannelId }) {
       const query = option('query');
       if (query === undefined) return missingOption('song query');
 
@@ -73,11 +128,26 @@ export function createCommandHandlers(
         requestedBy: userId,
         voiceChannelId,
       });
-      const embed =
-        result.status === 'playing'
-          ? nowPlayingEmbed(result.track)
-          : queuedEmbed(result.track, result.position);
-      return { components: [playbackControls(guildId)], embeds: [embed] };
+      if (channelId !== undefined) cards.useChannel(guildId, channelId);
+      const { alternatives, requestId } = result;
+      const options = alternatives.map((alternative) => alternativeOption(alternative));
+      if (result.status === 'queued') {
+        return {
+          components: requestRows({ guildId, options, requestId, undo: true }),
+          embeds: [queuedEmbed(result.track, result.position, result.startsInMs)],
+        };
+      }
+      const card = cards.claim(guildId);
+      const followUp: Reply = {
+        components: requestRows({ guildId, options, requestId, undo: false }),
+        content: SWAP_PROMPT,
+        ephemeral: true,
+      };
+      return {
+        ...(card !== undefined && { card }),
+        embeds: [nowPlayingEmbed(result.track)],
+        ...(options.length > 0 && { followUp }),
+      };
     },
   });
 
@@ -102,14 +172,10 @@ export function createCommandHandlers(
       },
     },
     loop: {
-      execute: ({ guildId, option, voiceChannelId }) => {
-        const mode = option('mode');
+      execute: (context) => {
+        const mode = context.option('mode');
         if (mode === undefined || !isLoopMode(mode)) return missingOption('loop mode');
-        return {
-          content: playback.loop(guildId, voiceChannelId, mode)
-            ? LOOP_MESSAGES[mode]
-            : IDLE_MESSAGE,
-        };
+        return control({ kind: 'loop', mode }).execute(context);
       },
     },
     move: {
@@ -125,23 +191,19 @@ export function createCommandHandlers(
       execute: ({ guildId }) => {
         const current = playback.nowPlaying(guildId);
         if (current === undefined) return { content: IDLE_MESSAGE };
-        return {
-          components: [playbackControls(guildId)],
-          embeds: [nowPlayingProgressEmbed(current)],
-        };
+        const embeds = [nowPlayingProgressEmbed(current)];
+        const card = cards.claim(guildId, { progress: true, replace: true });
+        return card === undefined ? { embeds } : { card, embeds };
       },
     },
-    pause: control('pause'),
+    pause: control({ kind: 'pause' }),
     ping: { execute: () => ({ content: 'Pong! 🏓' }) },
     play: play(false),
     playnext: play(true),
+    previous: control({ kind: 'previous' }),
     queue: {
-      execute: ({ guildId, integerOption }) => {
-        const current = playback.nowPlaying(guildId);
-        if (current === undefined) return { content: EMPTY_QUEUE_MESSAGE };
-        const page = integerOption('page') ?? 1;
-        return { embeds: [queueEmbed(bot(), current, playback.upcoming(guildId), page)] };
-      },
+      execute: ({ guildId, integerOption }) =>
+        queueReply(bot(), playback, guildId, integerOption('page')),
     },
     remove: {
       execute: ({ guildId, integerOption, voiceChannelId }) => {
@@ -151,15 +213,8 @@ export function createCommandHandlers(
         return queueChanged(`Removed ${trackLink(track)} from the queue`);
       },
     },
-    shuffle: {
-      execute: ({ guildId, voiceChannelId }) => ({
-        content:
-          playback.shuffle(guildId, voiceChannelId) > 0
-            ? QUEUE_SHUFFLED_MESSAGE
-            : EMPTY_QUEUE_MESSAGE,
-      }),
-    },
-    skip: control('skip'),
+    shuffle: control({ kind: 'shuffle' }, EMPTY_QUEUE_MESSAGE),
+    skip: control({ kind: 'skip' }),
     skipto: {
       execute: ({ guildId, integerOption, voiceChannelId }) => {
         const position = integerOption('position');
@@ -168,29 +223,87 @@ export function createCommandHandlers(
         return queueChanged(`Skipped to ${trackLink(track)} ⏭️`);
       },
     },
-    stop: control('stop'),
-    unpause: control('unpause'),
+    stop: control({ kind: 'stop' }),
+    unpause: control({ kind: 'resume' }),
   };
 }
 
-export function runControl(
+export function queueReply(
+  bot: BotProfile,
   playback: PlaybackService,
-  control: PlaybackControl,
   guildId: string,
-  voiceChannelId: string | undefined,
+  page = 1,
+): Reply {
+  const current = playback.nowPlaying(guildId);
+  if (current === undefined) return { content: EMPTY_QUEUE_MESSAGE };
+  const upcoming = playback.upcoming(guildId);
+  const { pages, shown } = queuePages(upcoming.length, page);
+  const embeds = [queueEmbed(bot, current, upcoming, shown)];
+  return pages > 1 ? { components: queuePageRows(guildId, shown, pages), embeds } : { embeds };
+}
+
+/** Applies a control for a member and credits them on the player card. */
+export function runControl(
+  { cards, playback }: ControlDependencies,
+  control: Control,
+  { guildId, userId, voiceChannelId }: ControlContext,
 ): boolean {
-  switch (control) {
+  switch (control.kind) {
+    case 'loop': {
+      return cards.attribute(guildId, { ...control, userId }, () =>
+        playback.loop(guildId, voiceChannelId, control.mode),
+      );
+    }
     case 'pause': {
-      return playback.pause(guildId, voiceChannelId);
+      return cards.attribute(guildId, { kind: 'pause', userId }, () =>
+        playback.pause(guildId, voiceChannelId),
+      );
+    }
+    case 'previous': {
+      return cards.attribute(guildId, { kind: 'previous', userId }, () =>
+        playback.previous(guildId, voiceChannelId),
+      );
+    }
+    case 'resume': {
+      return cards.attribute(guildId, { kind: 'resume', userId }, () =>
+        playback.resume(guildId, voiceChannelId),
+      );
+    }
+    case 'shuffle': {
+      return cards.attribute(
+        guildId,
+        { kind: 'shuffle', userId },
+        () => playback.shuffle(guildId, voiceChannelId) > 0,
+      );
     }
     case 'skip': {
-      return playback.skip(guildId, voiceChannelId);
+      const skip = (): boolean => playback.skip(guildId, voiceChannelId);
+      const track = playback.nowPlaying(guildId)?.track;
+      return track === undefined
+        ? skip()
+        : cards.attribute(guildId, { kind: 'skip', track, userId }, skip);
     }
     case 'stop': {
-      return playback.stop(guildId, voiceChannelId);
-    }
-    case 'unpause': {
-      return playback.resume(guildId, voiceChannelId);
+      return cards.attribute(guildId, { kind: 'stop', userId }, () =>
+        playback.stop(guildId, voiceChannelId),
+      );
     }
   }
+}
+
+/** Withdraws a request for its requester, credited on the player card when it was playing. */
+export function withdrawRequest(
+  { cards, playback }: ControlDependencies,
+  requestId: string,
+  { guildId, userId, voiceChannelId }: ControlContext,
+): Withdrawal {
+  const withdraw = (): Withdrawal => playback.withdraw(guildId, voiceChannelId, requestId, userId);
+  const track = playback.nowPlaying(guildId)?.track;
+  if (track === undefined) return withdraw();
+  return cards.attribute(
+    guildId,
+    { kind: 'skip', track, userId },
+    withdraw,
+    ({ playing }) => playing,
+  );
 }

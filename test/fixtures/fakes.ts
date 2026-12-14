@@ -1,12 +1,18 @@
 import { PassThrough } from 'node:stream';
-import { setImmediate as nextMacrotask } from 'node:timers/promises';
+import { setImmediate as nextMacrotask, setTimeout as sleep } from 'node:timers/promises';
 
 import type { Logger } from '../../src/application/ports/Logger.ts';
 import type {
+  PlaybackEndReason,
+  PlaybackObserver,
+} from '../../src/application/ports/PlaybackObserver.ts';
+import type {
   AudioSource,
   ResolvedTrack,
+  TrackAlternative,
   TrackRequest,
   TrackResolver,
+  TrackSuggester,
 } from '../../src/application/ports/TrackResolver.ts';
 import type {
   AudioSession,
@@ -14,6 +20,7 @@ import type {
   VoiceConnector,
   VoiceTarget,
 } from '../../src/application/ports/Voice.ts';
+import type { Track } from '../../src/domain/music/Track.ts';
 import { makeTrack } from './tracks.ts';
 
 export interface ConnectCall {
@@ -138,17 +145,22 @@ export class FakeAudioSession implements AudioSession {
   }
 }
 
-export class FakeResolver implements TrackResolver {
+export class FakeResolver implements TrackResolver, TrackSuggester {
+  alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
   durationMs: number | undefined;
   failWith: Error | undefined;
   manual = false;
   refuseWith: Error | undefined;
+  readonly suggested: Track[] = [];
+  suggestFailWith: Error | undefined;
+  suggestions: readonly TrackAlternative[] = [];
 
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
     if (this.refuseWith !== undefined) throw this.refuseWith;
     const id = URL.parse(request.query)?.searchParams.get('v') ?? 'unknown';
     const result: ResolvedTrack = {
+      ...(this.alternatives !== undefined && { alternatives: this.alternatives }),
       source: { open: () => new PassThrough() },
       track: makeTrack({
         id,
@@ -161,6 +173,13 @@ export class FakeResolver implements TrackResolver {
     if (this.failWith !== undefined) deferred.reject(this.failWith);
     else if (!this.manual) deferred.resolve(result);
     return deferred.promise;
+  }
+
+  suggest(track: Track): Promise<readonly TrackAlternative[]> {
+    this.suggested.push(track);
+    return this.suggestFailWith === undefined
+      ? Promise.resolve(this.suggestions)
+      : Promise.reject(this.suggestFailWith);
   }
 }
 
@@ -234,8 +253,34 @@ export class RecordingLogger implements Logger {
   }
 }
 
+/** Records observer calls as `started:<trackId>`, `changed` and `ended:<reason>`. */
+export class RecordingObserver implements PlaybackObserver {
+  readonly events: string[] = [];
+
+  playbackChanged(): void {
+    this.events.push('changed');
+  }
+
+  playbackEnded(_guildId: string, reason: PlaybackEndReason): void {
+    this.events.push(`ended:${reason}`);
+  }
+
+  trackStarted(_guildId: string, track: { readonly id: string }): void {
+    this.events.push(`started:${track.id}`);
+  }
+}
+
 export async function flush(turns = 3): Promise<void> {
   for (let turn = 0; turn < turns; turn++) await nextMacrotask();
+}
+
+/**
+ * Waits until the zero-delay timers scheduled so far have run, which Node runs
+ * in order, then lets the work they started finish.
+ */
+export async function flushTimers(): Promise<void> {
+  await sleep(0);
+  await flush();
 }
 
 export function trackUrl(id: string): string {
