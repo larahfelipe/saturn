@@ -115,6 +115,20 @@ export class InteractionHandler {
       else if (interaction.isStringSelectMenu()) await this.#handleSelect(interaction);
     } catch (error) {
       this.#logger.error({ err: error, interactionId: interaction.id }, 'interaction failed');
+      await this.#apologize(interaction);
+    }
+  }
+
+  /** Answers privately an interaction that failed before anything answered it. */
+  async #apologize(interaction: Interaction): Promise<void> {
+    if (!interaction.isRepliable() || interaction.deferred || interaction.replied) return;
+    try {
+      await interaction.reply({ content: UNEXPECTED_ERROR_MESSAGE, flags: MessageFlags.Ephemeral });
+    } catch (error) {
+      this.#logger.error(
+        { err: error, interactionId: interaction.id },
+        'failed to respond to interaction',
+      );
     }
   }
 

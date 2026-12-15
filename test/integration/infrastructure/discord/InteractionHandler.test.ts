@@ -1,6 +1,6 @@
 import { ComponentType, MessageFlags } from 'discord.js';
 import type { APISelectMenuOption } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   InvalidTrackUrlError,
@@ -695,6 +695,39 @@ describe(InteractionHandler, () => {
 
       expect(interaction.responses).toHaveLength(1);
       expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
+    });
+
+    it('answers privately when a control fails unexpectedly', async () => {
+      const boom = new Error('boom');
+      vi.spyOn(cards, 'isLive').mockImplementation(() => {
+        throw boom;
+      });
+      const interaction = new FakeButtonInteraction(`pause_${GUILD_ID}`);
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'Something went wrong. Please, try again later', flags: EPHEMERAL },
+        },
+      ]);
+      expect(logger.contextOf('error', 'interaction failed')?.err).toBe(boom);
+    });
+
+    it('logs instead of rejecting when the apology cannot be sent either', async () => {
+      vi.spyOn(cards, 'isLive').mockImplementation(() => {
+        throw new Error('boom');
+      });
+      const interaction = new FakeButtonInteraction(`pause_${GUILD_ID}`);
+      interaction.failResponsesWith = new Error('Unknown interaction');
+
+      await expect(handler.handle(interaction.asInteraction())).resolves.toBeUndefined();
+
+      expect(interaction.responses).toEqual([]);
+      expect(logger.contextOf('error', 'failed to respond to interaction')?.err).toBe(
+        interaction.failResponsesWith,
+      );
     });
   });
 

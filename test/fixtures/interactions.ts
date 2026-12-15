@@ -126,6 +126,10 @@ abstract class FakeRepliableInteraction {
     return false;
   }
 
+  isRepliable(): boolean {
+    return true;
+  }
+
   isStringSelectMenu(): boolean {
     return false;
   }

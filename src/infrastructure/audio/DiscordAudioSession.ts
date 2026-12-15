@@ -1,4 +1,4 @@
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
@@ -360,6 +360,15 @@ export class DiscordAudioSession implements AudioSession {
     close(pipeline);
     return undefined;
   }
+}
+
+/**
+ * @discordjs/voice probes FFmpeg with a synchronous `ffmpeg -h` the first time
+ * it builds an audio resource, which blocks the event loop for about 100 ms.
+ * Building one at startup keeps that pause out of the first playback.
+ */
+export function prepareAudioResources(): void {
+  createAudioResource(Readable.from([]), { inputType: StreamType.OggOpus }).playStream.destroy();
 }
 
 function close(pipeline: Pipeline): void {

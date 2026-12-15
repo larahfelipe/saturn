@@ -71,6 +71,7 @@ describe('command definitions', () => {
     expect(optionsOf(command)).toEqual([
       expect.objectContaining({
         description: 'A YouTube video link, or what to search for',
+        max_length: 300,
         name: 'query',
         required: true,
         type: ApplicationCommandOptionType.String,

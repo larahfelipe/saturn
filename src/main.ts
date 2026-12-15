@@ -4,6 +4,7 @@ import { PlaybackService } from './application/music/PlaybackService.ts';
 import { PlayerRegistry } from './application/music/PlayerRegistry.ts';
 import { ConfigurationError, loadConfig } from './config/environment.ts';
 import type { Config } from './config/environment.ts';
+import { prepareAudioResources } from './infrastructure/audio/DiscordAudioSession.ts';
 import { verifyFfmpeg } from './infrastructure/audio/ffmpeg.ts';
 import { VoiceConnectionManager } from './infrastructure/audio/VoiceConnectionManager.ts';
 import { COMMAND_DEFINITIONS } from './infrastructure/discord/commandDefinitions.ts';
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
 
   try {
     await verifyFfmpeg(config.ffmpegPath);
+    prepareAudioResources();
     await metricsServer.listen(METRICS_PORT);
     await discord.start(commands);
   } catch (error) {

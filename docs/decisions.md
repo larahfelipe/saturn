@@ -38,7 +38,8 @@ accepted. Behavior differences from the Go implementation are listed in
 - **Typed error hierarchy** rooted at `SaturnError`. `UserInputError` and
   `ExternalServiceError` are mapped to replies in one place
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
-  error.
+  error; a button or picker that fails before it was answered gets the generic
+  reply privately, so no press ends in Discord's "This interaction failed".
 
 ## Dependencies
 
@@ -97,7 +98,9 @@ resolver if it stops being maintained.
   such as live streams, preload nothing.
 - **FFmpeg is verified at startup** (binary present, `libopus` available), so a
   broken installation fails the process immediately instead of on the first
-  `play`.
+  `play`. An audio resource is also built once at startup: @discordjs/voice
+  probes FFmpeg with a synchronous `ffmpeg -h` the first time it builds one,
+  which blocks every guild for about 100 ms.
 - **Stall tolerance:** up to 1 MiB of source audio, about a minute, is read
   ahead of playback. ytdl resumes a download whose next chunk takes longer
   than 10 s, so a network stall is absorbed by the read-ahead instead of

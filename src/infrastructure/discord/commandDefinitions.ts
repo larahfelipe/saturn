@@ -60,6 +60,9 @@ function positionOption(
       .setMaxValue(MAX_QUEUE_LENGTH);
 }
 
+/** Room for a YouTube link with its playlist and tracking parameters. */
+export const MAX_QUERY_LENGTH = 300;
+
 const LOOP_CHOICES: readonly { readonly name: string; readonly value: LoopMode }[] = [
   { name: 'Off', value: 'off' },
   { name: 'Current song', value: 'track' },
@@ -71,7 +74,8 @@ const queryOption: Configure = (builder) =>
     option
       .setName('query')
       .setDescription('A YouTube video link, or what to search for')
-      .setRequired(true),
+      .setRequired(true)
+      .setMaxLength(MAX_QUERY_LENGTH),
   );
 
 export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
