@@ -54,6 +54,7 @@
 - **Playlists**: A YouTube playlist link queues its videos, up to the queue limit, in one go. Each video is looked up only shortly before it plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
+  When a song cannot be played, the next card says which one was skipped and why, e.g. private, removed or blocked in the bot's region.
   In a long video whose description lists chapters, it also shows the chapter playing.
   Its buttons go back a song, pause, skip, stop, loop, shuffle, turn autoplay on or off and show the queue, updating the card in place. When playback ends, it sums up the session.
 - **Similar Songs**: The card's ✨ Similar button privately lists five songs from YouTube Music's radio for the current song; picking one queues it.

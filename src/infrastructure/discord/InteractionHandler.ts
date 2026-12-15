@@ -58,6 +58,7 @@ import {
   nowPlayingEmbed,
   queuedEmbed,
   startText,
+  TRACK_FAILURE_REASONS,
   trackLink,
   withdrawnEmbed,
 } from './replies.ts';
@@ -588,7 +589,10 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'No suitable audio track was found for this video';
   }
   if (error instanceof EmptyPlaylistError) return 'That playlist has no videos I can play';
-  if (error instanceof TrackUnavailableError || error instanceof TrackResolutionError) {
+  if (error instanceof TrackUnavailableError) {
+    return `I cannot play that video: ${TRACK_FAILURE_REASONS[error.reason]}`;
+  }
+  if (error instanceof TrackResolutionError) {
     return 'Something went wrong while searching your song. Please, try again later';
   }
   if (error instanceof VoiceChannelUnusableError) return VOICE_CHANNEL_MESSAGES[error.problem];

@@ -29,6 +29,7 @@ import {
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../application/errors.ts';
+import type { UnavailableReason } from '../../application/errors.ts';
 import type {
   QueryCompleter,
   QueueRequest,
@@ -82,14 +83,14 @@ export interface YouTubeTrackResolverOptions {
   readonly timeoutMs?: number;
 }
 
-const UNAVAILABLE_CODES: ReadonlySet<YtdlErrorCode> = new Set([
-  YtdlErrorCode.AGE_RESTRICTED,
-  YtdlErrorCode.MEMBERS_ONLY,
-  YtdlErrorCode.NOT_FOUND,
-  YtdlErrorCode.NOT_STARTED,
-  YtdlErrorCode.PREMIUM_ONLY,
-  YtdlErrorCode.PRIVATE,
-  YtdlErrorCode.REGION_BLOCKED,
+const UNAVAILABLE_REASONS: ReadonlyMap<YtdlErrorCode, UnavailableReason> = new Map([
+  [YtdlErrorCode.AGE_RESTRICTED, 'age-restricted'],
+  [YtdlErrorCode.MEMBERS_ONLY, 'members-only'],
+  [YtdlErrorCode.NOT_FOUND, 'not-found'],
+  [YtdlErrorCode.NOT_STARTED, 'not-started'],
+  [YtdlErrorCode.PREMIUM_ONLY, 'premium-only'],
+  [YtdlErrorCode.PRIVATE, 'private'],
+  [YtdlErrorCode.REGION_BLOCKED, 'region-blocked'],
 ]);
 
 export class YouTubeTrackResolver implements QueryCompleter, TrackResolver, TrackSuggester {
@@ -350,8 +351,8 @@ function toResolutionError(error: unknown): Error {
   if (!YtdlError.is(error)) return new TrackResolutionError('request failed', { cause: error });
   if (error.attempts.some(({ code }) => code === YtdlErrorCode.AUTH_FAILED))
     return new TrackResolutionError(YtdlErrorCode.AUTH_FAILED, { cause: error });
-  if (UNAVAILABLE_CODES.has(error.code))
-    return new TrackUnavailableError(error.code, { cause: error });
+  const unavailable = UNAVAILABLE_REASONS.get(error.code);
+  if (unavailable !== undefined) return new TrackUnavailableError(unavailable, { cause: error });
   if (error.code === YtdlErrorCode.NO_FORMAT) return new NoAudioFormatError({ cause: error });
   if (error.code === YtdlErrorCode.INVALID_URL) return new InvalidTrackUrlError({ cause: error });
   return new TrackResolutionError(error.code, { cause: error });

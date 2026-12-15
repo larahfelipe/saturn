@@ -1,4 +1,5 @@
 import type { Track } from '../../domain/music/Track.ts';
+import type { TrackFailure } from '../errors.ts';
 
 export type PlaybackEndReason = 'channel-empty' | 'connection-lost' | 'finished' | 'stopped';
 
@@ -11,5 +12,7 @@ export interface PlaybackObserver {
   /** Something shown about the current track or the queue changed. */
   playbackChanged(guildId: string): void;
   playbackEnded(guildId: string, reason: PlaybackEndReason): void;
+  /** The track that last started could not be played and was skipped. */
+  trackFailed(guildId: string, track: Track, failure: TrackFailure): void;
   trackStarted(guildId: string, track: Track): void;
 }

@@ -1,6 +1,8 @@
 import { PassThrough } from 'node:stream';
 import { setImmediate as nextMacrotask, setTimeout as sleep } from 'node:timers/promises';
 
+import { TrackUnavailableError } from '../../src/application/errors.ts';
+import type { TrackFailure } from '../../src/application/errors.ts';
 import type { Logger } from '../../src/application/ports/Logger.ts';
 import type {
   PlaybackEndReason,
@@ -219,7 +221,7 @@ export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggest
     const deferred = defer<ResolvedTrack>(signal);
     this.calls.push({ deferred, request, result, signal });
     if (this.failWith !== undefined) deferred.reject(this.failWith);
-    else if (this.unavailable.has(id)) deferred.reject(new Error(`Video ${id} is unavailable`));
+    else if (this.unavailable.has(id)) deferred.reject(new TrackUnavailableError('private'));
     else if (!this.manual) deferred.resolve(result);
     return deferred.promise;
   }
@@ -312,6 +314,10 @@ export class RecordingObserver implements PlaybackObserver {
 
   playbackEnded(_guildId: string, reason: PlaybackEndReason): void {
     this.events.push(`ended:${reason}`);
+  }
+
+  trackFailed(_guildId: string, track: { readonly id: string }, failure: TrackFailure): void {
+    this.events.push(`failed:${track.id}:${failure}`);
   }
 
   trackStarted(_guildId: string, track: { readonly id: string }): void {

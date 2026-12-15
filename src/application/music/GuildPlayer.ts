@@ -15,6 +15,7 @@ import {
   RequestNotFoundError,
   SeekPositionError,
   SeekUnavailableError,
+  trackFailure,
   VoiceConnectionError,
 } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
@@ -643,6 +644,20 @@ export class GuildPlayer {
   }
 
   /**
+   * Reports a track that could not be played. A video YouTube will not play
+   * or a failed lookup is a warning; a failed stream or FFmpeg is an error.
+   */
+  #fail(entry: QueueEntry, error: unknown): void {
+    const failure = trackFailure(error);
+    const context = { err: error, failure, trackId: entry.track.id };
+    if (failure === 'playback') this.#logger.error(context, 'track playback failed');
+    else this.#logger.warn(context, 'track playback failed');
+    this.#notify((observer) => {
+      observer.trackFailed(this.guildId, entry.track, failure);
+    });
+  }
+
+  /**
    * Finds a request of `userId` in the queue, or playing (no position) unless
    * it is already being skipped.
    */
@@ -953,7 +968,7 @@ export class GuildPlayer {
       try {
         skipped = await this.#playEntry(session, entry, epoch);
       } catch (error) {
-        this.#logger.error({ err: error, trackId: entry.track.id }, 'track playback failed');
+        this.#fail(entry, error);
         continue;
       }
       this.#retire(entry, epoch, skipped);

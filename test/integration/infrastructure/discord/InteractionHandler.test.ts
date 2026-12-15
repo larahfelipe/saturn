@@ -411,7 +411,7 @@ describe(InteractionHandler, () => {
     });
 
     it('presents a failure after deferring as the edited reply', async () => {
-      resolver.failWith = new TrackUnavailableError('private video');
+      resolver.failWith = new TrackResolutionError('timed out');
       const interaction = playInteraction();
 
       await handler.handle(interaction.asInteraction());
@@ -432,6 +432,28 @@ describe(InteractionHandler, () => {
       ]);
       expect(logger.at('warn')).toContainEqual(
         expect.objectContaining({ message: 'command failed' }),
+      );
+    });
+
+    it('says why a video cannot be played, as a rejected request', async () => {
+      resolver.failWith = new TrackUnavailableError('age-restricted');
+      const interaction = playInteraction();
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses.at(-1)).toEqual({
+        method: 'editReply',
+        options: {
+          embeds: [
+            expect.objectContaining({
+              description: 'I cannot play that video: it is age-restricted',
+            }),
+          ],
+        },
+      });
+      expect(logger.at('warn')).toEqual([]);
+      expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
+        TrackUnavailableError,
       );
     });
 
@@ -1167,7 +1189,7 @@ describe(InteractionHandler, () => {
     });
 
     it('reports privately a swap it could not make', async () => {
-      resolver.failWith = new TrackUnavailableError('PRIVATE');
+      resolver.failWith = new TrackUnavailableError('private');
       const failed = pick(queued.responses[1], trackUrl('zzzzzzzzzzz'));
       await handler.handle(failed.asInteraction());
       resolver.failWith = undefined;
@@ -1185,8 +1207,7 @@ describe(InteractionHandler, () => {
           options: {
             embeds: [
               expect.objectContaining({
-                description:
-                  'Something went wrong while searching your song. Please, try again later',
+                description: 'I cannot play that video: it is private',
               }),
             ],
             flags: EPHEMERAL,
@@ -1460,7 +1481,7 @@ describe(InteractionHandler, () => {
     it('reports privately a pick it could not queue and keeps the picker', async () => {
       const press = pressSimilar();
       await handler.handle(press.asInteraction());
-      resolver.failWith = new TrackUnavailableError('PRIVATE');
+      resolver.failWith = new TrackUnavailableError('private');
 
       const picked = pick(press.responses[1], trackUrl('ccccccccccc'), true);
       await handler.handle(picked.asInteraction());
@@ -1472,8 +1493,7 @@ describe(InteractionHandler, () => {
           options: {
             embeds: [
               expect.objectContaining({
-                description:
-                  'Something went wrong while searching your song. Please, try again later',
+                description: 'I cannot play that video: it is private',
               }),
             ],
             flags: EPHEMERAL,
@@ -1603,9 +1623,10 @@ describe(userErrorMessage, () => {
     [new InvalidTrackUrlError(), 'Invalid YouTube URL. Please provide a valid YouTube link'],
     [new TrackNotFoundError(), 'No YouTube video matches your search. Please, try other words'],
     [new NoAudioFormatError(), 'No suitable audio track was found for this video'],
+    [new TrackUnavailableError('private'), 'I cannot play that video: it is private'],
     [
-      new TrackUnavailableError('private'),
-      'Something went wrong while searching your song. Please, try again later',
+      new TrackUnavailableError('region-blocked'),
+      'I cannot play that video: it is blocked where I am',
     ],
     [
       new TrackResolutionError('timeout'),

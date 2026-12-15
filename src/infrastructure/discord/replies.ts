@@ -1,6 +1,7 @@
 import { escapeMarkdown } from 'discord.js';
 import type { APIEmbed } from 'discord.js';
 
+import type { TrackFailure } from '../../application/errors.ts';
 import type {
   NowPlaying,
   QueuedPlaylist,
@@ -23,6 +24,19 @@ export const AUTOPLAY_MESSAGES = {
   off: 'Autoplay disabled',
   on: 'Autoplay enabled 📻 Songs like the last one will play once the queue ends',
 } as const;
+/** Why a song could not be played, to end a sentence with. */
+export const TRACK_FAILURE_REASONS: Readonly<Record<TrackFailure, string>> = {
+  'age-restricted': 'it is age-restricted',
+  lookup: 'looking it up on YouTube failed',
+  'members-only': 'it is for channel members only',
+  'no-audio': 'it has no audio I can play',
+  'not-found': 'it was removed or does not exist',
+  'not-started': 'it has not started yet',
+  playback: 'its audio stream failed',
+  'premium-only': 'it needs YouTube Premium',
+  private: 'it is private',
+  'region-blocked': 'it is blocked where I am',
+};
 export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
   off: 'Loop disabled ➡️',
   queue: 'Looping the queue 🔁',

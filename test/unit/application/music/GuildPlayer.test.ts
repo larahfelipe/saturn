@@ -216,7 +216,7 @@ describe(GuildPlayer, () => {
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
-      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('PRIVATE'));
+      resolver.calls[0]?.deferred.reject(new TrackUnavailableError('private'));
       await expect(first).rejects.toThrow(TrackUnavailableError);
       expect(voice.calls).toHaveLength(0);
 
@@ -283,7 +283,7 @@ describe(GuildPlayer, () => {
     it('disconnects once the request it kept the connection for fails', async () => {
       const { second } = await drainWhileResolving();
 
-      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
+      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('not-found'));
 
       await expect(second).rejects.toThrow(TrackUnavailableError);
       expect(player.state.status).toBe('idle');
@@ -321,7 +321,7 @@ describe(GuildPlayer, () => {
       const second = player.play(request('bbbbbbbbbbb'));
       await flush();
 
-      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('PRIVATE'));
+      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('private'));
       await flush();
       const call = resolver.calls[0];
       call?.deferred.resolve(call.result);
@@ -341,8 +341,24 @@ describe(GuildPlayer, () => {
 
       expect(playingId()).toBe('bbbbbbbbbbb');
       expect(logger.at('error')).toMatchObject([
-        { context: { trackId: 'aaaaaaaaaaa' }, message: 'track playback failed' },
+        {
+          context: { failure: 'playback', trackId: 'aaaaaaaaaaa' },
+          message: 'track playback failed',
+        },
       ]);
+    });
+
+    it('does not loop a track that failed to play', async () => {
+      await player.play(request('aaaaaaaaaaa'));
+      await player.play(request('bbbbbbbbbbb'));
+      await flush();
+      player.setLoop('queue');
+
+      session().current?.fail(new Error('ffmpeg exited with code 1'));
+      await flush();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual([]);
     });
   });
 
@@ -450,7 +466,7 @@ describe(GuildPlayer, () => {
     });
 
     it('frees the channel it reserved once every lookup has failed', async () => {
-      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      resolver.failWith = new TrackUnavailableError('not-found');
       await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
       expect(player.channelId).toBeUndefined();
 
@@ -1215,6 +1231,7 @@ describe(GuildPlayer, () => {
       expect(playingId()).toBe('bbbbbbbbbbb');
       expect(logger.contextOf('error', 'track playback failed')).toEqual({
         err: new Error('stream refused'),
+        failure: 'playback',
         trackId: 'aaaaaaaaaaa',
       });
       expect(upcomingIds()).toEqual([]);
@@ -1625,7 +1642,7 @@ describe(GuildPlayer, () => {
     });
 
     it('propagates resolution errors without joining', async () => {
-      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      resolver.failWith = new TrackUnavailableError('not-found');
 
       await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
       expect(voice.calls).toHaveLength(0);
@@ -1929,7 +1946,7 @@ describe(GuildPlayer, () => {
       it('reports a lookup failure and keeps the request', async () => {
         await requestTrack('aaaaaaaaaaa');
         const second = await requestTrack('bbbbbbbbbbb');
-        resolver.failWith = new TrackUnavailableError('PRIVATE');
+        resolver.failWith = new TrackUnavailableError('private');
 
         await expect(swapFor(second)).rejects.toThrow(TrackUnavailableError);
         expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
@@ -2141,7 +2158,7 @@ describe(GuildPlayer, () => {
       await finish();
       expect(resolver.suggested).toEqual([]);
 
-      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
+      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('not-found'));
       await expect(failing).rejects.toThrow(TrackUnavailableError);
       await flush();
       const pick = resolver.calls[2];
@@ -2370,7 +2387,9 @@ describe(GuildPlayer, () => {
 
       expect(playingId()).toBe('bbbbbbbbbbb');
       expect(session().playbacks.map(({ source }) => source)).toEqual([sourceOf(1)]);
-      expect(logger.contextOf('error', 'track playback failed')).toMatchObject({
+      expect(logger.at('error')).toEqual([]);
+      expect(logger.contextOf('warn', 'track playback failed')).toMatchObject({
+        failure: 'private',
         trackId: 'aaaaaaaaaaa',
       });
     });
@@ -2677,8 +2696,36 @@ describe(GuildPlayer, () => {
       }
     });
 
+    it('reports a track that failed to play, then what plays next', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      session().current?.fail(new Error('ffmpeg exited with code 1'));
+      await flush();
+      session().current?.finish();
+      await flush();
+
+      expect(observer.events).toEqual([
+        'started:aaaaaaaaaaa',
+        'changed',
+        'failed:aaaaaaaaaaa:playback',
+        'started:bbbbbbbbbbb',
+        'ended:finished',
+      ]);
+    });
+
+    it('reports why a listed video could not be played', async () => {
+      resolver.unavailable = new Set(['aaaaaaaaaaa']);
+      await playPlaylist(['aaaaaaaaaaa']);
+
+      expect(observer.events).toEqual([
+        'started:aaaaaaaaaaa',
+        'failed:aaaaaaaaaaa:private',
+        'ended:finished',
+      ]);
+    });
+
     it('reports nothing for requests that never started a track', async () => {
-      resolver.failWith = new TrackUnavailableError('NOT_FOUND');
+      resolver.failWith = new TrackUnavailableError('not-found');
       await expect(player.play(request('aaaaaaaaaaa'))).rejects.toThrow(TrackUnavailableError);
       resolver.failWith = undefined;
       voice.failWith = new VoiceConnectionError('timed out');

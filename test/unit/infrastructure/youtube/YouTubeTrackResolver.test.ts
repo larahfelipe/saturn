@@ -259,6 +259,23 @@ describe(YouTubeTrackResolver, () => {
     expect((error as Error).cause).toBe(cause);
   });
 
+  it.each([
+    [YtdlErrorCode.AGE_RESTRICTED, 'age-restricted'],
+    [YtdlErrorCode.MEMBERS_ONLY, 'members-only'],
+    [YtdlErrorCode.NOT_FOUND, 'not-found'],
+    [YtdlErrorCode.NOT_STARTED, 'not-started'],
+    [YtdlErrorCode.PREMIUM_ONLY, 'premium-only'],
+    [YtdlErrorCode.PRIVATE, 'private'],
+    [YtdlErrorCode.REGION_BLOCKED, 'region-blocked'],
+  ] as const)('says a video is unavailable as %s with the reason %s', async (code, reason) => {
+    client.getInfoImpl = () => Promise.reject(new YtdlError(code, 'upstream'));
+
+    await expect(resolver.resolve(REQUEST, new AbortController().signal)).rejects.toMatchObject({
+      name: TrackUnavailableError.name,
+      reason,
+    });
+  });
+
   it.each([YtdlErrorCode.BOT_CHECK, YtdlErrorCode.AGE_RESTRICTED])(
     'reports a rejected cookie behind %s',
     async (code) => {

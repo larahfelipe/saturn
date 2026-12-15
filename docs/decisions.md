@@ -252,6 +252,14 @@ structurally:
   in the interaction response, so the member sees the change at once and no
   separate reply is sent; only failures reply, privately. Presses on older
   messages still work, with a private confirmation.
+- **Failures are said on the card.** A song that cannot be played is named,
+  with why, on the next card or the ended one, instead of in a message of its
+  own, so a playlist with dead videos does not flood the channel; songs that
+  fail in a row are counted. A request that fails before it is queued is
+  answered with the reason. A video YouTube will not play (private, removed,
+  age-restricted, region-blocked, …) is the member's to replace, so it is
+  logged as a rejected request or a warning, and only a failed stream is an
+  error.
 - **Nobody is pinged.** Every card is sent with `allowedMentions: { parse: [] }`;
   mentions only name members. Titles and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and

@@ -13,15 +13,30 @@ import type {
   APITextDisplayComponent,
 } from 'discord.js';
 
+import type { TrackFailure } from '../../application/errors.ts';
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { formatDuration, formatProgress, formatSpan, markdownLink, trackLink } from './replies.ts';
+import {
+  formatDuration,
+  formatProgress,
+  formatSpan,
+  markdownLink,
+  TRACK_FAILURE_REASONS,
+  trackLink,
+} from './replies.ts';
 
-/** Who last changed playback, shown on the card. */
+/** Who last changed playback, or which song could not be played, shown on the card. */
 export type CardNote =
+  | {
+      /** How many songs in a row could not be played, ending with `track`. */
+      readonly count: number;
+      readonly failure: TrackFailure;
+      readonly kind: 'failed';
+      readonly track: Track;
+    }
   | { readonly enabled: boolean; readonly kind: 'autoplay'; readonly userId: string }
   | { readonly kind: 'loop'; readonly mode: LoopMode; readonly userId: string }
   | {
@@ -278,6 +293,11 @@ function isPlayerAction(value: string): value is PlayerAction {
 }
 
 function noteText(note: CardNote): string {
+  if (note.kind === 'failed') {
+    if (note.count > 1) return `⚠️ Skipped ${note.count} songs that could not be played`;
+    const title = excerpt(note.track.title, MAX_QUOTED_TITLE);
+    return `⚠️ Skipped “${title}”: ${TRACK_FAILURE_REASONS[note.failure]}`;
+  }
   const user = `<@${note.userId}>`;
   switch (note.kind) {
     case 'autoplay': {

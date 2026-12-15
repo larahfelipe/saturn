@@ -159,7 +159,11 @@ to its songs as to any other.
 `GuildPlayer` dequeues the next track and calls `AudioSession.play(source,
 signal)`. `DiscordAudioSession` opens the source stream, spawns FFmpeg, and
 wraps FFmpeg's Ogg/Opus output in an audio resource. When the resource ends or
-fails, the loop advances. A failed track is logged and skipped.
+fails, the loop advances. A track that fails, in its lookup or its stream, is
+skipped and never looped back; the player logs `track playback failed` with
+the `failure` (`private`, `region-blocked`, …, `lookup`, `no-audio` or
+`playback`) and reports it with `trackFailed`, so the next card, or the ended
+one, says which song was skipped and why.
 
 Once the current track is within 15 s of its end, `GuildPlayer` calls
 `AudioSession.preload` with the head of the queue, and again with the new head
@@ -333,6 +337,7 @@ GuildPlayer ─trackStarted→ PlayerCardPresenter   mark the card to be posted,
   the play reply claims it first (first song):   the reply is sent as the card
   otherwise: post it in the channel of the guild's latest play, delete the old one
 GuildPlayer ─playbackChanged→                    edit the card, in ~1 s
+GuildPlayer ─trackFailed→                        note the skipped song on the next card
 button on the live card
   pause, resume, loop, shuffle → the interaction updates the card in place
   skip, previous, stop         → acknowledged; the next card or the end follows
