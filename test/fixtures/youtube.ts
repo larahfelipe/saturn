@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream';
 import { Client } from '@distube/ytdl-core';
 import type {
   Author,
+  DiscoveryOptions,
   DownloadOptions,
   LookupOptions,
   RelatedOptions,
@@ -35,6 +36,7 @@ export class FakeYouTubeClient implements YouTubeClient {
   readonly infoCalls: { options: LookupOptions | undefined; video: string }[] = [];
   readonly relatedCalls: { options: RelatedOptions | undefined; video: string }[] = [];
   readonly searchCalls: { options: SearchOptions; query: string }[] = [];
+  readonly suggestionCalls: { options: DiscoveryOptions | undefined; query: string }[] = [];
 
   download(info: VideoInfo, options?: DownloadOptions): Readable {
     const stream = new PassThrough();
@@ -57,6 +59,14 @@ export class FakeYouTubeClient implements YouTubeClient {
   }
 
   getRelatedImpl: (video: string, options?: RelatedOptions) => Promise<readonly VideoSummary[]> =
+    () => Promise.resolve([]);
+
+  getSuggestions(query: string, options?: DiscoveryOptions): Promise<readonly string[]> {
+    this.suggestionCalls.push({ options, query });
+    return this.getSuggestionsImpl(query, options);
+  }
+
+  getSuggestionsImpl: (query: string, options?: DiscoveryOptions) => Promise<readonly string[]> =
     () => Promise.resolve([]);
 
   search(query: string, options: SearchOptions): Promise<readonly VideoSummary[]> {

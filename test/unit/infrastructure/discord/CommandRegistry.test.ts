@@ -70,6 +70,7 @@ describe('command definitions', () => {
   it.each(['play', 'playnext'] as const)('requires the %s query option', (command) => {
     expect(optionsOf(command)).toEqual([
       expect.objectContaining({
+        autocomplete: true,
         description: 'A YouTube video link, or what to search for',
         max_length: 300,
         name: 'query',

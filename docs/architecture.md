@@ -61,6 +61,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   and `upcoming` read the queue for anyone, `suggest` asks a `TrackSuggester`
   for songs like the current one, and `updateListeners` receives listener
   counts.
+- **`SearchCompletions`** completes the query of `/play` and `/playnext` as
+  a member types it. See [search completions](#search-completions).
 - **`YouTubeTrackResolver`** reads a YouTube link, or searches YouTube for any
   other query and takes the first video that is not an upcoming premiere,
   keeping the other playable results as alternatives. It
@@ -71,7 +73,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   its description lists. Its client answers YouTube's `next` request (related
   videos, likes, chapters) locally, since Saturn reads none of it; that saves
   up to a second per lookup. As the `TrackSuggester`, it asks YouTube Music for
-  the song's radio, a request to another endpoint that this leaves alone.
+  the song's radio, a request to another endpoint that this leaves alone. As
+  the `QueryCompleter`, it asks YouTube's search box for completions.
 - **`VoiceConnectionManager`** joins a voice channel and, once the connection
   is ready, returns a `DiscordAudioSession`.
 - **`DiscordAudioSession`** plays one track at a time: source stream → FFmpeg →
@@ -79,9 +82,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
   encodes the rest, and cuts the audio before a start position. It can hold
   one more track preloaded, already streaming, for the next `play`. It owns the
   voice connection and recovers it from transient disconnects.
-- **`InteractionHandler`** routes slash commands, playback buttons, queue
-  page buttons and the pickers (Undo and the result picker of a request, the
-  similar songs picker) to handlers, acknowledges each
+- **`InteractionHandler`** routes slash commands, their autocomplete, playback
+  buttons, queue page buttons and the pickers (Undo and the result picker of a
+  request, the similar songs picker) to handlers, acknowledges each
   interaction exactly once, maps errors to replies and counts commands.
   Deferred commands of a guild run in arrival order.
 - **`PlayerCardPresenter`** is the `PlaybackObserver`. It keeps one live player
@@ -234,6 +237,25 @@ while looking for similar songs`, and an empty radio
 `YouTube Music has no new songs like this one right now`. As with requests,
 the handler acts only on a value the picker offered and on IDs naming the
 interaction's guild.
+
+### Search completions
+
+```text
+typing a /play or /playnext query → autocomplete interaction
+       → play handler autocomplete
+         → SearchCompletions.complete(text, member)
+             blank text → none
+             cached text (any case and spacing, 10 min) → the cached answer
+             member over 20 requests in 10 s → none
+             → QueryCompleter.complete    YouTube's search box completions,
+                                          none for a link; 2 s deadline
+       ← up to 25 choices: the text as typed, then the completions
+```
+
+The member can still send any text: completions only suggest. Members typing
+the same text share one request, and a failed request is logged once
+(`search completion failed`) and not cached. Discord drops answers after 3 s,
+so the handler answers with no choices rather than late.
 
 ### Player card
 

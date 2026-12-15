@@ -1,5 +1,9 @@
 import { MessageFlags } from 'discord.js';
-import type { APISelectMenuOption, Interaction } from 'discord.js';
+import type {
+  APISelectMenuOption,
+  ApplicationCommandOptionChoiceData,
+  Interaction,
+} from 'discord.js';
 
 import type { CardPayload } from '../../src/infrastructure/discord/playerCard.ts';
 import type {
@@ -12,6 +16,11 @@ export const OTHER_GUILD_ID = '876543210987654321';
 export const TEXT_CHANNEL_ID = '400000000000000001';
 export const USER_ID = '100000000000000001';
 export const VOICE_CHANNEL_ID = '200000000000000001';
+
+export interface AutocompleteInteractionOptions {
+  readonly cached?: boolean;
+  readonly guildId?: string | null;
+}
 
 export interface ButtonInteractionOptions {
   /** Whether the message the component belongs to is private. */
@@ -118,6 +127,10 @@ abstract class FakeRepliableInteraction {
     return Promise.resolve(new FakeCardMessage('follow-up-message'));
   }
 
+  isAutocomplete(): boolean {
+    return false;
+  }
+
   isButton(): boolean {
     return false;
   }
@@ -198,6 +211,54 @@ abstract class FakeComponentInteraction extends FakeRepliableInteraction {
     this.acknowledgeOnce();
     this.responses.push({ method: 'update', options });
     this.replied = true;
+    return Promise.resolve();
+  }
+}
+
+export class FakeAutocompleteInteraction {
+  readonly commandName: string;
+  failResponsesWith: Error | undefined;
+  readonly guildId: string | null;
+  readonly id = '300000000000000002';
+  readonly options: { getFocused(full: true): { name: string; value: string } };
+  responded = false;
+  readonly responses: (readonly ApplicationCommandOptionChoiceData[])[] = [];
+  readonly user = { id: USER_ID };
+
+  readonly #cached: boolean;
+
+  constructor(
+    commandName: string,
+    focused: { readonly name: string; readonly value: string },
+    init: AutocompleteInteractionOptions = {},
+  ) {
+    this.commandName = commandName;
+    this.guildId = init.guildId === undefined ? GUILD_ID : init.guildId;
+    this.options = { getFocused: () => ({ ...focused }) };
+    this.#cached = init.cached ?? true;
+  }
+
+  asInteraction(): Interaction {
+    return this as unknown as Interaction;
+  }
+
+  inCachedGuild(): boolean {
+    return this.#cached;
+  }
+
+  isAutocomplete(): boolean {
+    return true;
+  }
+
+  isRepliable(): boolean {
+    return false;
+  }
+
+  respond(choices: readonly ApplicationCommandOptionChoiceData[]): Promise<void> {
+    if (this.responded) throw new Error('Interaction already acknowledged');
+    if (this.failResponsesWith !== undefined) return Promise.reject(this.failResponsesWith);
+    this.responses.push(choices);
+    this.responded = true;
     return Promise.resolve();
   }
 }

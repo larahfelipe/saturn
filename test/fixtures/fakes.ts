@@ -8,6 +8,7 @@ import type {
 } from '../../src/application/ports/PlaybackObserver.ts';
 import type {
   AudioSource,
+  QueryCompleter,
   ResolvedTrack,
   TrackAlternative,
   TrackRequest,
@@ -145,9 +146,11 @@ export class FakeAudioSession implements AudioSession {
   }
 }
 
-export class FakeResolver implements TrackResolver, TrackSuggester {
+export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggester {
   alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
+  readonly completed: string[] = [];
+  completions: readonly string[] = [];
   durationMs: number | undefined;
   failWith: Error | undefined;
   manual = false;
@@ -155,6 +158,11 @@ export class FakeResolver implements TrackResolver, TrackSuggester {
   readonly suggested: Track[] = [];
   suggestFailWith: Error | undefined;
   suggestions: readonly TrackAlternative[] = [];
+
+  complete(query: string): Promise<readonly string[]> {
+    this.completed.push(query);
+    return Promise.resolve(this.completions);
+  }
 
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
     if (this.refuseWith !== undefined) throw this.refuseWith;

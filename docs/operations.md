@@ -155,6 +155,9 @@ Messages worth alerting or searching on:
 | `rejected request change`                           | warn         | An Undo or picker ID or value that is malformed or not offered     |
 | `rejected suggestion`                               | warn         | A similar songs pick from another server or not offered            |
 | `suggestions failed`                                | warn         | YouTube Music's radio failed; the member got a private reply       |
+| `search completion failed`                          | warn         | YouTube's search completions failed; the member saw no completions |
+| `autocomplete failed`                               | error        | Unexpected error while completing an option; no choices were sent  |
+| `failed to respond to autocomplete`                 | warn         | Discord refused the choices, e.g. after its 3 s deadline           |
 | `command failed`                                    | warn         | YouTube or voice failure reported to the user                      |
 | `command failed`, `interaction failed`              | error        | Unexpected error; the user got a generic reply                     |
 | `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |

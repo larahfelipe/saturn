@@ -2,6 +2,7 @@ import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } 
 
 import type { Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
+import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
@@ -26,6 +27,19 @@ import {
 import type { BotProfile } from './replies.ts';
 import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';
 
+/** A choice Discord shows under an option as a member types it. */
+export interface AutocompleteChoice {
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface AutocompleteContext {
+  readonly guildId: string;
+  /** The option the member is typing, with what they typed so far. */
+  readonly option: { readonly name: string; readonly value: string };
+  readonly userId: string;
+}
+
 export interface CommandContext {
   /** The text channel the command was used in. */
   readonly channelId: string | undefined;
@@ -38,11 +52,14 @@ export interface CommandContext {
 
 export interface CommandDependencies extends ControlDependencies {
   readonly bot: () => BotProfile;
+  readonly completions: Pick<SearchCompletions, 'complete'>;
   readonly definitions: readonly CommandDefinition[];
   readonly heartbeatLatency: () => number;
 }
 
 export interface CommandHandler {
+  /** Choices for the option a member is typing. */
+  autocomplete?(context: AutocompleteContext): Promise<readonly AutocompleteChoice[]>;
   readonly defer?: boolean;
   execute(context: CommandContext): Promise<Reply> | Reply;
 }
@@ -62,6 +79,10 @@ export interface ControlDependencies {
   readonly cards: PlayerCardPresenter;
   readonly playback: PlaybackService;
 }
+
+/** Discord's limits on autocomplete choices. */
+const MAX_CHOICES = 25;
+const MAX_CHOICE_LENGTH = 100;
 
 export interface Reply {
   /**
@@ -97,7 +118,7 @@ export function controlMessage(control: Control): string {
 export function createCommandHandlers(
   dependencies: CommandDependencies,
 ): Readonly<Record<CommandName, CommandHandler>> {
-  const { bot, cards, definitions, heartbeatLatency, playback } = dependencies;
+  const { bot, cards, completions, definitions, heartbeatLatency, playback } = dependencies;
 
   const control = (value: Control, unchanged = IDLE_MESSAGE): CommandHandler => ({
     execute: ({ guildId, userId, voiceChannelId }) => ({
@@ -116,6 +137,10 @@ export function createCommandHandlers(
   });
 
   const play = (next: boolean): CommandHandler => ({
+    async autocomplete({ option, userId }) {
+      const typed = option.value.trim();
+      return queryChoices(typed, await completions.complete(typed, userId));
+    },
     defer: true,
     async execute({ channelId, guildId, option, userId, voiceChannelId }) {
       const query = option('query');
@@ -226,6 +251,23 @@ export function createCommandHandlers(
     stop: control({ kind: 'stop' }),
     unpause: control({ kind: 'resume' }),
   };
+}
+
+/**
+ * The text as typed first, so sending it unchanged stays one key away, then
+ * the completions. Text too long for a choice is left out rather than cut.
+ */
+export function queryChoices(typed: string, completions: readonly string[]): AutocompleteChoice[] {
+  const seen = new Set<string>();
+  const choices: AutocompleteChoice[] = [];
+  for (const value of [typed, ...completions]) {
+    const key = value.toLowerCase();
+    if (value.length === 0 || value.length > MAX_CHOICE_LENGTH || seen.has(key)) continue;
+    seen.add(key);
+    choices.push({ name: value, value });
+    if (choices.length === MAX_CHOICES) break;
+  }
+  return choices;
 }
 
 export function queueReply(

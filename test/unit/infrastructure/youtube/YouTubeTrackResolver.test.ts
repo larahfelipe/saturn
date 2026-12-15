@@ -491,6 +491,52 @@ describe(YouTubeTrackResolver, () => {
     });
   });
 
+  describe('complete', () => {
+    it("asks YouTube's search box for the trimmed text", async () => {
+      client.getSuggestionsImpl = () => Promise.resolve(['never gonna give you up']);
+      const signal = new AbortController().signal;
+
+      await expect(resolver.complete('  never gonna ', signal)).resolves.toEqual([
+        'never gonna give you up',
+      ]);
+      expect(client.suggestionCalls).toEqual([{ options: { signal }, query: 'never gonna' }]);
+    });
+
+    it.each([
+      '',
+      ' '.repeat(3),
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'youtu.be/dQw4w9WgXcQ',
+    ])('completes nothing for %j without a request', async (query) => {
+      await expect(resolver.complete(query, new AbortController().signal)).resolves.toEqual([]);
+      expect(client.suggestionCalls).toHaveLength(0);
+    });
+
+    it('maps a failed request like a failed lookup', async () => {
+      const cause = new YtdlError(YtdlErrorCode.REQUEST_FAILED, 'upstream');
+      client.getSuggestionsImpl = () => Promise.reject(cause);
+
+      await expect(resolver.complete('queen', new AbortController().signal)).rejects.toMatchObject({
+        cause,
+        name: 'TrackResolutionError',
+        reason: YtdlErrorCode.REQUEST_FAILED,
+      });
+    });
+
+    it('reports a cancelled request as timed out', async () => {
+      const controller = new AbortController();
+      client.getSuggestionsImpl = () => {
+        controller.abort();
+        return Promise.reject(new Error('aborted by client'));
+      };
+
+      await expect(resolver.complete('queen', controller.signal)).rejects.toMatchObject({
+        name: 'TrackResolutionError',
+        reason: 'timed out',
+      });
+    });
+  });
+
   describe('suggest', () => {
     const track = makeTrack({ id: 'dQw4w9WgXcQ' });
 

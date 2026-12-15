@@ -1,5 +1,6 @@
 import { escapeMarkdown, MessageFlags } from 'discord.js';
 import type {
+  AutocompleteInteraction,
   ButtonInteraction,
   ChatInputCommandInteraction,
   Interaction,
@@ -39,7 +40,7 @@ import type { Logger } from '../../application/ports/Logger.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import { controlMessage, queueReply, runControl, withdrawRequest } from './commands.ts';
-import type { Control, Reply } from './commands.ts';
+import type { AutocompleteChoice, Control, Reply } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -110,7 +111,8 @@ export class InteractionHandler {
 
   async handle(interaction: Interaction): Promise<void> {
     try {
-      if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
+      if (interaction.isAutocomplete()) await this.#handleAutocomplete(interaction);
+      else if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
       else if (interaction.isButton()) await this.#handleButton(interaction);
       else if (interaction.isStringSelectMenu()) await this.#handleSelect(interaction);
     } catch (error) {
@@ -178,6 +180,34 @@ export class InteractionHandler {
       await interaction.followUp({ ...message, ...flags });
     } catch (error) {
       logger.error({ err: error }, 'failed to respond to interaction');
+    }
+  }
+
+  /** Offers no choices when the command has none, or fails to find any. */
+  async #handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const logger = this.#logger.child({
+      command: interaction.commandName,
+      guildId: interaction.guildId,
+      interactionId: interaction.id,
+    });
+    const command = this.#commands.get(interaction.commandName);
+    let choices: readonly AutocompleteChoice[] = [];
+    if (command?.autocomplete !== undefined && interaction.inCachedGuild()) {
+      const { name, value } = interaction.options.getFocused(true);
+      try {
+        choices = await command.autocomplete({
+          guildId: interaction.guildId,
+          option: { name, value },
+          userId: interaction.user.id,
+        });
+      } catch (error) {
+        logger.error({ err: error }, 'autocomplete failed');
+      }
+    }
+    try {
+      await interaction.respond(choices);
+    } catch (error) {
+      logger.warn({ err: error }, 'failed to respond to autocomplete');
     }
   }
 

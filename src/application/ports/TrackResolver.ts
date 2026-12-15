@@ -13,6 +13,11 @@ export interface AudioSource {
   readonly opus?: boolean;
 }
 
+export interface QueryCompleter {
+  /** What a member may be searching for, having typed `query`, best first. */
+  complete(query: string, signal: AbortSignal): Promise<readonly string[]>;
+}
+
 export interface ResolvedTrack {
   /** Other playable videos a search found, best first; none for a link. */
   readonly alternatives?: readonly TrackAlternative[];

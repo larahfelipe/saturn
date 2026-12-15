@@ -13,6 +13,7 @@ import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry
 import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import {
   createCommandHandlers,
+  queryChoices,
   runControl,
   withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
@@ -31,6 +32,10 @@ import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions
 const GUILD_ID = '123456789012345678';
 const TEXT_CHANNEL_ID = '400000000000000001';
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
+const COMPLETIONS = {
+  complete: (query: string): Promise<readonly string[]> =>
+    Promise.resolve([`${query} lyrics`, query.toUpperCase(), `${query} live`]),
+};
 const ALTERNATIVES = [
   { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
   { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
@@ -44,6 +49,10 @@ interface ContextOverrides extends Partial<CommandContext> {
 function anyRequestId(action: 'swap' | 'undo'): string {
   const pattern = new RegExp(String.raw`^request:${action}:${GUILD_ID}:[\da-f-]{36}$`);
   return expect.stringMatching(pattern) as string;
+}
+
+function choice(value: string): { name: string; value: string } {
+  return { name: value, value };
 }
 
 function contents(reply: Reply): string {
@@ -95,6 +104,7 @@ describe('command handlers', () => {
     handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
+      completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => 37,
       playback,
@@ -240,6 +250,20 @@ describe('command handlers', () => {
       await expect(handlers.play.execute(context({ voiceChannelId: undefined }))).rejects.toThrow(
         NotInVoiceChannelError,
       );
+    });
+
+    it('completes the trimmed query as it is typed', async () => {
+      const choices = await handlers.play.autocomplete?.({
+        guildId: GUILD_ID,
+        option: { name: 'query', value: ' daft punk ' },
+        userId: '42',
+      });
+
+      expect(choices?.map(({ value }) => value)).toEqual([
+        'daft punk',
+        'daft punk lyrics',
+        'daft punk live',
+      ]);
     });
   });
 
@@ -576,6 +600,31 @@ describe('command handlers', () => {
   });
 });
 
+describe(queryChoices, () => {
+  it('offers the text as typed first, then each completion once, whatever its case', () => {
+    expect(queryChoices('Queen', ['queen', 'queen bohemian rhapsody', 'QUEEN'])).toEqual([
+      choice('Queen'),
+      choice('queen bohemian rhapsody'),
+    ]);
+  });
+
+  it('offers only completions for blank text', () => {
+    expect(queryChoices('', ['a', 'b'])).toEqual([choice('a'), choice('b')]);
+  });
+
+  it('leaves out text too long for a choice instead of cutting it', () => {
+    const long = 'x'.repeat(101);
+
+    expect(queryChoices(long, ['y'.repeat(100), long])).toEqual([choice('y'.repeat(100))]);
+  });
+
+  it('offers at most 25 choices', () => {
+    const completions = Array.from({ length: 30 }, (_, index) => `song ${index}`);
+
+    expect(queryChoices('song', completions)).toHaveLength(25);
+  });
+});
+
 describe(runControl, () => {
   const member = { guildId: GUILD_ID, userId: '77', voiceChannelId: 'voice-1' };
   let cards: PlayerCardPresenter;
@@ -603,6 +652,7 @@ describe(runControl, () => {
     const handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
+      completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => 37,
       playback,

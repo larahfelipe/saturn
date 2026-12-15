@@ -2,6 +2,7 @@ import type { Ytdl } from '@distube/ytdl-core';
 
 import { PlaybackService } from './application/music/PlaybackService.ts';
 import { PlayerRegistry } from './application/music/PlayerRegistry.ts';
+import { SearchCompletions } from './application/music/SearchCompletions.ts';
 import { ConfigurationError, loadConfig } from './config/environment.ts';
 import type { Config } from './config/environment.ts';
 import { prepareAudioResources } from './infrastructure/audio/DiscordAudioSession.ts';
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
     createCommandHandlers({
       bot,
       cards,
+      completions: new SearchCompletions({ completer: tracks, logger }),
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => discord.heartbeatLatency,
       playback,

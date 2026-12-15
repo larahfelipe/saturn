@@ -243,6 +243,15 @@ structurally:
   sending a new one, and render the queue as it is at the press, so a page
   never shows songs that have gone. Anyone can turn them, as anyone can read
   the queue.
+- **Completions as the member types, bounded.** `/play` and `/playnext`
+  complete the query with YouTube's search box suggestions, the requests a
+  browser sends on each key, without the account cookie. The text as typed is
+  always the first choice, so sending it unchanged stays one key away. A
+  completion cache (1,000 texts for 10 minutes) and a per-member limit of 20
+  requests in 10 s keep a member typing fast, or many members, from sending a
+  request per key, and a 2 s deadline answers within Discord's 3 s. When the
+  limit or the deadline is hit, the member gets no completions rather than an
+  error, and the command works as before.
 - **The estimate is rough and fixed.** It is rounded to minutes and not
   updated, and it is left out when it cannot hold: behind a live stream, while
   paused, or while the current song loops.

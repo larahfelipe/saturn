@@ -23,6 +23,7 @@ import {
 } from '../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
+import { SearchCompletions } from '../../../../src/application/music/SearchCompletions.ts';
 import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
@@ -42,6 +43,7 @@ import {
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 import {
+  FakeAutocompleteInteraction,
   FakeButtonInteraction,
   FakeCardChannel,
   FakeCardMessage,
@@ -143,6 +145,7 @@ describe(InteractionHandler, () => {
       ...createCommandHandlers({
         bot: () => BOT,
         cards,
+        completions: new SearchCompletions({ completer: resolver, logger }),
         definitions: COMMAND_DEFINITIONS,
         heartbeatLatency: () => 37,
         playback,
@@ -577,6 +580,90 @@ describe(InteractionHandler, () => {
         'command failed',
         'failed to respond to interaction',
       ]);
+    });
+  });
+
+  describe('autocomplete', () => {
+    it.each(['play', 'playnext'])(
+      'offers the text as typed, then YouTube completions, for /%s',
+      async (command) => {
+        resolver.completions = ['never gonna give you up', 'NEVER GONNA', 'rick roll'];
+        const interaction = new FakeAutocompleteInteraction(command, {
+          name: 'query',
+          value: ' Never Gonna ',
+        });
+
+        await handler.handle(interaction.asInteraction());
+
+        expect(interaction.responses).toEqual([
+          [
+            { name: 'Never Gonna', value: 'Never Gonna' },
+            { name: 'never gonna give you up', value: 'never gonna give you up' },
+            { name: 'rick roll', value: 'rick roll' },
+          ],
+        ]);
+        expect(resolver.completed).toEqual(['never gonna']);
+        expect(recorded).toEqual([]);
+      },
+    );
+
+    it('offers no choices for a command without suggestions', async () => {
+      const interaction = new FakeAutocompleteInteraction('loop', { name: 'mode', value: 'tr' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+    });
+
+    it('offers no choices outside a server', async () => {
+      const interaction = new FakeAutocompleteInteraction(
+        'play',
+        { name: 'query', value: 'queen' },
+        { cached: false, guildId: null },
+      );
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+      expect(resolver.completed).toEqual([]);
+    });
+
+    it('offers no choices when finding them fails', async () => {
+      const cause = new Error('boom');
+      handler = new InteractionHandler({
+        bot: () => BOT,
+        cards,
+        commands: new CommandRegistry(COMMAND_DEFINITIONS, {
+          ...handlers,
+          play: { ...handlers.play, autocomplete: () => Promise.reject(cause) },
+        }),
+        logger,
+        metrics: { recordCommand: () => undefined },
+        playback: new PlaybackService(registry, resolver),
+      });
+      const interaction = new FakeAutocompleteInteraction('play', { name: 'query', value: 'q' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+      expect(logger.contextOf('error', 'autocomplete failed')).toEqual({
+        command: 'play',
+        err: cause,
+        guildId: GUILD_ID,
+        interactionId: interaction.id,
+      });
+    });
+
+    it('logs instead of rejecting when Discord refuses the choices', async () => {
+      const interaction = new FakeAutocompleteInteraction('play', { name: 'query', value: 'q' });
+      interaction.failResponsesWith = new Error('Unknown interaction');
+
+      await expect(handler.handle(interaction.asInteraction())).resolves.toBeUndefined();
+
+      expect(logger.at('warn').map(({ message }) => message)).toEqual([
+        'failed to respond to autocomplete',
+      ]);
+      expect(logger.at('error')).toEqual([]);
     });
   });
 

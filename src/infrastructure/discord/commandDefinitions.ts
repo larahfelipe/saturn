@@ -75,7 +75,8 @@ const queryOption: Configure = (builder) =>
       .setName('query')
       .setDescription('A YouTube video link, or what to search for')
       .setRequired(true)
-      .setMaxLength(MAX_QUERY_LENGTH),
+      .setMaxLength(MAX_QUERY_LENGTH)
+      .setAutocomplete(true),
   );
 
 export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [

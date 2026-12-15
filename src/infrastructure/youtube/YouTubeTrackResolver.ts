@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream';
 import { parseVideoId, SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
 import type {
   Author,
+  DiscoveryOptions,
   DownloadOptions,
   LookupOptions,
   RelatedOptions,
@@ -21,6 +22,7 @@ import {
   TrackUnavailableError,
 } from '../../application/errors.ts';
 import type {
+  QueryCompleter,
   ResolvedTrack,
   TrackAlternative,
   TrackRequest,
@@ -35,6 +37,7 @@ export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
   getInfo(video: string, options?: LookupOptions): Promise<VideoInfo>;
   getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]>;
+  getSuggestions(query: string, options?: DiscoveryOptions): Promise<readonly string[]>;
   search(
     query: string,
     options: SearchOptions & { readonly type: typeof SearchType.Video },
@@ -78,13 +81,28 @@ const UNAVAILABLE_CODES: ReadonlySet<YtdlErrorCode> = new Set([
   YtdlErrorCode.REGION_BLOCKED,
 ]);
 
-export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
+export class YouTubeTrackResolver implements QueryCompleter, TrackResolver, TrackSuggester {
   readonly #client: YouTubeClient;
   readonly #timeoutMs: number;
 
   constructor(client: YouTubeClient, options: YouTubeTrackResolverOptions = {}) {
     this.#client = client;
     this.#timeoutMs = options.timeoutMs ?? RESOLVE_TIMEOUT_MS;
+  }
+
+  /**
+   * YouTube's completions for search terms; none for a link. Sent without the
+   * account cookie, like a signed-out search box.
+   */
+  async complete(query: string, signal: AbortSignal): Promise<readonly string[]> {
+    const text = query.trim();
+    if (text.length === 0 || URL_PATTERN.test(text)) return [];
+    try {
+      return await this.#client.getSuggestions(text, { signal });
+    } catch (error) {
+      if (signal.aborted) throw new TrackResolutionError('timed out', { cause: error });
+      throw toResolutionError(error);
+    }
   }
 
   /**
