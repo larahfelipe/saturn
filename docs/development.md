@@ -65,8 +65,11 @@ test/
   `manual = true` to settle calls yourself and reproduce interleavings.
   `flush()` lets pending continuations run, and `flushTimers()` the
   zero-delay timers scheduled so far.
-- `test/fixtures/ffmpeg/*.ts` are executable stand-ins for FFmpeg, passed as
-  `ffmpegPath`, so process handling is tested without FFmpeg installed.
+- `test/fixtures/ffmpeg/*.sh` are executable POSIX shell stand-ins for FFmpeg,
+  passed as `ffmpegPath`, so process handling is tested without FFmpeg
+  installed. They are shell scripts because they start in about a millisecond,
+  while a Node.js stand-in could take most of a second under load and run into
+  the tests' start deadlines.
 - Tests must not reach external services: no Internet access and no real
   Discord application. Local sockets and child processes are fine.
 

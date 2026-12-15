@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 export type FakeFfmpeg = 'failing' | 'no-opus' | 'passthrough' | 'stalled';
 
 export function fakeFfmpeg(name: FakeFfmpeg): string {
-  return fileURLToPath(new URL(`ffmpeg/${name}.ts`, import.meta.url));
+  return fileURLToPath(new URL(`ffmpeg/${name}.sh`, import.meta.url));
 }
 
 export const FRAME_MS = 20;
