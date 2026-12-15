@@ -91,6 +91,8 @@ describe(PlayerCardPresenter, () => {
   function start(id: string, requestedBy = USER, chapters: readonly TrackChapter[] = []): Track {
     const track = makeTrack({ chapters, id, requestedBy, title: `Song ${id}` });
     playback.current = {
+      autoplay: false,
+      autoplayed: false,
       channelId: 'voice-1',
       elapsedMs: 0,
       hasPrevious: false,

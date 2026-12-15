@@ -50,7 +50,12 @@ describe(PlaybackService, () => {
   beforeEach(() => {
     resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
-    registry = new PlayerRegistry({ logger: new RecordingLogger(), resolver, voice });
+    registry = new PlayerRegistry({
+      logger: new RecordingLogger(),
+      resolver,
+      suggester: resolver,
+      voice,
+    });
     service = new PlaybackService(registry, resolver);
   });
 
@@ -112,6 +117,26 @@ describe(PlaybackService, () => {
         RateLimitedError,
       );
       expect(resolver.suggested).toHaveLength(1);
+    });
+
+    it('counts turning autoplay on as a request, but not turning it off', async () => {
+      await service.play(command('guild-1'));
+      await flush();
+      expect(() => service.autoplay('guild-1', 'voice-other', true, 'user')).toThrow(
+        NotListeningError,
+      );
+      expect(service.autoplay('guild-1', 'voice-guild-1', false, 'user')).toBe(true);
+      expect(service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toBe(true);
+
+      expect(() => service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toThrow(
+        RateLimitedError,
+      );
+      expect(service.autoplay('guild-1', 'voice-guild-1', false, 'user')).toBe(true);
+      expect(service.nowPlaying('guild-1')?.autoplay).toBe(false);
+    });
+
+    it('does not count autoplay while nothing plays', () => {
+      expect(service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toBe(false);
     });
 
     it('does not count requests from outside a voice channel', async () => {

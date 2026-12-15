@@ -163,6 +163,9 @@ Messages worth alerting or searching on:
 | `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |
 | `track resolved`                                    | info         | YouTube lookup finished after `lookupMs`                           |
 | `playlist resolved`                                 | info         | Playlist listed after `lookupMs`, with `tracks` and `truncated`    |
+| `autoplay picked`                                   | info         | Autoplay queued `trackId` after `seedId` in `lookupMs`             |
+| `autoplay found nothing`                            | info         | The radio had no new song; playback ends after this one            |
+| `autoplay failed`                                   | warn         | The radio or the pick's lookup failed; playback ends after it      |
 | `voice channel joined`                              | info         | Voice became ready after `joinMs`                                  |
 | `audio started`                                     | info         | First audio of a track played `startMs` after `play`; `preloaded`  |
 | `track preload failed`                              | warn         | The next track's early stream failed; it is opened again on start  |

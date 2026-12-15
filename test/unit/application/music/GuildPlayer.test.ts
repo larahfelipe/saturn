@@ -24,6 +24,7 @@ import {
   PRELOAD_LEAD_MS,
 } from '../../../../src/application/music/GuildPlayer.ts';
 import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
+import type { TrackAlternative } from '../../../../src/application/ports/TrackResolver.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,
@@ -37,6 +38,10 @@ import {
 const PRELOAD_DUE_MS = 213_000 - PRELOAD_LEAD_MS;
 
 const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+
+function alternative(id: string): TrackAlternative {
+  return { artist: undefined, durationMs: 200_000, title: `Like ${id}`, url: trackUrl(id) };
+}
 
 function playlistRequest(next = false): PlayRequest {
   return { next, query: PLAYLIST_URL, requestedBy: 'user', voiceChannelId: 'voice-1' };
@@ -58,7 +63,14 @@ describe(GuildPlayer, () => {
     voice = new FakeVoiceConnector();
     logger = new RecordingLogger();
     onIdle = vi.fn<() => void>();
-    player = new GuildPlayer({ guildId: 'guild-1', logger, onIdle, resolver, voice });
+    player = new GuildPlayer({
+      guildId: 'guild-1',
+      logger,
+      onIdle,
+      resolver,
+      suggester: resolver,
+      voice,
+    });
   });
 
   function session() {
@@ -119,6 +131,10 @@ describe(GuildPlayer, () => {
       userId,
       voiceChannelId: 'voice-1',
     });
+  }
+
+  function suggest(...ids: string[]): void {
+    resolver.suggestions = ids.map((id) => alternative(id));
   }
 
   async function finish(): Promise<void> {
@@ -338,6 +354,7 @@ describe(GuildPlayer, () => {
         maxQueueLength: 2,
         onIdle,
         resolver,
+        suggester: resolver,
         voice,
       });
     });
@@ -1042,7 +1059,15 @@ describe(GuildPlayer, () => {
   describe('seek', () => {
     it('plays the current track again from the position, as the same play', async () => {
       const observer = new RecordingObserver();
-      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, onIdle, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        observer,
+        onIdle,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
       await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
       observer.events.length = 0;
 
@@ -1973,6 +1998,290 @@ describe(GuildPlayer, () => {
     });
   });
 
+  describe('autoplay', () => {
+    it('cannot be turned on while nothing plays', () => {
+      expect(player.setAutoplay(true, 'fan')).toBe(false);
+    });
+
+    it('leaves once the queue ends while it is off', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+      await finish();
+
+      expect(resolver.suggested).toEqual([]);
+      expect(player.state.status).toBe('idle');
+      expect(onIdle).toHaveBeenCalledOnce();
+    });
+
+    it('plays a song like the last one once the queue ends, for who turned it on', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+
+      expect(player.setAutoplay(true, 'fan')).toBe(true);
+      expect(player.nowPlaying).toMatchObject({ autoplay: true, autoplayed: false });
+
+      await finish();
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa']);
+      expect(playingId()).toBe('sssssssssss');
+      expect(player.nowPlaying).toMatchObject({
+        autoplay: true,
+        autoplayed: true,
+        track: { requestedBy: 'fan' },
+      });
+      expect(voice.calls).toHaveLength(1);
+      expect(session().destroyed).toBe(false);
+      expect(logger.contextOf('info', 'autoplay picked')).toMatchObject({
+        seedId: 'aaaaaaaaaaa',
+        trackId: 'sssssssssss',
+      });
+    });
+
+    it('keeps going with a song like each one it played', async () => {
+      suggest('sssssssssss', 'ttttttttttt');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+
+      await finish();
+      await finish();
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa', 'sssssssssss']);
+      expect(playingId()).toBe('ttttttttttt');
+    });
+
+    it('passes over live streams and songs that played or are playing', async () => {
+      resolver.suggestions = [
+        alternative('aaaaaaaaaaa'),
+        alternative('bbbbbbbbbbb'),
+        { ...alternative('lllllllllll'), durationMs: 0 },
+        alternative('sssssssssss'),
+      ];
+      await playAll('bbbbbbbbbbb', 'aaaaaaaaaaa');
+      await finish();
+      player.setAutoplay(true, 'fan');
+
+      await finish();
+      expect(playingId()).toBe('sssssssssss');
+    });
+
+    it('ends playback when YouTube suggests nothing new', async () => {
+      suggest('aaaaaaaaaaa');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+
+      await finish();
+      expect(player.state.status).toBe('idle');
+      expect(session().destroyCount).toBe(1);
+      expect(onIdle).toHaveBeenCalledOnce();
+      expect(logger.contextOf('info', 'autoplay found nothing')).toMatchObject({
+        suggestions: 1,
+        trackId: 'aaaaaaaaaaa',
+      });
+    });
+
+    it('ends playback when the suggestions fail, asking once', async () => {
+      resolver.suggestFailWith = new Error('radio unavailable');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+
+      await finish();
+      expect(resolver.suggested).toHaveLength(1);
+      expect(player.state.status).toBe('idle');
+      expect(logger.contextOf('warn', 'autoplay failed')).toMatchObject({
+        trackId: 'aaaaaaaaaaa',
+      });
+    });
+
+    it('ends playback when its pick cannot be looked up', async () => {
+      suggest('sssssssssss');
+      resolver.unavailable = new Set(['sssssssssss']);
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+
+      await finish();
+      expect(player.state.status).toBe('idle');
+      expect(logger.contextOf('warn', 'autoplay failed')).toBeDefined();
+    });
+
+    it('ends playback when its pick fails to play, without picking again', async () => {
+      suggest('sssssssssss', 'ttttttttttt');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      await finish();
+
+      session().current?.fail(new Error('stream failed'));
+      await flush();
+      expect(resolver.suggested).toHaveLength(1);
+      expect(player.state.status).toBe('idle');
+    });
+
+    it('waits in the channel for its pick after a skip', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      resolver.manual = true;
+
+      player.skip();
+      await flush();
+      expect(player.state.status).toBe('waiting');
+      expect(player.isIdle).toBe(false);
+      expect(session().destroyed).toBe(false);
+
+      const call = resolver.calls[1];
+      call?.deferred.resolve(call.result);
+      await flush();
+      expect(playingId()).toBe('sssssssssss');
+    });
+
+    it('picks once a request it waited for failed', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      resolver.manual = true;
+      const failing = player.play(request('bbbbbbbbbbb'));
+      await flush();
+      await finish();
+      expect(resolver.suggested).toEqual([]);
+
+      resolver.calls[1]?.deferred.reject(new TrackUnavailableError('NOT_FOUND'));
+      await expect(failing).rejects.toThrow(TrackUnavailableError);
+      await flush();
+      const pick = resolver.calls[2];
+      expect(pick?.request.query).toBe(trackUrl('sssssssssss'));
+      pick?.deferred.resolve(pick.result);
+      await flush();
+      expect(playingId()).toBe('sssssssssss');
+    });
+
+    it('stops looking when playback stops', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      resolver.manual = true;
+      player.skip();
+      await flush();
+
+      expect(player.stop()).toBe(true);
+      await flush();
+      expect(resolver.calls[1]?.signal.aborted).toBe(true);
+      expect(player.state.status).toBe('idle');
+      expect(onIdle).toHaveBeenCalledOnce();
+      expect(logger.contextOf('warn', 'autoplay failed')).toBeUndefined();
+    });
+
+    it('is off again once playback ends', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      player.stop();
+
+      await playAll('bbbbbbbbbbb');
+      expect(player.nowPlaying?.autoplay).toBe(false);
+    });
+
+    describe('near the end of a song', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('queues its pick ahead and preloads it', async () => {
+        const observer = new RecordingObserver();
+        player = new GuildPlayer({
+          guildId: 'guild-1',
+          logger,
+          observer,
+          resolver,
+          suggester: resolver,
+          voice,
+        });
+        suggest('sssssssssss');
+        await playAll('aaaaaaaaaaa');
+        player.setAutoplay(true, 'fan');
+        expect(resolver.suggested).toEqual([]);
+
+        reachPreloadWindow();
+        await flush();
+        expect(upcomingIds()).toEqual(['sssssssssss']);
+        expect(session().preloaded).toBe(sourceOf(1));
+        expect(observer.events.at(-1)).toBe('changed');
+
+        await finish();
+        expect(playingId()).toBe('sssssssssss');
+        expect(resolver.suggested).toHaveLength(1);
+      });
+
+      it('picks at once when turned on in the last seconds', async () => {
+        suggest('sssssssssss');
+        await playAll('aaaaaaaaaaa');
+        reachPreloadWindow();
+
+        player.setAutoplay(true, 'fan');
+        await flush();
+        expect(upcomingIds()).toEqual(['sssssssssss']);
+      });
+
+      it('gives its pick up to a song a member queues, then picks after that song', async () => {
+        suggest('sssssssssss', 'ttttttttttt');
+        await playAll('aaaaaaaaaaa');
+        player.setAutoplay(true, 'fan');
+        reachPreloadWindow();
+        await flush();
+
+        await player.play(request('bbbbbbbbbbb'));
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+        expect(session().preloaded).toBe(sourceOf(2));
+
+        await finish();
+        await finish();
+        expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        expect(playingId()).toBe('sssssssssss');
+      });
+
+      it('takes its pick out of the queue when turned off', async () => {
+        suggest('sssssssssss');
+        await playAll('aaaaaaaaaaa');
+        player.setAutoplay(true, 'fan');
+        reachPreloadWindow();
+        await flush();
+
+        expect(player.setAutoplay(false, 'other')).toBe(true);
+        expect(upcomingIds()).toEqual([]);
+        expect(session().preloaded).toBeUndefined();
+        expect(player.nowPlaying?.autoplay).toBe(false);
+
+        await finish();
+        expect(player.state.status).toBe('idle');
+      });
+
+      it('does not pick again for a song whose pick a member removed', async () => {
+        suggest('sssssssssss', 'ttttttttttt');
+        await playAll('aaaaaaaaaaa');
+        player.setAutoplay(true, 'fan');
+        reachPreloadWindow();
+        await flush();
+
+        player.remove(1);
+        await flush();
+        await finish();
+        expect(resolver.suggested).toHaveLength(1);
+        expect(player.state.status).toBe('idle');
+      });
+
+      it('does not pick while the queue loops', async () => {
+        suggest('sssssssssss');
+        await playAll('aaaaaaaaaaa');
+        player.setLoop('queue');
+        player.setAutoplay(true, 'fan');
+        reachPreloadWindow();
+        await flush();
+
+        expect(resolver.suggested).toEqual([]);
+        expect(session().preloaded).toBe(sourceOf(0));
+      });
+    });
+  });
+
   describe('playlists', () => {
     it('queues its videos and plays the first, looking up only that one', async () => {
       const result = await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
@@ -2004,6 +2313,7 @@ describe(GuildPlayer, () => {
         logger,
         requestIds: () => `request-${++next}`,
         resolver,
+        suggester: resolver,
         voice,
       });
       await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
@@ -2032,7 +2342,14 @@ describe(GuildPlayer, () => {
 
     it('shows the listed video until its lookup completes', async () => {
       const observer = new RecordingObserver();
-      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        observer,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
       resolver.manual = true;
       await playPlaylist(['aaaaaaaaaaa']);
 
@@ -2115,7 +2432,14 @@ describe(GuildPlayer, () => {
     });
 
     it('queues as many videos as the queue has room for', async () => {
-      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 3, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        maxQueueLength: 3,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
       await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
 
       const result = await playPlaylist(['ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee']);
@@ -2126,7 +2450,14 @@ describe(GuildPlayer, () => {
     });
 
     it('keeps room for the requests still resolving', async () => {
-      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 3, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        maxQueueLength: 3,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
       await playAll('aaaaaaaaaaa');
       resolver.playlist = { ids: ['ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee'] };
       const playlist = player.play(playlistRequest());
@@ -2140,7 +2471,14 @@ describe(GuildPlayer, () => {
     });
 
     it('reports a playlist longer than it lists as incomplete', async () => {
-      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 2, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        maxQueueLength: 2,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
 
       const result = await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
 
@@ -2249,7 +2587,15 @@ describe(GuildPlayer, () => {
 
     beforeEach(() => {
       observer = new RecordingObserver();
-      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, onIdle, resolver, voice });
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        observer,
+        onIdle,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
     });
 
     it('reports each track start, queue change and the end of the queue in order', async () => {

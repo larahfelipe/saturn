@@ -70,6 +70,7 @@ async function main(): Promise<void> {
     logger,
     observer: cards,
     resolver: tracks,
+    suggester: tracks,
     voice: new VoiceConnectionManager({
       channels: (target) => discord.voiceChannel(target),
       ffmpegPath: config.ffmpegPath,

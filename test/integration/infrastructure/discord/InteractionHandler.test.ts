@@ -142,7 +142,13 @@ describe(InteractionHandler, () => {
       },
       updateDelayMs: 0,
     });
-    registry = new PlayerRegistry({ logger, observer: cards, resolver, voice });
+    registry = new PlayerRegistry({
+      logger,
+      observer: cards,
+      resolver,
+      suggester: resolver,
+      voice,
+    });
     const playback = new PlaybackService(registry, resolver);
     recorded = [];
     handlers = {
@@ -863,6 +869,7 @@ describe(InteractionHandler, () => {
     it.each([
       ['pause', ['Resume', `paused by <@${USER_ID}>`]],
       ['loop', ['Loop: Queue', `<@${USER_ID}> set the loop to queue`]],
+      ['autoplay', ['Autoplay: On', `<@${USER_ID}> turned autoplay on`]],
       ['shuffle', [`shuffled by <@${USER_ID}>`]],
     ])('updates the card in place for %s', async (action, shown) => {
       const interaction = press(action);
@@ -895,6 +902,16 @@ describe(InteractionHandler, () => {
 
       await handler.handle(press('loop').asInteraction());
       expect(registry.get(GUILD_ID)?.nowPlaying?.loop).toBe('off');
+    });
+
+    it('turns autoplay on and off from the card', async () => {
+      await handler.handle(press('autoplay').asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.autoplay).toBe(true);
+
+      const interaction = press('autoplay');
+      await handler.handle(interaction.asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.autoplay).toBe(false);
+      expect(optionsOf(interaction.responses[0])).toContain('Autoplay: Off');
     });
 
     it('acknowledges a skip and replaces the card with the next track', async () => {
@@ -1012,9 +1029,9 @@ describe(InteractionHandler, () => {
       ]);
     });
 
-    it('refuses a loop when nothing plays', async () => {
+    it.each(['loop', 'autoplay'])('refuses %s when nothing plays', async (action) => {
       const idleGuildId = '111111111111111111';
-      const interaction = new FakeButtonInteraction(`player:loop:${idleGuildId}`, {
+      const interaction = new FakeButtonInteraction(`player:${action}:${idleGuildId}`, {
         guildId: idleGuildId,
       });
 

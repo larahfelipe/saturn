@@ -234,6 +234,20 @@ structurally:
   play rate limit, as it sends a request to YouTube. The list is private, so
   each member gets their own and picking from it queues the song as theirs.
   Songs already playing or queued are left out.
+- **Autoplay picks ahead, once per song.** The pick is chosen and looked up as
+  the current song enters its last 15 s, so it is preloaded like any next song
+  and starts without a gap; after a skip the bot waits a second or two for it
+  instead. One pick per song bounds YouTube requests to one radio and one
+  lookup per song played, and a failure ends playback instead of retrying in
+  a loop. It never picks a live stream, which would never end, nor a song from
+  the last 20, so a radio cannot bounce between two songs. Turning it on
+  counts against the play rate limit, so toggling it cannot flood YouTube.
+- **Members come before autoplay.** Any song a member queues takes the pick
+  out of the queue, instead of playing after it, and autoplay picks again
+  after the member's songs. The pick is queued as a request of the member who
+  turned autoplay on, so the card can credit them; it has no Undo, like a
+  playlist's songs. Autoplay is off when a session starts and is not
+  remembered, since Saturn keeps no state between sessions.
 - **Button presses answer with the card.** A press on the live card updates it
   in the interaction response, so the member sees the change at once and no
   separate reply is sent; only failures reply, privately. Presses on older

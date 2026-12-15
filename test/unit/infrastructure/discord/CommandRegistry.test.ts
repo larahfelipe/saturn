@@ -12,6 +12,7 @@ import type { CommandHandler } from '../../../../src/infrastructure/discord/comm
 function handlers(): Record<CommandName, CommandHandler> {
   const reply = (content: string): CommandHandler => ({ execute: () => ({ content }) });
   return {
+    autoplay: reply('autoplay'),
     clear: reply('clear'),
     health: reply('health'),
     help: reply('help'),
@@ -56,6 +57,7 @@ describe('command definitions', () => {
       ['move', 'Move a song to another queue position'],
       ['shuffle', 'Shuffle the queue'],
       ['loop', 'Repeat the current song or the whole queue'],
+      ['autoplay', 'Keep playing songs like the last one once the queue ends'],
       ['clear', 'Remove every song from the queue, keeping the current one'],
       ['ping', 'Verify bot responsiveness'],
       ['health', 'Check bot heartbeat latency'],
@@ -89,6 +91,20 @@ describe('command definitions', () => {
         description: 'A time like 1:23, or a chapter',
         max_length: 100,
         name: 'position',
+        required: true,
+        type: ApplicationCommandOptionType.String,
+      }),
+    ]);
+  });
+
+  it('offers autoplay on and off as choices', () => {
+    expect(optionsOf('autoplay')).toEqual([
+      expect.objectContaining({
+        choices: [
+          { name: 'On', value: 'on' },
+          { name: 'Off', value: 'off' },
+        ],
+        name: 'mode',
         required: true,
         type: ApplicationCommandOptionType.String,
       }),

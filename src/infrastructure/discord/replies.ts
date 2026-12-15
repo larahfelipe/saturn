@@ -19,6 +19,10 @@ export const EMPTY_QUEUE_MESSAGE = 'The queue is empty';
 export const QUEUE_CLEARED_MESSAGE = 'Queue cleared 🧹';
 export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const QUEUE_PAGE_SIZE = 10;
+export const AUTOPLAY_MESSAGES = {
+  off: 'Autoplay disabled',
+  on: 'Autoplay enabled 📻 Songs like the last one will play once the queue ends',
+} as const;
 export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
   off: 'Loop disabled ➡️',
   queue: 'Looping the queue 🔁',

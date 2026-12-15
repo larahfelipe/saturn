@@ -674,6 +674,9 @@ function toControl(
   action: Exclude<PlayerAction, 'queue' | 'similar'>,
   current: NowPlaying | undefined,
 ): Control | undefined {
+  if (action === 'autoplay') {
+    return current === undefined ? undefined : { enabled: !current.autoplay, kind: 'autoplay' };
+  }
   if (action !== 'loop') return { kind: action };
   return current === undefined ? undefined : { kind: 'loop', mode: nextLoopMode(current.loop) };
 }

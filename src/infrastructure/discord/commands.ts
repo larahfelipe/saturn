@@ -10,6 +10,7 @@ import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
+  AUTOPLAY_MESSAGES,
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
@@ -72,6 +73,7 @@ export interface CommandHandler {
 
 /** A playback change a member can make with a command or a player card button. */
 export type Control =
+  | { readonly enabled: boolean; readonly kind: 'autoplay' }
   | { readonly kind: 'loop'; readonly mode: LoopMode }
   | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' }
   | { readonly kind: 'seek'; readonly positionMs: number };
@@ -125,6 +127,9 @@ export function chapterChoices(
 
 export function controlMessage(control: Control): string {
   switch (control.kind) {
+    case 'autoplay': {
+      return AUTOPLAY_MESSAGES[control.enabled ? 'on' : 'off'];
+    }
     case 'loop': {
       return LOOP_MESSAGES[control.mode];
     }
@@ -217,6 +222,13 @@ export function createCommandHandlers(
   });
 
   return {
+    autoplay: {
+      execute: (context) => {
+        const mode = context.option('mode');
+        if (mode !== 'on' && mode !== 'off') return missingOption('autoplay mode');
+        return control({ enabled: mode === 'on', kind: 'autoplay' }).execute(context);
+      },
+    },
     clear: {
       execute: ({ guildId, voiceChannelId }) => ({
         content:
@@ -343,6 +355,11 @@ export function runControl(
   { guildId, userId, voiceChannelId }: ControlContext,
 ): boolean {
   switch (control.kind) {
+    case 'autoplay': {
+      return cards.attribute(guildId, { ...control, userId }, () =>
+        playback.autoplay(guildId, voiceChannelId, control.enabled, userId),
+      );
+    }
     case 'loop': {
       return cards.attribute(guildId, { ...control, userId }, () =>
         playback.loop(guildId, voiceChannelId, control.mode),

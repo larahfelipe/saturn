@@ -73,6 +73,8 @@ describe('embeds', () => {
 
     expect(
       nowPlayingProgressEmbed({
+        autoplay: false,
+        autoplayed: false,
         channelId: undefined,
         elapsedMs: 50_000,
         hasPrevious: false,
@@ -101,6 +103,8 @@ describe('embeds', () => {
   ] as const)('shows a %s loop under the progress', (loop, text) => {
     const track = makeTrack({ durationMs: 200_000 });
     const current = {
+      autoplay: false,
+      autoplayed: false,
       channelId: undefined,
       elapsedMs: 50_000,
       hasPrevious: false,
@@ -195,6 +199,8 @@ describe(withdrawnEmbed, () => {
 
 describe('queue embed', () => {
   const current: NowPlaying = {
+    autoplay: false,
+    autoplayed: false,
     channelId: 'voice-1',
     elapsedMs: 61_000,
     hasPrevious: false,

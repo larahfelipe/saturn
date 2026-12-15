@@ -111,6 +111,7 @@ export class FakeAudioSession implements AudioSession {
 
   play(source: AudioSource, signal: AbortSignal, startMs = 0): Promise<void> {
     const { promise, reject, resolve } = Promise.withResolvers<undefined>();
+    this.elapsedMs = startMs;
     this.paused = false;
     const playback: Playback = {
       fail: (error) => {

@@ -174,9 +174,40 @@ and the registry drops it. If a `play` request is still in flight at that
 moment, the player keeps the session and waits for it instead, so the bot does
 not leave and rejoin the channel; it leaves once no request remains.
 
+### Autoplay
+
+```text
+/autoplay mode:on, or 📻 on the card → PlaybackService.autoplay
+       for a listener, while a song plays; turning it on counts as a play
+       request → GuildPlayer.setAutoplay(on, member)
+
+nothing would play next (queue empty, no loop) and
+  the current song is within 15 s of its end, or the queue ran out
+  (a skip, a live stream, a failed song) or the last request in flight failed
+       → TrackSuggester.suggest(song)      YouTube Music's radio for the song
+         first suggestion that is no live stream, has not played in the last
+         20 songs and is not playing or queued
+       → TrackResolver.resolve(its link)   as the member who turned autoplay on
+       ── in turn with the guild's play requests ──
+       → queued, if autoplay is still on, nothing is queued, and the song it
+         was picked after still plays or the player waits after it
+       → preloaded, or played at once when the player waits
+```
+
+The search counts as a request in flight, so a player whose queue ran out
+waits in the channel for it, and leaves if it finds nothing. Autoplay picks
+once per song: a failed search, a pick that cannot be looked up or fails to
+play, or a pick a member removes is not replaced, and playback ends after the
+song. A song a member queues, at the end or next, takes the pick out of the
+queue, and autoplay picks again after the member's songs. Autoplay stays on
+until a member turns it off or playback ends. The card shows the pick as
+`Picked by autoplay, turned on by <member>`, and `📻 Autoplay on` under what
+plays next.
+
 ### Controls
 
-Slash commands and buttons call `PlaybackService.pause/resume/skip/previous/stop` with
+Slash commands and buttons call `PlaybackService.pause/resume/skip/previous/stop`
+(and `loop`, `autoplay`, `shuffle`, `seek`) with
 the member's voice channel; members outside the bot's channel are refused.
 These are synchronous state changes, so they never wait behind a slow `play`.
 `skip` aborts the current track's signal. `stop` aborts the player's epoch,

@@ -12,6 +12,7 @@ export type CommandDefinition = RESTPostAPIChatInputApplicationCommandsJSONBody 
 };
 
 export type CommandName =
+  | 'autoplay'
   | 'clear'
   | 'health'
   | 'help'
@@ -66,6 +67,11 @@ export const MAX_QUERY_LENGTH = 300;
 
 /** Room for a chapter's title, which a member can type instead of a time. */
 const MAX_POSITION_LENGTH = 100;
+
+const AUTOPLAY_CHOICES = [
+  { name: 'On', value: 'on' },
+  { name: 'Off', value: 'off' },
+] as const;
 
 const LOOP_CHOICES: readonly { readonly name: string; readonly value: LoopMode }[] = [
   { name: 'Off', value: 'off' },
@@ -126,6 +132,15 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
         .setDescription('What to repeat')
         .setRequired(true)
         .addChoices(...LOOP_CHOICES),
+    ),
+  ),
+  define('autoplay', 'Keep playing songs like the last one once the queue ends', (builder) =>
+    builder.addStringOption((option) =>
+      option
+        .setName('mode')
+        .setDescription('Whether to keep playing')
+        .setRequired(true)
+        .addChoices(...AUTOPLAY_CHOICES),
     ),
   ),
   define('clear', 'Remove every song from the queue, keeping the current one'),

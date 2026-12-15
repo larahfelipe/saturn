@@ -22,6 +22,7 @@ import { formatDuration, formatProgress, formatSpan, markdownLink, trackLink } f
 
 /** Who last changed playback, shown on the card. */
 export type CardNote =
+  | { readonly enabled: boolean; readonly kind: 'autoplay'; readonly userId: string }
   | { readonly kind: 'loop'; readonly mode: LoopMode; readonly userId: string }
   | {
       readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'stop';
@@ -44,7 +45,16 @@ export interface EndedCardView {
 }
 
 export type PlayerAction =
-  'loop' | 'pause' | 'previous' | 'queue' | 'resume' | 'shuffle' | 'similar' | 'skip' | 'stop';
+  | 'autoplay'
+  | 'loop'
+  | 'pause'
+  | 'previous'
+  | 'queue'
+  | 'resume'
+  | 'shuffle'
+  | 'similar'
+  | 'skip'
+  | 'stop';
 
 export interface PlayerCardView {
   readonly current: NowPlaying;
@@ -62,8 +72,10 @@ export interface SessionRecap {
   readonly songs: number;
 }
 
+const AUTOPLAY_SUMMARY = '📻 Autoplay on';
 const ACCENTS = { ended: 0x80_84_8e, paused: 0xff_b3_19, playing: 0x1e_d7_60 } as const;
 const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
+  'autoplay',
   'loop',
   'pause',
   'previous',
@@ -150,11 +162,13 @@ export function playerCard(view: PlayerCardView): CardPayload {
             type: ComponentType.Section,
           } as const,
         ];
-  const requested = `Requested by <@${track.requestedBy}>`;
+  const requested = current.autoplayed
+    ? `Picked by autoplay, turned on by <@${track.requestedBy}>`
+    : `Requested by <@${track.requestedBy}>`;
   return card(paused ? ACCENTS.paused : ACCENTS.playing, [
     ...summary,
     { divider: true, spacing: SeparatorSpacingSize.Small, type: ComponentType.Separator },
-    text(queueText(view.upcoming, current.loop)),
+    text(queueText(view.upcoming, current)),
     text(`-# ${view.note === undefined ? requested : `${requested} · ${noteText(view.note)}`}`),
     row([
       button(guildId, 'previous', '⏮️', 'Previous', ButtonStyle.Secondary, !current.hasPrevious),
@@ -173,6 +187,13 @@ export function playerCard(view: PlayerCardView): CardPayload {
         current.loop === 'off' ? ButtonStyle.Secondary : ButtonStyle.Success,
       ),
       button(guildId, 'shuffle', '🔀', 'Shuffle', ButtonStyle.Secondary),
+      button(
+        guildId,
+        'autoplay',
+        '📻',
+        `Autoplay: ${current.autoplay ? 'On' : 'Off'}`,
+        current.autoplay ? ButtonStyle.Success : ButtonStyle.Secondary,
+      ),
       button(guildId, 'queue', '📜', 'Queue', ButtonStyle.Secondary),
       button(guildId, 'similar', '✨', 'Similar', ButtonStyle.Secondary),
     ]),
@@ -259,6 +280,9 @@ function isPlayerAction(value: string): value is PlayerAction {
 function noteText(note: CardNote): string {
   const user = `<@${note.userId}>`;
   switch (note.kind) {
+    case 'autoplay': {
+      return `${user} turned autoplay ${note.enabled ? 'on' : 'off'}`;
+    }
     case 'loop': {
       return `${user} set the loop to ${LOOP_NAMES[note.mode].toLowerCase()}`;
     }
@@ -290,11 +314,13 @@ function plural(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-function queueText(upcoming: readonly Track[], loop: LoopMode): string {
+function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): string {
   const [next] = upcoming;
   const loopSummary = LOOP_SUMMARIES[loop];
   if (next === undefined) {
-    const empty = 'Nothing queued · add songs with `/play`';
+    const empty = autoplay
+      ? 'Nothing queued · 📻 autoplay picks the next song'
+      : 'Nothing queued · add songs with `/play`';
     return loopSummary === undefined ? empty : `${empty}\n-# ${loopSummary}`;
   }
   const artist = next.artist === undefined ? '' : `, ${escapeMarkdown(next.artist.name)}`;
@@ -303,6 +329,7 @@ function queueText(upcoming: readonly Track[], loop: LoopMode): string {
     ...(upcoming.length > 1 ? [plural(upcoming.length - 1, 'more song')] : []),
     `${formatDuration(totalMs)} queued`,
     ...(loopSummary === undefined ? [] : [loopSummary]),
+    ...(autoplay ? [AUTOPLAY_SUMMARY] : []),
   ].join(' · ');
   return `**Up next** · ${trackLink(next)}${artist} · ${duration(next)}\n-# ${summary}`;
 }

@@ -106,6 +106,7 @@ describe('command handlers', () => {
       logger: new RecordingLogger(),
       observer: cards,
       resolver,
+      suggester: resolver,
       voice,
     });
     playback = new PlaybackService(registry, resolver);
@@ -541,6 +542,27 @@ describe('command handlers', () => {
       ).toThrow(NotListeningError);
     });
 
+    it.each([
+      ['on', true, 'Autoplay enabled 📻 Songs like the last one will play once the queue ends'],
+      ['off', false, 'Autoplay disabled'],
+    ] as const)('turns autoplay %s', async (mode, enabled, content) => {
+      const reply = await handlers.autoplay.execute(
+        context({ option: (name) => (name === 'mode' ? mode : undefined) }),
+      );
+
+      expect(reply).toEqual({ content });
+      expect(playback.nowPlaying(GUILD_ID)?.autoplay).toBe(enabled);
+    });
+
+    it('rejects an unknown autoplay mode', async () => {
+      const reply = await handlers.autoplay.execute(context({ option: () => 'maybe' }));
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({ description: 'Missing autoplay mode option' }),
+      ]);
+      expect(playback.nowPlaying(GUILD_ID)?.autoplay).toBe(false);
+    });
+
     it('clears the queue, then reports it empty', async () => {
       expect(await handlers.clear.execute(context())).toEqual({ content: 'Queue cleared 🧹' });
       expect(upcomingIds()).toEqual([]);
@@ -668,6 +690,12 @@ describe('command handlers', () => {
     });
   });
 
+  it('reports an idle player for autoplay', async () => {
+    expect(await handlers.autoplay.execute(context({ option: () => 'on' }))).toEqual({
+      content: 'There is no song playing right now',
+    });
+  });
+
   it('reports an idle player for a loop', async () => {
     expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
       content: 'There is no song playing right now',
@@ -734,6 +762,7 @@ describe('command handlers', () => {
         '`/move` - Move a song to another queue position',
         '`/shuffle` - Shuffle the queue',
         '`/loop` - Repeat the current song or the whole queue',
+        '`/autoplay` - Keep playing songs like the last one once the queue ends',
         '`/clear` - Remove every song from the queue, keeping the current one',
         '`/ping` - Verify bot responsiveness',
         '`/health` - Check bot heartbeat latency',
@@ -827,6 +856,7 @@ describe(runControl, () => {
       logger: new RecordingLogger(),
       observer: cards,
       resolver,
+      suggester: resolver,
       voice: new FakeVoiceConnector(),
     });
     playback = new PlaybackService(registry, resolver);
@@ -941,6 +971,7 @@ describe(withdrawRequest, () => {
         logger: new RecordingLogger(),
         observer: cards,
         resolver,
+        suggester: resolver,
         voice: new FakeVoiceConnector(),
       }),
       resolver,
