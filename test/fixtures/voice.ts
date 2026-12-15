@@ -75,7 +75,9 @@ export class FakeVoiceConnection extends EventEmitter {
 }
 
 export class StreamSource implements AudioSource {
+  readonly opus: boolean;
   readonly signals: AbortSignal[] = [];
+  readonly starts: (number | undefined)[] = [];
   readonly streams: PassThrough[] = [];
 
   get stream(): PassThrough | undefined {
@@ -85,12 +87,14 @@ export class StreamSource implements AudioSource {
   readonly #data: Buffer;
   readonly #end: boolean;
 
-  constructor(data: Buffer, { end = true }: { end?: boolean } = {}) {
+  constructor(data: Buffer, { end = true, opus = false }: { end?: boolean; opus?: boolean } = {}) {
     this.#data = data;
     this.#end = end;
+    this.opus = opus;
   }
 
-  open(signal: AbortSignal): Readable {
+  open(signal: AbortSignal, startMs?: number): Readable {
+    this.starts.push(startMs);
     const stream = new PassThrough();
     if (this.#end) stream.end(this.#data);
     else stream.write(this.#data);

@@ -3,7 +3,14 @@ import type { Readable } from 'node:stream';
 import type { Track } from '../../domain/music/Track.ts';
 
 export interface AudioSource {
-  open(signal: AbortSignal): Readable;
+  /**
+   * Streams the audio. From `startMs` on, the stream may start earlier, such as
+   * at the start of the part of the file that holds it, but keeps the file's
+   * timestamps, so the player can cut it at `startMs` exactly.
+   */
+  open(signal: AbortSignal, startMs?: number): Readable;
+  /** Whether `open` streams stereo Opus, which plays without being encoded again. */
+  readonly opus?: boolean;
 }
 
 export interface ResolvedTrack {

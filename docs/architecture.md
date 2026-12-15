@@ -75,8 +75,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
 - **`VoiceConnectionManager`** joins a voice channel and, once the connection
   is ready, returns a `DiscordAudioSession`.
 - **`DiscordAudioSession`** plays one track at a time: source stream → FFmpeg →
-  Ogg/Opus → `@discordjs/voice` audio player. It can hold one more track
-  preloaded, already streaming and encoded, for the next `play`. It owns the
+  Ogg/Opus → `@discordjs/voice` audio player. FFmpeg copies Opus sources and
+  encodes the rest, and cuts the audio before a start position. It can hold
+  one more track preloaded, already streaming, for the next `play`. It owns the
   voice connection and recovers it from transient disconnects.
 - **`InteractionHandler`** routes slash commands, playback buttons, queue
   page buttons and the pickers (Undo and the result picker of a request, the

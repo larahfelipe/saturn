@@ -15,6 +15,7 @@ describe(loadConfig, () => {
       activityStatus: undefined,
       environment: 'production',
       ffmpegPath: 'ffmpeg',
+      opusPassthrough: true,
       youtubeCookieFile: undefined,
     });
   });
@@ -25,6 +26,7 @@ describe(loadConfig, () => {
       BOT_ACTIVITY_STATUS: ' Hello, earth! ',
       BOT_TOKEN: ` ${TOKEN}\n`,
       FFMPEG_PATH: '/usr/bin/ffmpeg',
+      OPUS_PASSTHROUGH: ' false ',
       YOUTUBE_COOKIE_FILE: ' /run/secrets/youtube-cookies.txt ',
     });
 
@@ -33,6 +35,7 @@ describe(loadConfig, () => {
       activityStatus: 'Hello, earth!',
       environment: 'development',
       ffmpegPath: '/usr/bin/ffmpeg',
+      opusPassthrough: false,
       youtubeCookieFile: '/run/secrets/youtube-cookies.txt',
     });
   });
@@ -43,6 +46,7 @@ describe(loadConfig, () => {
       BOT_ACTIVITY_STATUS: '  ',
       BOT_TOKEN: TOKEN,
       FFMPEG_PATH: ' ',
+      OPUS_PASSTHROUGH: '',
       YOUTUBE_COOKIE_FILE: '',
     });
 
@@ -50,6 +54,7 @@ describe(loadConfig, () => {
       activityStatus: undefined,
       environment: 'production',
       ffmpegPath: 'ffmpeg',
+      opusPassthrough: true,
       youtubeCookieFile: undefined,
     });
   });
@@ -63,6 +68,12 @@ describe(loadConfig, () => {
   it.each(['staging', 'Production', 'dev'])('rejects APP_ENVIRONMENT=%s', (environment) => {
     expect(() => loadConfig({ APP_ENVIRONMENT: environment, BOT_TOKEN: TOKEN })).toThrow(
       'APP_ENVIRONMENT must be one of: development, production',
+    );
+  });
+
+  it.each(['yes', '1', 'False'])('rejects OPUS_PASSTHROUGH=%s', (passthrough) => {
+    expect(() => loadConfig({ BOT_TOKEN: TOKEN, OPUS_PASSTHROUGH: passthrough })).toThrow(
+      new ConfigurationError('Invalid configuration: OPUS_PASSTHROUGH must be true or false'),
     );
   });
 

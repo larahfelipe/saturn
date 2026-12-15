@@ -31,6 +31,8 @@ export interface DiscordAudioSessionOptions {
   readonly ffmpegPath: string;
   readonly logger: Logger;
   readonly onLost: (error: Error) => void;
+  /** Plays Opus sources without encoding them again. */
+  readonly passthrough: boolean;
   readonly player: AudioPlayer;
   readonly readyTimeoutMs: number;
   readonly reconnectTimeoutMs: number;
@@ -46,6 +48,7 @@ interface ActiveTrack {
   failed(error: AudioPlayerError): void;
   readonly resource: AudioResource;
   started(): void;
+  readonly startMs: number;
 }
 
 /** A source stream encoding into an audio resource, owned by `controller`. */
@@ -54,6 +57,7 @@ interface Pipeline {
   readonly controller: AbortController;
   failed: boolean;
   readonly input: Readable;
+  readonly passthrough: boolean;
   readonly resource: AudioResource;
   readonly source: AudioSource;
 }
@@ -69,7 +73,8 @@ export class DiscordAudioSession implements AudioSession {
     return this.#connection.joinConfig.channelId ?? undefined;
   }
   get elapsedMs(): number {
-    return this.#active?.resource.playbackDuration ?? 0;
+    const active = this.#active;
+    return active === undefined ? 0 : active.startMs + active.resource.playbackDuration;
   }
 
   #active: ActiveTrack | undefined;
@@ -79,6 +84,7 @@ export class DiscordAudioSession implements AudioSession {
   readonly #lifetime = new AbortController();
   readonly #logger: Logger;
   readonly #onLost: (error: Error) => void;
+  readonly #passthrough: boolean;
   #paused = false;
   readonly #player: AudioPlayer;
   #preload: Preload | undefined;
@@ -96,6 +102,7 @@ export class DiscordAudioSession implements AudioSession {
     this.#bitrateKbps = options.bitrateKbps;
     this.#logger = options.logger;
     this.#onLost = options.onLost;
+    this.#passthrough = options.passthrough;
     this.#reconnectTimeoutMs = options.reconnectTimeoutMs;
     this.#readyTimeoutMs = options.readyTimeoutMs;
     this.#rejoinDelayMs = options.rejoinDelayMs;
@@ -132,7 +139,7 @@ export class DiscordAudioSession implements AudioSession {
     return true;
   }
 
-  async play(source: AudioSource, signal: AbortSignal): Promise<void> {
+  async play(source: AudioSource, signal: AbortSignal, startMs = 0): Promise<void> {
     this.#lifetime.signal.throwIfAborted();
     if (this.#active !== undefined) throw new AudioStreamError('A track is already playing');
     if (signal.aborted) return;
@@ -150,12 +157,12 @@ export class DiscordAudioSession implements AudioSession {
     }, this.#startTimeoutMs);
 
     let started = false;
-    let pipeline = this.#takePreload(source);
+    let pipeline = this.#takePreload(source, startMs);
     const preloaded = pipeline !== undefined;
     const requestedAt = performance.now();
     try {
-      pipeline ??= this.#open(source);
-      const { completion, resource } = pipeline;
+      pipeline ??= this.#open(source, startMs);
+      const { completion, passthrough, resource } = pipeline;
       completion.catch((error: unknown) => {
         if (!started) reject(error);
       });
@@ -173,10 +180,16 @@ export class DiscordAudioSession implements AudioSession {
           started = true;
           clearTimeout(startTimer);
           this.#logger.info(
-            { preloaded, startMs: Math.round(performance.now() - requestedAt) },
+            {
+              passthrough,
+              positionMs: startMs,
+              preloaded,
+              startMs: Math.round(performance.now() - requestedAt),
+            },
             'audio started',
           );
         },
+        startMs,
       };
       this.#player.play(resource);
       await promise;
@@ -271,18 +284,29 @@ export class DiscordAudioSession implements AudioSession {
     }
   };
 
-  #open(source: AudioSource): Pipeline {
+  #open(source: AudioSource, startMs = 0): Pipeline {
     const controller = new AbortController();
+    const passthrough = this.#passthrough && source.opus === true;
     let input: Readable | undefined;
     try {
-      input = source.open(controller.signal);
+      input = source.open(controller.signal, startMs);
       const { completion, output } = encodeOggOpus(input, {
         bitrateKbps: this.#bitrateKbps,
+        copy: passthrough,
         ffmpegPath: this.#ffmpegPath,
         signal: controller.signal,
+        startMs,
       });
       const resource = createAudioResource(output, { inputType: StreamType.OggOpus });
-      const pipeline: Pipeline = { completion, controller, failed: false, input, resource, source };
+      const pipeline: Pipeline = {
+        completion,
+        controller,
+        failed: false,
+        input,
+        passthrough,
+        resource,
+        source,
+      };
       completion.catch(() => {
         pipeline.failed = true;
       });
@@ -349,14 +373,24 @@ export class DiscordAudioSession implements AudioSession {
     }
   }
 
-  /** The preloaded pipeline when it is still usable for `source`; any other is closed. */
-  #takePreload(source: AudioSource): Pipeline | undefined {
+  /**
+   * The preloaded pipeline when it is still usable for `source` from
+   * `startMs`, which only the start is; any other is closed.
+   */
+  #takePreload(source: AudioSource, startMs: number): Pipeline | undefined {
     const preload = this.#preload;
     if (preload === undefined) return undefined;
     this.#preload = undefined;
     preload.signal.removeEventListener('abort', preload.onAbort);
     const { pipeline } = preload;
-    if (pipeline.source === source && !pipeline.failed && !pipeline.resource.ended) return pipeline;
+    if (
+      startMs === 0 &&
+      pipeline.source === source &&
+      !pipeline.failed &&
+      !pipeline.resource.ended
+    ) {
+      return pipeline;
+    }
     close(pipeline);
     return undefined;
   }

@@ -73,6 +73,7 @@ async function main(): Promise<void> {
       channels: (target) => discord.voiceChannel(target),
       ffmpegPath: config.ffmpegPath,
       logger,
+      passthrough: config.opusPassthrough,
     }),
   });
   // Annotated to break a type inference cycle with the card presenter's closures above.

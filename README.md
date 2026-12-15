@@ -49,7 +49,7 @@
 ## Features
 
 - **Multi-Guild Isolation**: Each server has its own queue, playback state and voice connection.
-- **YouTube Playback**: Audio is streamed through FFmpeg and encoded to Opus at the voice channel's bitrate.
+- **YouTube Playback**: YouTube's Opus audio is streamed to Discord as it is, without a second lossy encoding; other formats are encoded at the voice channel's bitrate.
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.

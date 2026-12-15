@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 
-export type FakeFfmpeg = 'failing' | 'no-opus' | 'passthrough' | 'stalled';
+/** `echo-arguments` fails with its arguments as the diagnostic. */
+export type FakeFfmpeg = 'echo-arguments' | 'failing' | 'no-opus' | 'passthrough' | 'stalled';
 
 export function fakeFfmpeg(name: FakeFfmpeg): string {
   return fileURLToPath(new URL(`ffmpeg/${name}.sh`, import.meta.url));

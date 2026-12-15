@@ -71,6 +71,22 @@ resolver if it stops being maintained.
   writing 48 kHz stereo Ogg/Opus to stdout. `@discordjs/voice` demuxes the Ogg
   pages and sends the Opus packets as they are, so no audio is encoded in
   JavaScript. FFmpeg handles any input codec YouTube serves.
+- **Opus is copied, not encoded again** (`OPUS_PASSTHROUGH`, on by default).
+  YouTube's preferred formats are stereo Opus in WebM, which FFmpeg moves into
+  Ogg pages with `-c:a copy`. On 180 s of 130 kbit/s Opus with FFmpeg 7.1, the
+  copy took 0.13 s of CPU against 2.6 s to encode (about 0.07% against 1.5% of
+  a core per stream) at the same 50 MB peak memory, and it keeps the audio
+  from losing quality to a second lossy encoding. The trade-off: copied audio
+  keeps YouTube's bitrate (about 130–160 kbit/s) instead of the channel's.
+  Lavaplayer sends YouTube's Opus frames the same way, which relies on them
+  being 20 ms, the duration `@discordjs/voice` sends each packet for. Other
+  codecs, and every source with `OPUS_PASSTHROUGH=false`, are encoded at the
+  channel's bitrate.
+- **Seeking cuts in FFmpeg.** A source opened at a position may start at the
+  part of the file that holds it (YouTube sends the file's header and seek
+  index, then the cluster holding the position) but keeps the file's
+  timestamps. FFmpeg then drops what comes before the position with
+  `-copyts -ss`, to the packet, whether it copies or encodes.
 - **One Opus packet per Ogg page** (`-page_duration 20000`). FFmpeg's default
   page holds a second of audio, so no audio leaves FFmpeg until a second of it
   is encoded: fed the first 20 kB (1.2 s) of a 130 kbit/s Opus stream, it
@@ -79,8 +95,7 @@ resolver if it stops being maintained.
   Page headers add about 1.4 kB/s, only on the local pipe.
 - **Bitrate** follows the voice channel's bitrate, clamped to 8–128 kbit/s.
 - **Audio format preference:** audio-only over muxed, then Opus, then the
-  highest bitrate. DRM formats are excluded. FFmpeg decodes and re-encodes
-  every format, Opus included, so the output follows the channel's bitrate.
+  highest bitrate. DRM formats are excluded.
 - **A query that is not a link searches YouTube** and plays the first of up to
   five results that is not an upcoming premiere, so users need not leave
   Discord to find a link. Only text with a scheme (`https://…`) or starting

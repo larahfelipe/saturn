@@ -45,13 +45,14 @@ The image runs `node dist/main.js` as the unprivileged `node` user from
 
 ## Environment variables
 
-| Variable              | Required | Default      | Description                                                                              |
-| --------------------- | -------- | ------------ | ---------------------------------------------------------------------------------------- |
-| `BOT_TOKEN`           | yes      |              | Discord bot token. Never logged.                                                         |
-| `BOT_ACTIVITY_STATUS` | no       | none         | Custom status text shown on the bot's profile.                                           |
-| `APP_ENVIRONMENT`     | no       | `production` | `production` (info logs) or `development` (debug logs).                                  |
-| `FFMPEG_PATH`         | no       | `ffmpeg`     | FFmpeg binary, resolved through `PATH` when not a path.                                  |
-| `YOUTUBE_COOKIE_FILE` | no       | none         | File with a signed-in YouTube session's cookie. See [YouTube sign-in](#youtube-sign-in). |
+| Variable              | Required | Default      | Description                                                                                       |
+| --------------------- | -------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `BOT_TOKEN`           | yes      |              | Discord bot token. Never logged.                                                                  |
+| `BOT_ACTIVITY_STATUS` | no       | none         | Custom status text shown on the bot's profile.                                                    |
+| `APP_ENVIRONMENT`     | no       | `production` | `production` (info logs) or `development` (debug logs).                                           |
+| `FFMPEG_PATH`         | no       | `ffmpeg`     | FFmpeg binary, resolved through `PATH` when not a path.                                           |
+| `OPUS_PASSTHROUGH`    | no       | `true`       | `true` copies YouTube's Opus audio as it is; `false` encodes every song at the channel's bitrate. |
+| `YOUTUBE_COOKIE_FILE` | no       | none         | File with a signed-in YouTube session's cookie. See [YouTube sign-in](#youtube-sign-in).          |
 
 Values are trimmed, and blank values count as unset. Invalid configuration
 stops the process with exit code 1 and an `invalid configuration` log naming

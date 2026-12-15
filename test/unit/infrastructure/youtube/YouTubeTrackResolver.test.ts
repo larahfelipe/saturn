@@ -1,4 +1,5 @@
 import { SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
+import type { VideoFormat } from '@distube/ytdl-core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -303,6 +304,30 @@ describe(YouTubeTrackResolver, () => {
     });
     streamController.abort();
     expect(stream.destroyed).toBe(true);
+  });
+
+  it('opens the stream at a position, leaving the start to the stream', async () => {
+    const { source } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    source.open(new AbortController().signal, 0);
+    source.open(new AbortController().signal, 83_000);
+
+    expect(client.downloads[0]?.options).not.toHaveProperty('startTimeMs');
+    expect(client.downloads[1]?.options).toMatchObject({ startTimeMs: 83_000 });
+  });
+
+  it.each<[string, Partial<VideoFormat>, boolean]>([
+    ['stereo Opus', { audioChannels: 2, audioCodec: 'opus' }, true],
+    ['Opus of unlisted channels', { audioCodec: 'opus' }, true],
+    ['mono Opus', { audioChannels: 1, audioCodec: 'opus' }, false],
+    ['AAC', { audioChannels: 2, audioCodec: 'mp4a.40.2' }, false],
+  ])('marks %s as playable without encoding', async (_, format, opus) => {
+    const formats = [makeFormat({ ...format, itag: 251 })];
+    client.getInfoImpl = () => Promise.resolve(makeVideoInfo({ formats }));
+
+    const { source } = await resolver.resolve(REQUEST, new AbortController().signal);
+
+    expect(source.opus).toBe(opus);
   });
 
   it('opens an independent stream per call', async () => {

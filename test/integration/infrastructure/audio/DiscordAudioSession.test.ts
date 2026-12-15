@@ -40,7 +40,7 @@ describe(DiscordAudioSession, () => {
   let sessions: DiscordAudioSession[];
   let logger: RecordingLogger;
 
-  function createSession(ffmpeg: FakeFfmpeg = 'passthrough'): DiscordAudioSession {
+  function createSession(ffmpeg: FakeFfmpeg = 'passthrough', passthrough = false) {
     const session = new DiscordAudioSession({
       bitrateKbps: 64,
       connection: connection.asConnection(),
@@ -49,6 +49,7 @@ describe(DiscordAudioSession, () => {
       onLost: (error) => {
         lost.push(error);
       },
+      passthrough,
       player,
       readyTimeoutMs: READY_TIMEOUT_MS,
       reconnectTimeoutMs: RECONNECT_TIMEOUT_MS,
@@ -57,6 +58,18 @@ describe(DiscordAudioSession, () => {
     });
     sessions.push(session);
     return session;
+  }
+
+  async function argumentsFor(
+    source: StreamSource,
+    { passthrough = false, startMs }: { passthrough?: boolean; startMs?: number } = {},
+  ): Promise<string> {
+    const session = createSession('echo-arguments', passthrough);
+    const error: unknown = await session
+      .play(source, new AbortController().signal, startMs)
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(AudioStreamError);
+    return (error as Error).message;
   }
 
   // @discordjs/voice runs `ffmpeg -h` synchronously when it builds its first resource. Do it
@@ -208,6 +221,71 @@ describe(DiscordAudioSession, () => {
       );
       controller.abort();
       await first;
+    });
+  });
+
+  describe('encoding', () => {
+    it('copies Opus sources instead of encoding them again', async () => {
+      const source = new StreamSource(oggOpus(5), { opus: true });
+
+      await expect(argumentsFor(source, { passthrough: true })).resolves.toContain(
+        '-i pipe:0 -vn -c:a copy -page_duration',
+      );
+    });
+
+    it.each([
+      ['a source that is not Opus', true, false],
+      ['every source without passthrough', false, true],
+    ])('encodes %s at the channel bitrate', async (_, passthrough, opus) => {
+      const source = new StreamSource(oggOpus(5), { opus });
+
+      await expect(argumentsFor(source, { passthrough })).resolves.toContain(
+        '-c:a libopus -b:a 64k',
+      );
+    });
+
+    it('starts a track partway through, keeping the input timestamps to cut it there', async () => {
+      const source = new StreamSource(oggOpus(5));
+
+      const message = await argumentsFor(source, { startMs: 61_500 });
+
+      expect(message).toContain('-copyts -i pipe:0 -vn -ss 61.500 -c:a libopus');
+      expect(source.starts).toEqual([61_500]);
+    });
+
+    it('counts the position from where the track started', async () => {
+      const session = createSession();
+
+      const playback = session.play(
+        new StreamSource(oggOpus(15)),
+        new AbortController().signal,
+        60_000,
+      );
+      await entersState(player, AudioPlayerStatus.Playing, 2000);
+      const { resource } = player.state as AudioPlayerPlayingState;
+      await vi.waitFor(() => {
+        expect(session.elapsedMs).toBeGreaterThan(60_000);
+      });
+      expect(session.elapsedMs).toBe(60_000 + resource.playbackDuration);
+      expect(logger.contextOf('info', 'audio started')).toMatchObject({
+        passthrough: false,
+        positionMs: 60_000,
+      });
+
+      await playback;
+      expect(session.elapsedMs).toBe(0);
+    });
+
+    it('opens a preloaded source again to start it partway through', async () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(5));
+      session.preload(source, new AbortController().signal);
+
+      await session.play(source, new AbortController().signal, 5000);
+
+      expect(source.starts).toEqual([0, 5000]);
+      expect(source.signals[0]?.aborted).toBe(true);
+      expect(logger.contextOf('info', 'audio started')?.preloaded).toBe(false);
     });
   });
 

@@ -172,16 +172,23 @@ export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
     return {
       alternatives,
       source: {
-        open: (streamSignal) =>
+        open: (streamSignal, startMs = 0) =>
           this.#client.download(info, {
             format,
             highWaterMark: READ_AHEAD_BYTES,
             signal: streamSignal,
+            ...(startMs > 0 && { startTimeMs: startMs }),
           }),
+        opus: isStereoOpus(format),
       },
       track,
     };
   }
+}
+
+/** Opus in any container FFmpeg reads; YouTube lists two channels for its Opus formats. */
+export function isStereoOpus(format: VideoFormat): boolean {
+  return format.audioCodec?.startsWith('opus') === true && (format.audioChannels ?? 2) === 2;
 }
 
 export function parseYouTubeVideoUrl(input: string): string {

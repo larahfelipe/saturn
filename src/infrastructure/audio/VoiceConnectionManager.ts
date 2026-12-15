@@ -37,6 +37,11 @@ export interface VoiceConnectionManagerOptions {
   readonly join?: JoinVoiceChannel;
   readonly joinTimeoutMs?: number;
   readonly logger: Logger;
+  /**
+   * Plays Opus sources without encoding them again.
+   * @defaultValue `true`
+   */
+  readonly passthrough?: boolean;
   readonly reconnectTimeoutMs?: number;
   readonly rejoinDelayMs?: number;
   readonly trackStartTimeoutMs?: number;
@@ -48,6 +53,7 @@ export class VoiceConnectionManager implements VoiceConnector {
   readonly #join: JoinVoiceChannel;
   readonly #joinTimeoutMs: number;
   readonly #logger: Logger;
+  readonly #passthrough: boolean;
   readonly #reconnectTimeoutMs: number;
   readonly #rejoinDelayMs: number;
   readonly #trackStartTimeoutMs: number;
@@ -56,6 +62,7 @@ export class VoiceConnectionManager implements VoiceConnector {
     this.#channels = options.channels;
     this.#ffmpegPath = options.ffmpegPath;
     this.#logger = options.logger;
+    this.#passthrough = options.passthrough ?? true;
     this.#joinTimeoutMs = options.joinTimeoutMs ?? 15_000;
     this.#reconnectTimeoutMs = options.reconnectTimeoutMs ?? 5000;
     this.#rejoinDelayMs = options.rejoinDelayMs ?? 2000;
@@ -93,6 +100,7 @@ export class VoiceConnectionManager implements VoiceConnector {
         ffmpegPath: this.#ffmpegPath,
         logger,
         onLost,
+        passthrough: this.#passthrough,
         player: createAudioPlayer({ behaviors: { maxMissedFrames: MAX_MISSED_FRAMES } }),
         readyTimeoutMs: this.#joinTimeoutMs,
         reconnectTimeoutMs: this.#reconnectTimeoutMs,

@@ -1,16 +1,45 @@
+import { execFile } from 'node:child_process';
 import { PassThrough, Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
+import { promisify } from 'node:util';
 
 import { createAudioResource, StreamType } from '@discordjs/voice';
 import { describe, expect, it } from 'vitest';
 
 import { AudioStreamError } from '../../../../src/application/errors.ts';
 import { encodeOggOpus, verifyFfmpeg } from '../../../../src/infrastructure/audio/ffmpeg.ts';
+import type { OpusEncodeOptions } from '../../../../src/infrastructure/audio/ffmpeg.ts';
 
 const FFMPEG_PATH = process.env.FFMPEG_PATH ?? 'ffmpeg';
 
-function encode(input: Readable, signal = new AbortController().signal) {
-  return encodeOggOpus(input, { bitrateKbps: 64, ffmpegPath: FFMPEG_PATH, signal });
+const CLUSTER_ID = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
+
+function encode(
+  input: Readable,
+  options: Partial<Pick<OpusEncodeOptions, 'copy' | 'signal' | 'startMs'>> = {},
+) {
+  return encodeOggOpus(input, {
+    bitrateKbps: 64,
+    ffmpegPath: FFMPEG_PATH,
+    signal: new AbortController().signal,
+    ...options,
+  });
+}
+
+async function ffmpeg(args: readonly string[], input: Buffer): Promise<Buffer> {
+  const run = promisify(execFile)(FFMPEG_PATH, ['-loglevel', 'error', ...args], {
+    encoding: 'buffer',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  run.child.stdin?.end(input);
+  const { stdout } = await run;
+  return stdout;
+}
+
+async function packetsOf(ogg: Readable): Promise<number> {
+  const resource = createAudioResource(ogg, { inputType: StreamType.OggOpus });
+  const packets = await resource.playStream.toArray();
+  return packets.length;
 }
 
 function toneWav(seconds: number, sampleRate: number, channels: number): Buffer {
@@ -36,6 +65,22 @@ function toneWav(seconds: number, sampleRate: number, channels: number): Buffer 
   header.write('data', 36);
   header.writeUInt32LE(data.length, 40);
   return Buffer.concat([header, data]);
+}
+
+/**
+ * WebM Opus in one-second clusters. From `cluster` on, it is what YouTube
+ * streams from a position: the file's header, then the cluster holding the
+ * position and the ones after it, with the file's timestamps.
+ */
+async function webmOpus(wav: Buffer, cluster = 0): Promise<Buffer> {
+  const args = ['-i', 'pipe:0', '-c:a', 'libopus', '-cluster_time_limit', '1000'];
+  const webm = await ffmpeg([...args, '-f', 'webm', 'pipe:1'], wav);
+  const clusters: number[] = [];
+  for (let at = webm.indexOf(CLUSTER_ID); at !== -1; at = webm.indexOf(CLUSTER_ID, at + 4)) {
+    clusters.push(at);
+  }
+  const [first = 0] = clusters;
+  return Buffer.concat([webm.subarray(0, first), webm.subarray(clusters[cluster] ?? first)]);
 }
 
 describe('FFmpeg', () => {
@@ -86,7 +131,7 @@ describe('FFmpeg', () => {
     const input = new PassThrough();
     input.write(ogg.subarray(0, 4000));
     const controller = new AbortController();
-    const { output } = encode(input, controller.signal);
+    const { output } = encode(input, { signal: controller.signal });
     const resource = createAudioResource(output, { inputType: StreamType.OggOpus });
 
     try {
@@ -95,6 +140,50 @@ describe('FFmpeg', () => {
     } finally {
       controller.abort();
     }
+  });
+
+  it('copies WebM Opus into 20 ms packets without encoding it again', async () => {
+    const webm = await webmOpus(toneWav(2, 48_000, 2));
+    const { completion, output } = encode(Readable.from([webm]), { copy: true });
+
+    const packets = await packetsOf(output);
+    await expect(completion).resolves.toBeUndefined();
+
+    expect(packets).toBeGreaterThanOrEqual(95);
+    expect(packets).toBeLessThanOrEqual(110);
+  });
+
+  it.each([
+    ['copied', true],
+    ['encoded', false],
+  ])('cuts %s input that starts partway through at the start position', async (_, copy) => {
+    const whole = await webmOpus(toneWav(4, 48_000, 2));
+    const webm = await webmOpus(toneWav(4, 48_000, 2), 2);
+    expect(webm.length).toBeLessThan(whole.length);
+    const { completion, output } = encode(Readable.from([webm]), {
+      copy,
+      startMs: 2500,
+    });
+
+    const packets = await packetsOf(output);
+    await expect(completion).resolves.toBeUndefined();
+
+    expect(packets).toBeGreaterThanOrEqual(70);
+    expect(packets).toBeLessThanOrEqual(80);
+  });
+
+  it('cuts input that starts at the beginning at the start position', async () => {
+    const webm = await webmOpus(toneWav(4, 48_000, 2));
+    const { completion, output } = encode(Readable.from([webm]), {
+      copy: true,
+      startMs: 2500,
+    });
+
+    const packets = await packetsOf(output);
+    await expect(completion).resolves.toBeUndefined();
+
+    expect(packets).toBeGreaterThanOrEqual(70);
+    expect(packets).toBeLessThanOrEqual(80);
   });
 
   it('reports undecodable input', async () => {
@@ -109,7 +198,7 @@ describe('FFmpeg', () => {
     const input = new PassThrough();
     input.write(toneWav(10, 48_000, 2));
     const controller = new AbortController();
-    const { completion, output } = encode(input, controller.signal);
+    const { completion, output } = encode(input, { signal: controller.signal });
     output.resume();
     await new Promise((resolve) => output.once('data', resolve));
 
