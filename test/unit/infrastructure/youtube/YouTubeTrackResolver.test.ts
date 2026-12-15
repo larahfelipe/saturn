@@ -3,13 +3,16 @@ import type { VideoFormat } from '@distube/ytdl-core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  EmptyPlaylistError,
   InvalidTrackUrlError,
   NoAudioFormatError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../../../src/application/errors.ts';
+import type { ResolvedPlaylist } from '../../../../src/application/ports/TrackResolver.ts';
 import {
+  parseYouTubePlaylistUrl,
   parseYouTubeVideoUrl,
   READ_AHEAD_BYTES,
   selectAudioFormat,
@@ -19,6 +22,7 @@ import { makeTrack } from '../../../fixtures/tracks.ts';
 import {
   FakeYouTubeClient,
   makeFormat,
+  makePlaylistInfo,
   makeVideoInfo,
   makeVideoSummary,
 } from '../../../fixtures/youtube.ts';
@@ -26,6 +30,36 @@ import {
 const URL_OK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 const URL_CHANNEL = 'https://www.youtube.com/@RickAstleyYT';
 const REQUEST = { query: URL_OK, requestedBy: '42' };
+const PLAYLIST_ID = 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+const PLAYLIST_URL = `https://www.youtube.com/playlist?list=${PLAYLIST_ID}`;
+
+describe(parseYouTubePlaylistUrl, () => {
+  it.each([
+    PLAYLIST_URL,
+    `  https://youtube.com/playlist?list=${PLAYLIST_ID}&si=abc  `,
+    `https://m.youtube.com/playlist?list=${PLAYLIST_ID}`,
+    'https://www.youtube.com/playlist?list=OLAK5uy_kXyz0123456789abcdefghijklmnopq',
+  ])('accepts %s', (url) => {
+    expect(parseYouTubePlaylistUrl(url)).toBe(URL.parse(url.trim())?.searchParams.get('list'));
+  });
+
+  it.each([
+    [
+      'a watch link naming a playlist',
+      `https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=${PLAYLIST_ID}`,
+    ],
+    ['a mix', 'https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ'],
+    ['the watch later list', 'https://www.youtube.com/playlist?list=WL'],
+    ['a malformed ID', 'https://www.youtube.com/playlist?list=short'],
+    ['no ID', 'https://www.youtube.com/playlist'],
+    // eslint-disable-next-line unicorn/prefer-https -- rejecting plain HTTP is the behavior under test
+    ['http scheme', `http://www.youtube.com/playlist?list=${PLAYLIST_ID}`],
+    ['unsupported host', `https://music.youtube.com/playlist?list=${PLAYLIST_ID}`],
+    ['not a URL', 'road trip'],
+  ])('ignores %s', (_, url) => {
+    expect(parseYouTubePlaylistUrl(url)).toBeUndefined();
+  });
+});
 
 describe(parseYouTubeVideoUrl, () => {
   it.each([
@@ -93,6 +127,13 @@ describe(YouTubeTrackResolver, () => {
     client = new FakeYouTubeClient();
     resolver = new YouTubeTrackResolver(client);
   });
+
+  function list(query: string, playlistLimit = 100) {
+    return resolver.resolve(
+      { playlistLimit, query, requestedBy: '42' },
+      new AbortController().signal,
+    );
+  }
 
   function search(query: string, signal = new AbortController().signal) {
     return resolver.resolve({ query, requestedBy: '42' }, signal);
@@ -338,6 +379,164 @@ describe(YouTubeTrackResolver, () => {
 
     expect(first).not.toBe(second);
     expect(client.downloads).toHaveLength(2);
+  });
+
+  describe('playlists', () => {
+    it("lists a playlist's videos as tracks, without looking any of them up", async () => {
+      client.getPlaylistImpl = () =>
+        Promise.resolve(
+          makePlaylistInfo({
+            videos: [
+              makeVideoSummary({
+                author: {
+                  badges: [],
+                  id: undefined,
+                  name: 'Daft Punk - Topic',
+                  thumbnails: [],
+                  // eslint-disable-next-line unicorn/prefer-https -- upgrading a plain HTTP channel link is the behavior under test
+                  url: 'http://www.youtube.com/channel/UC1',
+                  verified: false,
+                },
+                id: 'aaaaaaaaaaa',
+                lengthSeconds: 321,
+                thumbnails: [{ height: 360, url: 'https://i.ytimg.com/vi/a/hq.jpg', width: 480 }],
+                title: '  One More Time  ',
+              }),
+              makeVideoSummary({ id: 'bbbbbbbbbbb', isLive: true, lengthSeconds: undefined }),
+            ],
+          }),
+        );
+
+      await expect(list(`${PLAYLIST_URL}&si=abc`)).resolves.toEqual({
+        title: 'Road trip',
+        tracks: [
+          makeTrack({
+            artist: { name: 'Daft Punk', url: 'https://www.youtube.com/channel/UC1' },
+            artworkUrl: 'https://i.ytimg.com/vi/a/hq.jpg',
+            durationMs: 321_000,
+            id: 'aaaaaaaaaaa',
+            requestedBy: '42',
+            title: 'One More Time',
+          }),
+          makeTrack({
+            artist: { name: 'Rick Astley', url: undefined },
+            artworkUrl: undefined,
+            durationMs: 0,
+            id: 'bbbbbbbbbbb',
+            requestedBy: '42',
+            title: 'Never Gonna Give You Up',
+          }),
+        ],
+        truncated: false,
+        url: PLAYLIST_URL,
+      });
+      expect(client.playlistCalls).toHaveLength(1);
+      expect(client.playlistCalls[0]).toMatchObject({
+        options: { limit: 100 },
+        playlist: PLAYLIST_ID,
+      });
+      expect(client.playlistCalls[0]?.options?.signal).toBeInstanceOf(AbortSignal);
+      expect(client.infoCalls).toHaveLength(0);
+    });
+
+    it('accepts a playlist link without its scheme', async () => {
+      client.getPlaylistImpl = () => Promise.resolve(makePlaylistInfo());
+
+      await list(`youtube.com/playlist?list=${PLAYLIST_ID}`);
+
+      expect(client.playlistCalls[0]?.playlist).toBe(PLAYLIST_ID);
+    });
+
+    it('leaves out premieres that have not started', async () => {
+      client.getPlaylistImpl = () =>
+        Promise.resolve(
+          makePlaylistInfo({
+            videos: [
+              makeVideoSummary({ id: 'aaaaaaaaaaa', isUpcoming: true }),
+              makeVideoSummary({ id: 'bbbbbbbbbbb' }),
+            ],
+          }),
+        );
+
+      const { tracks } = (await list(PLAYLIST_URL)) as ResolvedPlaylist;
+
+      expect(tracks.map(({ id }) => id)).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it.each([
+      ['more videos than the limit', 2, 5, true],
+      ['as many videos as the limit', 2, 2, false],
+      ['no count', 2, undefined, false],
+      ['fewer playable videos than the limit', 3, 5, false],
+    ])(
+      'tells whether it holds more videos than were listed: %s',
+      async (_, limit, count, truncated) => {
+        client.getPlaylistImpl = () => Promise.resolve(makePlaylistInfo({ videoCount: count }));
+
+        await expect(list(PLAYLIST_URL, limit)).resolves.toMatchObject({ truncated });
+        expect(client.playlistCalls[0]?.options?.limit).toBe(limit);
+      },
+    );
+
+    it('names a playlist without a title', async () => {
+      client.getPlaylistImpl = () => Promise.resolve(makePlaylistInfo({ title: '  ' }));
+
+      await expect(list(PLAYLIST_URL)).resolves.toMatchObject({ title: 'YouTube playlist' });
+    });
+
+    it('refuses a playlist without playable videos', async () => {
+      client.getPlaylistImpl = () =>
+        Promise.resolve(makePlaylistInfo({ videos: [makeVideoSummary({ isUpcoming: true })] }));
+
+      await expect(list(PLAYLIST_URL)).rejects.toBeInstanceOf(EmptyPlaylistError);
+    });
+
+    it('refuses a playlist link when the request lists no playlist', () => {
+      expect(() =>
+        resolver.resolve({ query: PLAYLIST_URL, requestedBy: '42' }, new AbortController().signal),
+      ).toThrow(InvalidTrackUrlError);
+      expect(client.playlistCalls).toHaveLength(0);
+    });
+
+    it('plays the video of a watch link that names a playlist', async () => {
+      await list(`${URL_OK}&list=${PLAYLIST_ID}`);
+
+      expect(client.infoCalls.map(({ video }) => video)).toEqual(['dQw4w9WgXcQ']);
+      expect(client.playlistCalls).toHaveLength(0);
+    });
+
+    it.each([
+      ['a mix', 'https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ'],
+      ['the watch later list', 'https://www.youtube.com/playlist?list=WL'],
+    ])('refuses %s', (_, url) => {
+      expect(() => list(url)).toThrow(InvalidTrackUrlError);
+      expect(client.playlistCalls).toHaveLength(0);
+    });
+
+    it('maps a failed playlist request like a failed lookup', async () => {
+      const cause = new YtdlError(YtdlErrorCode.PRIVATE, 'private');
+      client.getPlaylistImpl = () => Promise.reject(cause);
+
+      await expect(list(PLAYLIST_URL)).rejects.toMatchObject({
+        cause,
+        name: 'TrackUnavailableError',
+      });
+    });
+
+    it('gives up on a playlist request that exceeds the deadline', async () => {
+      resolver = new YouTubeTrackResolver(client, { timeoutMs: 20 });
+      client.getPlaylistImpl = (_, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new Error('aborted by client'));
+          });
+        });
+
+      await expect(list(PLAYLIST_URL)).rejects.toMatchObject({
+        name: 'TrackResolutionError',
+        reason: 'timed out',
+      });
+    });
   });
 
   describe('search', () => {

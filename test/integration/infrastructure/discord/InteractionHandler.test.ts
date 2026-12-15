@@ -3,6 +3,7 @@ import type { APISelectMenuOption } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  EmptyPlaylistError,
   InvalidTrackUrlError,
   NoAudioFormatError,
   NoPreviousTrackError,
@@ -23,6 +24,7 @@ import {
   VoiceChannelUnusableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
 import { SearchCompletions } from '../../../../src/application/music/SearchCompletions.ts';
@@ -1328,6 +1330,7 @@ describe(InteractionHandler, () => {
       });
       expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
       expect(resolver.calls.at(-1)?.request).toEqual({
+        playlistLimit: MAX_QUEUE_LENGTH,
         query: trackUrl('ddddddddddd'),
         requestedBy: USER_ID,
       });
@@ -1628,6 +1631,7 @@ describe(userErrorMessage, () => {
     [new NotRequesterError(), 'Only the member who added this song can change it'],
     [new SeekPositionError(213_000), 'That is past the end of the song, which lasts 3:33'],
     [new SeekUnavailableError(), 'A live stream cannot jump to a time'],
+    [new EmptyPlaylistError(), 'That playlist has no videos I can play'],
     [new Error('boom'), undefined],
     ['not an error', undefined],
   ])('maps %o', (error, message) => {

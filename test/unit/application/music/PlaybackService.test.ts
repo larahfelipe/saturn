@@ -7,7 +7,10 @@ import {
   RateLimitedError,
   RequestNotFoundError,
 } from '../../../../src/application/errors.ts';
-import { EMPTY_CHANNEL_TIMEOUT_MS } from '../../../../src/application/music/GuildPlayer.ts';
+import {
+  EMPTY_CHANNEL_TIMEOUT_MS,
+  MAX_QUEUE_LENGTH,
+} from '../../../../src/application/music/GuildPlayer.ts';
 import {
   PlaybackService,
   SUGGESTION_LIMIT,
@@ -124,6 +127,7 @@ describe(PlaybackService, () => {
     await expect(service.play(command('guild-1'))).resolves.toMatchObject({ status: 'playing' });
 
     expect(resolver.calls[0]?.request).toEqual({
+      playlistLimit: MAX_QUEUE_LENGTH,
       query: trackUrl('aaaaaaaaaaa'),
       requestedBy: 'user',
     });

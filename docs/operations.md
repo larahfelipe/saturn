@@ -162,6 +162,7 @@ Messages worth alerting or searching on:
 | `command failed`, `interaction failed`              | error        | Unexpected error; the user got a generic reply                     |
 | `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |
 | `track resolved`                                    | info         | YouTube lookup finished after `lookupMs`                           |
+| `playlist resolved`                                 | info         | Playlist listed after `lookupMs`, with `tracks` and `truncated`    |
 | `voice channel joined`                              | info         | Voice became ready after `joinMs`                                  |
 | `audio started`                                     | info         | First audio of a track played `startMs` after `play`; `preloaded`  |
 | `track preload failed`                              | warn         | The next track's early stream failed; it is opened again on start  |

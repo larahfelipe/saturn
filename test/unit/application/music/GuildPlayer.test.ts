@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  EmptyPlaylistError,
   InvalidTrackUrlError,
   NoPreviousTrackError,
   NotListeningError,
@@ -19,6 +20,7 @@ import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   GuildPlayer,
   HISTORY_LENGTH,
+  MAX_QUEUE_LENGTH,
   PRELOAD_LEAD_MS,
 } from '../../../../src/application/music/GuildPlayer.ts';
 import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
@@ -33,6 +35,12 @@ import {
 
 /** When the window for preloading opens during a track of the default length. */
 const PRELOAD_DUE_MS = 213_000 - PRELOAD_LEAD_MS;
+
+const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+
+function playlistRequest(next = false): PlayRequest {
+  return { next, query: PLAYLIST_URL, requestedBy: 'user', voiceChannelId: 'voice-1' };
+}
 
 function request(id: string): PlayRequest {
   return { query: trackUrl(id), requestedBy: 'user', voiceChannelId: 'voice-1' };
@@ -127,6 +135,20 @@ describe(GuildPlayer, () => {
   async function stopPlayback(index: number): Promise<void> {
     session().playbacks[index]?.finish();
     await flush();
+  }
+
+  /** The videos looked up so far, in order. */
+  function lookedUp(): string[] {
+    return resolver.calls.map(
+      ({ request: { query } }) => URL.parse(query)?.searchParams.get('v') ?? '',
+    );
+  }
+
+  async function playPlaylist(ids: readonly string[], next = false) {
+    resolver.playlist = { ids, title: 'Road trip' };
+    const result = await player.play(playlistRequest(next));
+    await flush();
+    return result;
   }
 
   async function goBack(): Promise<void> {
@@ -1947,6 +1969,277 @@ describe(GuildPlayer, () => {
         player.setLoop('track');
         player.withdraw(first, 'user');
         expect(session().preloaded).toBe(sourceOf(3));
+      });
+    });
+  });
+
+  describe('playlists', () => {
+    it('queues its videos and plays the first, looking up only that one', async () => {
+      const result = await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+
+      expect(result).toMatchObject({
+        alternatives: [],
+        playlist: { complete: true, count: 3, title: 'Road trip', url: PLAYLIST_URL },
+        status: 'playing',
+        track: { id: 'aaaaaaaaaaa' },
+      });
+      expect(resolver.playlistCalls[0]?.request.playlistLimit).toBe(MAX_QUEUE_LENGTH);
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+      expect(session().current?.source).toBe(sourceOf(0));
+      expect(player.nowPlaying?.track.title).toBe('Track aaaaaaaaaaa');
+      expect(player.upcoming.map(({ title }) => title)).toEqual([
+        'Listed bbbbbbbbbbb',
+        'Listed ccccccccccc',
+      ]);
+      expect(logger.contextOf('info', 'playlist resolved')).toMatchObject({
+        tracks: 3,
+        truncated: false,
+      });
+    });
+
+    it('gives each video its own request', async () => {
+      let next = 0;
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        requestIds: () => `request-${++next}`,
+        resolver,
+        voice,
+      });
+      await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      expect(player.withdraw('request-2', 'user')).toMatchObject({
+        playing: false,
+        track: { id: 'bbbbbbbbbbb' },
+      });
+    });
+
+    it('looks up the first video while it joins the voice channel', async () => {
+      voice.manual = true;
+      resolver.playlist = { ids: ['aaaaaaaaaaa', 'bbbbbbbbbbb'] };
+      const play = player.play(playlistRequest());
+      await flush();
+
+      expect(voice.calls).toHaveLength(1);
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+
+      voice.calls[0]?.deferred.resolve(session());
+      await play;
+      await flush();
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+      expect(session().current?.source).toBe(sourceOf(0));
+    });
+
+    it('shows the listed video until its lookup completes', async () => {
+      const observer = new RecordingObserver();
+      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, resolver, voice });
+      resolver.manual = true;
+      await playPlaylist(['aaaaaaaaaaa']);
+
+      expect(player.nowPlaying?.track.title).toBe('Listed aaaaaaaaaaa');
+      expect(session().playbacks).toHaveLength(0);
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa']);
+
+      resolver.calls[0]?.deferred.resolve(resolver.calls[0].result);
+      await flush();
+      expect(player.nowPlaying?.track.title).toBe('Track aaaaaaaaaaa');
+      expect(session().playbacks).toHaveLength(1);
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa', 'changed']);
+    });
+
+    it('skips a video whose lookup fails', async () => {
+      resolver.unavailable = new Set(['aaaaaaaaaaa']);
+      await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(session().playbacks.map(({ source }) => source)).toEqual([sourceOf(1)]);
+      expect(logger.contextOf('error', 'track playback failed')).toMatchObject({
+        trackId: 'aaaaaaaaaaa',
+      });
+    });
+
+    it('skips a video while it is looked up, keeping the lookup for later', async () => {
+      resolver.manual = true;
+      await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      expect(player.skip()).toBe(true);
+      await flush();
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(resolver.calls[0]?.signal.aborted).toBe(false);
+
+      resolver.calls[1]?.deferred.resolve(resolver.calls[1].result);
+      await flush();
+      expect(session().playbacks.map(({ source }) => source)).toEqual([sourceOf(1)]);
+    });
+
+    it('plays a video it is still looking up from where it was sought to', async () => {
+      resolver.manual = true;
+      await playPlaylist(['aaaaaaaaaaa']);
+
+      expect(player.seek(60_000)).toBe(true);
+      await flush();
+      resolver.calls[0]?.deferred.resolve(resolver.calls[0].result);
+      await flush();
+
+      expect(startsOf()).toEqual([60_000]);
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+    });
+
+    it('cancels its lookups when playback stops', async () => {
+      resolver.manual = true;
+      await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+      expect(player.stop()).toBe(true);
+
+      expect(resolver.calls[0]?.signal.aborted).toBe(true);
+      expect(player.upcoming).toEqual([]);
+    });
+
+    it('queues the videos next, in their order', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      const result = await playPlaylist(['ccccccccccc', 'ddddddddddd'], true);
+
+      expect(result).toMatchObject({ position: 1, status: 'queued', track: { id: 'ccccccccccc' } });
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+    });
+
+    it('tells when the first video starts, from the durations the playlist lists', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      session().elapsedMs = 13_000;
+
+      const result = await playPlaylist(['ccccccccccc', 'ddddddddddd']);
+
+      expect(result).toMatchObject({ position: 2, startsInMs: 413_000, status: 'queued' });
+    });
+
+    it('queues as many videos as the queue has room for', async () => {
+      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 3, resolver, voice });
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      const result = await playPlaylist(['ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee']);
+
+      expect(result).toMatchObject({ playlist: { complete: false, count: 2 }, position: 2 });
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
+      expect(resolver.playlistCalls[0]?.request.playlistLimit).toBe(3);
+    });
+
+    it('keeps room for the requests still resolving', async () => {
+      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 3, resolver, voice });
+      await playAll('aaaaaaaaaaa');
+      resolver.playlist = { ids: ['ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee'] };
+      const playlist = player.play(playlistRequest());
+      resolver.manual = true;
+      const pending = player.play(request('bbbbbbbbbbb'));
+
+      await expect(playlist).resolves.toMatchObject({ playlist: { complete: false, count: 2 } });
+      resolver.calls[1]?.deferred.resolve(resolver.calls[1].result);
+      await pending;
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
+    });
+
+    it('reports a playlist longer than it lists as incomplete', async () => {
+      player = new GuildPlayer({ guildId: 'guild-1', logger, maxQueueLength: 2, resolver, voice });
+
+      const result = await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+
+      expect(result).toMatchObject({ playlist: { complete: false, count: 2 } });
+    });
+
+    it('refuses a playlist that lists nothing, without joining', async () => {
+      resolver.playlist = { ids: [] };
+
+      await expect(player.play(playlistRequest())).rejects.toBeInstanceOf(EmptyPlaylistError);
+      expect(voice.calls).toHaveLength(0);
+      expect(player.isIdle).toBe(true);
+    });
+
+    it('goes back to a video without looking it up again', async () => {
+      await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+      await finish();
+
+      await goBack();
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(session().current?.source).toBe(sourceOf(0));
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+    });
+
+    describe('preloading', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('looks up the next video to preload it', async () => {
+        await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+
+        reachPreloadWindow();
+        await flush();
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        await finish();
+        expect(session().current?.source).toBe(sourceOf(1));
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+      });
+
+      it('hands a preload still being looked up over to the video when its turn comes', async () => {
+        await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        resolver.manual = true;
+        reachPreloadWindow();
+        await finish();
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(session().playbacks).toHaveLength(1);
+
+        resolver.calls[1]?.deferred.resolve(resolver.calls[1].result);
+        await flush();
+
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        expect(session().current?.source).toBe(sourceOf(1));
+        expect(session().preloads.map(({ signal }) => signal.aborted)).toEqual([false]);
+      });
+
+      it('looks a video up again when its turn comes if the preload lookup failed', async () => {
+        await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+        resolver.unavailable = new Set(['bbbbbbbbbbb']);
+        reachPreloadWindow();
+        await flush();
+        expect(session().preloaded).toBeUndefined();
+
+        resolver.unavailable = new Set();
+        await finish();
+
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'bbbbbbbbbbb']);
+        expect(session().current?.source).toBe(sourceOf(2));
+      });
+
+      it('does not preload a video that left the queue while it was looked up', async () => {
+        await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+        resolver.manual = true;
+        reachPreloadWindow();
+        player.remove(1);
+        await flush();
+        const [, removed, next] = resolver.calls;
+
+        removed?.deferred.resolve(removed.result);
+        next?.deferred.resolve(next.result);
+        await flush();
+
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+        expect(session().preloads.map(({ source }) => source)).toEqual([sourceOf(2)]);
+      });
+
+      it('does not look a video up twice when its first lookup failed at its turn', async () => {
+        resolver.unavailable = new Set(['aaaaaaaaaaa']);
+        await playPlaylist(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
       });
     });
   });

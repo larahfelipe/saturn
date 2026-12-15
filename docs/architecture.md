@@ -114,19 +114,45 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
       reserve the requester's voice channel when the bot is in none
       1. TrackResolver.resolve(query)        search (unless a link) + metadata + lazy
                                              AudioSource, starts at once; an invalid
-                                             link or blank query is refused here
+                                             link or blank query is refused here; a
+                                             playlist link lists its videos instead
       ── wait for earlier requests of the guild (arrival order) ──
       2. wait for the lookup                 a failed lookup never joins
       3. VoiceConnector.connect(channel)     when not connected yet; later requests
                                              share the join, and its failure
       4. refuse if the bot is in another voice channel by now
-      5. TrackQueue.enqueue → position
+      5. TrackQueue.enqueue → position       a playlist: as many of its videos as the
+                                             queue has room for
       6. start the playback loop if nothing is playing
       once the last request failed, leave the channel or free the reservation
   ← the player card when the song started, and for a search a private picker of
     its other results; or a "Queued at position n" embed with when the song
-    starts, the picker and Undo
+    starts, the picker and Undo. For a playlist: the card and a "Queued
+    playlist" follow-up, or a "Queued playlist" embed with where its first song
+    is and when it starts
 ```
+
+### Playlists
+
+A `youtube.com/playlist?list=…` link lists the playlist's videos in one request
+(`getPlaylist`, at most as many as the queue holds, without premieres that have
+not started). Each video is queued as the playlist describes it, with its title,
+channel, duration and artwork and its own request ID, but without an audio
+source or chapters. `GuildPlayer` looks it up through the video path
+(`TrackResolver.resolve` with its watch link) when it is preloaded or its turn
+comes, whichever is first, and looks up the first video while it joins the voice
+channel. The entry then holds the full track, and the card is refreshed, for
+the chapters. A video whose lookup fails is skipped like a failed stream; one
+that failed for a preload is looked up once more when its turn comes. A lookup
+in progress is shared by the preload and the playback, and cancelled when
+playback stops.
+
+Only playlist pages are playlists. A watch link with `&list=` plays its video,
+and mixes (`RD…`), Watch later and Liked videos are refused as invalid links:
+YouTube generates them per account or session. A playlist takes as many places
+as the queue has left, keeping one for each request still resolving, and at
+least one. Its reply has no Undo or picker; `remove`, `skipto` and `clear` apply
+to its songs as to any other.
 
 ### Playback loop
 

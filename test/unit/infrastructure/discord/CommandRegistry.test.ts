@@ -73,7 +73,7 @@ describe('command definitions', () => {
     expect(optionsOf(command)).toEqual([
       expect.objectContaining({
         autocomplete: true,
-        description: 'A YouTube video link, or what to search for',
+        description: 'A YouTube video or playlist link, or what to search for',
         max_length: 300,
         name: 'query',
         required: true,

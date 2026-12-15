@@ -77,7 +77,7 @@ const queryOption: Configure = (builder) =>
   builder.addStringOption((option) =>
     option
       .setName('query')
-      .setDescription('A YouTube video link, or what to search for')
+      .setDescription('A YouTube video or playlist link, or what to search for')
       .setRequired(true)
       .setMaxLength(MAX_QUERY_LENGTH)
       .setAutocomplete(true),

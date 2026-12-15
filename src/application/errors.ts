@@ -8,6 +8,12 @@ export class AudioStreamError extends ExternalServiceError {}
 
 export abstract class UserInputError extends SaturnError {}
 
+export class EmptyPlaylistError extends UserInputError {
+  constructor() {
+    super('The playlist has no playable videos');
+  }
+}
+
 export class InvalidTrackUrlError extends UserInputError {
   constructor(options?: ErrorOptions) {
     super('Not a supported YouTube video URL', options);

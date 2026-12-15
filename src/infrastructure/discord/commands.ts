@@ -19,6 +19,7 @@ import {
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   parsePosition,
+  playlistEmbed,
   QUEUE_CLEARED_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
@@ -182,6 +183,17 @@ export function createCommandHandlers(
         voiceChannelId,
       });
       if (channelId !== undefined) cards.useChannel(guildId, channelId);
+      if (result.playlist !== undefined) {
+        if (result.status === 'queued') {
+          return { embeds: [playlistEmbed(result.track, result.playlist, result)] };
+        }
+        const card = cards.claim(guildId);
+        return {
+          ...(card !== undefined && { card }),
+          embeds: [nowPlayingEmbed(result.track)],
+          followUp: { embeds: [playlistEmbed(result.track, result.playlist)] },
+        };
+      }
       const { alternatives, requestId } = result;
       const options = alternatives.map((alternative) => alternativeOption(alternative));
       if (result.status === 'queued') {

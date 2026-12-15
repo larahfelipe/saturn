@@ -32,6 +32,7 @@ import {
 import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions.ts';
 
 const GUILD_ID = '123456789012345678';
+const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
 const TEXT_CHANNEL_ID = '400000000000000001';
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const COMPLETIONS = {
@@ -256,6 +257,43 @@ describe('command handlers', () => {
       });
     });
 
+    it('answers a playlist that started with the card, then what it queued', async () => {
+      resolver.playlist = { ids: ['aaaaaaaaaaa', 'bbbbbbbbbbb'], title: 'Road trip' };
+
+      const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.card).toBeDefined();
+      expect(reply.components).toBeUndefined();
+      expect(reply.embeds).toEqual([expect.objectContaining({ title: 'Track aaaaaaaaaaa' })]);
+      expect(reply.followUp).toEqual({
+        embeds: [
+          expect.objectContaining({
+            author: { name: 'Queued playlist' },
+            description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})`,
+          }),
+        ],
+      });
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('reports where a queued playlist starts, without request buttons', async () => {
+      await playAndReply();
+      resolver.playlist = { ids: ['bbbbbbbbbbb', 'ccccccccccc'], title: 'Road trip' };
+
+      const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.card).toBeUndefined();
+      expect(reply.components).toBeUndefined();
+      expect(reply.followUp).toBeUndefined();
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          author: { name: 'Queued playlist' },
+          description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})\nThe first one is at position 1\nStarts in about 4 minutes`,
+        }),
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    });
+
     it('follows a link that started without anything else', async () => {
       const reply = await handlers.play.execute(context());
 
@@ -310,6 +348,21 @@ describe('command handlers', () => {
         ],
       });
       expect(upcomingIds()).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
+    });
+
+    it('queues a playlist ahead of the others', async () => {
+      await playAndReply();
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
+      resolver.playlist = { ids: ['ccccccccccc', 'ddddddddddd'] };
+
+      const reply = await handlers.playnext.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          description: expect.stringContaining('The first one is at position 1') as string,
+        }),
+      ]);
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
     });
 
     it('rejects a missing URL without touching playback', async () => {

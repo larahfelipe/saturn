@@ -18,6 +18,25 @@ export interface QueryCompleter {
   complete(query: string, signal: AbortSignal): Promise<readonly string[]>;
 }
 
+/** A request for what to queue: a video, a search, or a playlist's videos. */
+export interface QueueRequest extends TrackRequest {
+  /** Most videos to list when the query is a playlist link. */
+  readonly playlistLimit: number;
+}
+
+/** A playlist's videos, each looked up again shortly before it plays. */
+export interface ResolvedPlaylist {
+  readonly title: string;
+  /**
+   * Its playable videos in playlist order, at most the request's limit, as
+   * the playlist describes them: without chapters.
+   */
+  readonly tracks: readonly Track[];
+  /** Whether the playlist holds more videos than were listed. */
+  readonly truncated: boolean;
+  readonly url: string;
+}
+
 export interface ResolvedTrack {
   /** Other playable videos a search found, best first; none for a link. */
   readonly alternatives?: readonly TrackAlternative[];
@@ -41,8 +60,10 @@ export interface TrackRequest {
   readonly requestedBy: string;
 }
 
+/** Throws instead of rejecting for a query it can never resolve, before any I/O. */
 export interface TrackResolver {
-  /** Throws instead of rejecting for a query it can never resolve, before any I/O. */
+  resolve(request: QueueRequest, signal: AbortSignal): Promise<ResolvedPlaylist | ResolvedTrack>;
+  /** Refuses a playlist link, as an invalid video link. */
   resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
 }
 

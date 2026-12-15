@@ -51,6 +51,7 @@
 - **Multi-Guild Isolation**: Each server has its own queue, playback state and voice connection.
 - **YouTube Playback**: YouTube's Opus audio is streamed to Discord as it is, without a second lossy encoding; other formats are encoded at the voice channel's bitrate.
 - **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays. Searches are completed with YouTube's suggestions as you type.
+- **Playlists**: A YouTube playlist link queues its videos, up to the queue limit, in one go. Each video is looked up only shortly before it plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
   In a long video whose description lists chapters, it also shows the chapter playing.
@@ -77,8 +78,8 @@ Anyone can view the queue and the current song.
 
 | Command      | Arguments                    | Description                                                  |
 | :----------- | :--------------------------- | :----------------------------------------------------------- |
-| `play`       | `query:<link-or-search>`     | Play a YouTube video's audio, or queue it                    |
-| `playnext`   | `query:<link-or-search>`     | Queue a YouTube video's audio ahead of the others            |
+| `play`       | `query:<link-or-search>`     | Play a YouTube video or playlist, or queue it                |
+| `playnext`   | `query:<link-or-search>`     | Queue a YouTube video or playlist ahead of the others        |
 | `pause`      | None                         | Pause playback                                               |
 | `unpause`    | None                         | Resume playback                                              |
 | `previous`   | None                         | Play the previous song again, then the current one           |

@@ -9,6 +9,8 @@ import type {
 import type {
   AudioSource,
   QueryCompleter,
+  QueueRequest,
+  ResolvedPlaylist,
   ResolvedTrack,
   TrackAlternative,
   TrackRequest,
@@ -157,19 +159,52 @@ export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggest
   durationMs: number | undefined;
   failWith: Error | undefined;
   manual = false;
+  /** The videos a playlist link lists, each a video to look up again as its turn comes. */
+  playlist: { readonly ids: readonly string[]; readonly title?: string } | undefined;
+  readonly playlistCalls: { readonly request: QueueRequest; readonly signal: AbortSignal }[] = [];
   refuseWith: Error | undefined;
   readonly suggested: Track[] = [];
   suggestFailWith: Error | undefined;
   suggestions: readonly TrackAlternative[] = [];
+  /** Videos whose lookups fail. */
+  unavailable: ReadonlySet<string> = new Set();
 
   complete(query: string): Promise<readonly string[]> {
     this.completed.push(query);
     return Promise.resolve(this.completions);
   }
 
-  resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
+  resolve(request: QueueRequest, signal: AbortSignal): Promise<ResolvedPlaylist | ResolvedTrack>;
+  resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
+  resolve(
+    request: TrackRequest & { readonly playlistLimit?: number },
+    signal: AbortSignal,
+  ): Promise<ResolvedPlaylist | ResolvedTrack> {
     if (this.refuseWith !== undefined) throw this.refuseWith;
-    const id = URL.parse(request.query)?.searchParams.get('v') ?? 'unknown';
+    const url = URL.parse(request.query);
+    const { playlist } = this;
+    const { playlistLimit } = request;
+    if (
+      playlist !== undefined &&
+      playlistLimit !== undefined &&
+      url?.searchParams.has('list') === true
+    ) {
+      this.playlistCalls.push({ request: { ...request, playlistLimit }, signal });
+      return Promise.resolve({
+        title: playlist.title ?? 'Mixtape',
+        tracks: playlist.ids.slice(0, playlistLimit).map((id) =>
+          makeTrack({
+            id,
+            requestedBy: request.requestedBy,
+            title: `Listed ${id}`,
+            ...(this.durationMs !== undefined && { durationMs: this.durationMs }),
+          }),
+        ),
+        truncated: playlist.ids.length > playlistLimit,
+        url: request.query,
+      });
+    }
+    const id = url?.searchParams.get('v') ?? 'unknown';
     const result: ResolvedTrack = {
       ...(this.alternatives !== undefined && { alternatives: this.alternatives }),
       source: { open: () => new PassThrough() },
@@ -183,6 +218,7 @@ export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggest
     const deferred = defer<ResolvedTrack>(signal);
     this.calls.push({ deferred, request, result, signal });
     if (this.failWith !== undefined) deferred.reject(this.failWith);
+    else if (this.unavailable.has(id)) deferred.reject(new Error(`Video ${id} is unavailable`));
     else if (!this.manual) deferred.resolve(result);
     return deferred.promise;
   }

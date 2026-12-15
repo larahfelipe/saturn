@@ -8,6 +8,7 @@ import type {
 } from 'discord.js';
 
 import {
+  EmptyPlaylistError,
   ExternalServiceError,
   InvalidTrackUrlError,
   NoAudioFormatError,
@@ -586,6 +587,7 @@ export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof NoAudioFormatError) {
     return 'No suitable audio track was found for this video';
   }
+  if (error instanceof EmptyPlaylistError) return 'That playlist has no videos I can play';
   if (error instanceof TrackUnavailableError || error instanceof TrackResolutionError) {
     return 'Something went wrong while searching your song. Please, try again later';
   }

@@ -101,6 +101,18 @@ resolver if it stops being maintained.
   Discord to find a link. Only text with a scheme (`https://…`) or starting
   with a YouTube host is read as a link, so `Artist: Song` or `AC/DC` search.
   The search and the metadata lookup share the 20 s deadline.
+- **Playlists are looked up lazily.** Listing a playlist is one request;
+  looking up each of 100 videos at once would take minutes and risk YouTube's
+  rate limit. A video is looked up when it is preloaded or its turn comes, so a
+  long playlist costs one lookup per song that plays. The listing's title,
+  duration and artwork are enough for the queue and the start estimates until
+  then. A lookup that fails for a preload is tried once more at the video's
+  turn, since the failure may be transient; one that fails at its turn skips
+  the video, without retrying.
+- **Only playlist pages are playlists.** A watch link with `&list=` is a video
+  someone is listening to, so it plays that video, as before. Mixes and
+  account lists are refused: YouTube generates them per session or account,
+  and the bot has neither.
 - **Streams open shortly before the track starts**, not when it is
   requested. YouTube stream URLs expire, and a long queue would otherwise hold
   dead URLs and open connections. Only the next track is preloaded: its stream
@@ -246,6 +258,10 @@ structurally:
   counts against the same rate limit.
 - **A wrong song is not looped back.** Undo of a playing song and a swap skip
   it without the loop putting it back, since the member said it was not wanted.
+- **No Undo for a playlist.** One button for up to 100 songs would either undo
+  them all, including songs already played or edited since, or only the first,
+  which is not what its label says. Each song still has its own request ID, and
+  `remove`, `skipto` and `clear` work on them.
 - **Queue pages turn in place.** Page buttons update the reply instead of
   sending a new one, and render the queue as it is at the press, so a page
   never shows songs that have gone. Anyone can turn them, as anyone can read
@@ -276,9 +292,10 @@ structurally:
   act on a later one.
 - **Bounded queues.** A guild holds at most 100 queued songs, counting
   requests still resolving. Further `play` requests are refused before any
-  YouTube lookup.
+  YouTube lookup. A playlist fills the room left and says how many of its
+  songs fit; it lists at most 100 videos.
 - **Per-user request limit.** A user may send 5 `play` requests in any 10 s,
-  counting swaps and ✨ Similar lists, across guilds, so one user cannot flood
+  counting swaps and ✨ Similar lists, with a playlist counting once, across guilds, so one user cannot flood
   YouTube with lookups and get the bot's IP address rate-limited for every
   guild. Refused requests do not count, and limits for inactive users are
   forgotten. The limit lives in memory, so each instance and restart counts

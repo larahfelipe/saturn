@@ -1,7 +1,11 @@
 import { escapeMarkdown } from 'discord.js';
 import type { APIEmbed } from 'discord.js';
 
-import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
+import type {
+  NowPlaying,
+  QueuedPlaylist,
+  Withdrawal,
+} from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
 
@@ -130,6 +134,36 @@ export function parsePosition(text: string): number | undefined {
   if (!POSITION_PATTERN.test(time)) return undefined;
   const positionMs = time.split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000;
   return Number.isSafeInteger(positionMs) ? positionMs : undefined;
+}
+
+/**
+ * The reply to a playlist link: how many of its songs were queued and, when
+ * something already plays, where the first of them is.
+ */
+export function playlistEmbed(
+  first: Track,
+  { complete, count, title, url }: QueuedPlaylist,
+  queued?: { readonly position: number; readonly startsInMs: number | undefined },
+  now = new Date(),
+): APIEmbed {
+  const songs = `${count} ${count === 1 ? 'song' : 'songs'}`;
+  const link = markdownLink(title, url);
+  const lines = [
+    complete
+      ? `<@${first.requestedBy}> added ${songs} from ${link}`
+      : `<@${first.requestedBy}> added the first ${songs} from ${link}, as many as the queue has room for`,
+  ];
+  if (queued !== undefined) {
+    lines.push(`The first one is at position ${queued.position}`);
+    if (queued.startsInMs !== undefined) lines.push(startText(queued.startsInMs));
+  }
+  return {
+    author: { name: 'Queued playlist' },
+    color: COLORS.queued,
+    description: lines.join('\n'),
+    ...(first.artworkUrl !== undefined && { thumbnail: { url: first.artworkUrl } }),
+    timestamp: now.toISOString(),
+  };
 }
 
 export function queuedEmbed(

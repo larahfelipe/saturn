@@ -10,6 +10,7 @@ import {
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   parsePosition,
+  playlistEmbed,
   queuedEmbed,
   queueEmbed,
   queuePages,
@@ -21,6 +22,12 @@ import { makeTrack } from '../../../fixtures/tracks.ts';
 
 const NOW = new Date('2026-11-14T12:00:00.000Z');
 const BOT = { avatarUrl: 'https://cdn.discordapp.com/avatars/1/a.png', username: 'Saturn' };
+const PLAYLIST = {
+  complete: true,
+  count: 12,
+  title: 'Road [trip]',
+  url: 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI',
+};
 
 describe('embeds', () => {
   it('builds the standard embed', () => {
@@ -130,6 +137,42 @@ describe('embeds', () => {
 
     expect(queuedEmbed(track, 2, startsInMs, NOW).description).toBe(
       `Added to the queue by <@42> at position 2\n${line}`,
+    );
+  });
+});
+
+describe(playlistEmbed, () => {
+  const first = makeTrack({ requestedBy: '42' });
+  const link = String.raw`[Road \[trip\]](${PLAYLIST.url})`;
+
+  it('says how many songs of the playlist were queued, and by whom', () => {
+    expect(playlistEmbed(first, PLAYLIST, undefined, NOW)).toEqual({
+      author: { name: 'Queued playlist' },
+      color: 0xff_b3_19,
+      description: `<@42> added 12 songs from ${link}`,
+      thumbnail: { url: first.artworkUrl },
+      timestamp: '2026-11-14T12:00:00.000Z',
+    });
+  });
+
+  it('says when only the first songs fit in the queue', () => {
+    expect(playlistEmbed(first, { ...PLAYLIST, complete: false, count: 1 }).description).toBe(
+      `<@42> added the first 1 song from ${link}, as many as the queue has room for`,
+    );
+  });
+
+  it('tells where the first song is and when it starts while something plays', () => {
+    expect(playlistEmbed(first, PLAYLIST, { position: 3, startsInMs: 540_000 }).description).toBe(
+      `<@42> added 12 songs from ${link}\nThe first one is at position 3\nStarts in about 9 minutes`,
+    );
+    expect(playlistEmbed(first, PLAYLIST, { position: 3, startsInMs: undefined }).description).toBe(
+      `<@42> added 12 songs from ${link}\nThe first one is at position 3`,
+    );
+  });
+
+  it('leaves out the thumbnail of a song without artwork', () => {
+    expect(playlistEmbed(makeTrack({ artworkUrl: undefined }), PLAYLIST)).not.toHaveProperty(
+      'thumbnail',
     );
   });
 });
