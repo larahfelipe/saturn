@@ -168,6 +168,16 @@ describe(playerCard, () => {
     );
   });
 
+  it('says who jumped to a time', () => {
+    const payload = playerCard(
+      view({ note: { kind: 'seek', positionMs: 83_500, userId: '300000000000000003' } }),
+    );
+
+    expect(texts(payload).at(-1)).toBe(
+      '-# Requested by <@100000000000000001> · <@300000000000000003> jumped to 1:23',
+    );
+  });
+
   it('shows the chapter playing in a long video, paused or not', () => {
     const album = makeTrack({
       chapters: [

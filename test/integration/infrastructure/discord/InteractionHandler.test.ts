@@ -15,6 +15,8 @@ import {
   QueuePositionError,
   RateLimitedError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
@@ -606,6 +608,23 @@ describe(InteractionHandler, () => {
         expect(recorded).toEqual([]);
       },
     );
+
+    it('offers the chapters of the current song for /seek', async () => {
+      resolver.chapters = [
+        { startMs: 0, title: 'Intro' },
+        { startMs: 40_000, title: 'Harbor Lights' },
+      ];
+      await handler.handle(playInteraction().asInteraction());
+      await flush();
+      const interaction = new FakeAutocompleteInteraction('seek', {
+        name: 'position',
+        value: 'harb',
+      });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[{ name: '0:40 · Harbor Lights', value: '0:40' }]]);
+    });
 
     it('offers no choices for a command without suggestions', async () => {
       const interaction = new FakeAutocompleteInteraction('loop', { name: 'mode', value: 'tr' });
@@ -1607,6 +1626,8 @@ describe(userErrorMessage, () => {
     [new PlayerUnavailableError(), 'Saturn is shutting down. Please, try again later'],
     [new RequestNotFoundError(), 'That song is no longer in the queue'],
     [new NotRequesterError(), 'Only the member who added this song can change it'],
+    [new SeekPositionError(213_000), 'That is past the end of the song, which lasts 3:33'],
+    [new SeekUnavailableError(), 'A live stream cannot jump to a time'],
     [new Error('boom'), undefined],
     ['not an error', undefined],
   ])('maps %o', (error, message) => {

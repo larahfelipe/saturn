@@ -9,6 +9,7 @@ import {
   formatSpan,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
+  parsePosition,
   queuedEmbed,
   queueEmbed,
   queuePages,
@@ -294,4 +295,25 @@ describe(formatDuration, () => {
   ])('formats %i ms as %s', (durationMs, expected) => {
     expect(formatDuration(durationMs)).toBe(expected);
   });
+});
+
+describe(parsePosition, () => {
+  it.each([
+    ['83', 83_000],
+    ['0', 0],
+    ['1:23', 83_000],
+    ['1:5', 65_000],
+    ['90:00', 5_400_000],
+    ['1:02:03', 3_723_000],
+    [' 0:05 ', 5000],
+  ])('reads %j as %i ms', (text, positionMs) => {
+    expect(parsePosition(text)).toBe(positionMs);
+  });
+
+  it.each(['', 'soon', '1:60', '1:2:3:4', '-5', '1.5', ':30', '1:', '1:234', '9'.repeat(20)])(
+    'refuses %j',
+    (text) => {
+      expect(parsePosition(text)).toBeUndefined();
+    },
+  );
 });

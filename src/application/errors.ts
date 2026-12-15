@@ -89,6 +89,21 @@ export class RequestNotFoundError extends UserInputError {
   }
 }
 
+export class SeekPositionError extends UserInputError {
+  readonly durationMs: number;
+
+  constructor(durationMs: number) {
+    super(`The position is past the end of the song (${durationMs} ms)`);
+    this.durationMs = durationMs;
+  }
+}
+
+export class SeekUnavailableError extends UserInputError {
+  constructor() {
+    super('A live stream has no position to seek to');
+  }
+}
+
 export class TrackNotFoundError extends UserInputError {
   constructor() {
     super('No YouTube video matches the search');

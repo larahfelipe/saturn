@@ -7,11 +7,13 @@ import {
   NotListeningError,
   NotRequesterError,
   QueuePositionError,
+  SeekPositionError,
 } from '../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
 import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import {
+  chapterChoices,
   createCommandHandlers,
   queryChoices,
   runControl,
@@ -36,6 +38,11 @@ const COMPLETIONS = {
   complete: (query: string): Promise<readonly string[]> =>
     Promise.resolve([`${query} lyrics`, query.toUpperCase(), `${query} live`]),
 };
+const CHAPTERS = [
+  { startMs: 0, title: 'Intro' },
+  { startMs: 40_000, title: 'Harbor Lights' },
+  { startMs: 95_000, title: 'Outro' },
+];
 const ALTERNATIVES = [
   { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
   { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
@@ -117,6 +124,25 @@ describe('command handlers', () => {
 
   function upcomingIds(): string[] {
     return playback.upcoming(GUILD_ID).map(({ id }) => id);
+  }
+
+  function seekTo(position: string, overrides: ContextOverrides = {}) {
+    return handlers.seek.execute(
+      context({ option: (name) => (name === 'position' ? position : undefined), ...overrides }),
+    );
+  }
+
+  function positionChoices(value: string) {
+    return handlers.seek.autocomplete?.({
+      guildId: GUILD_ID,
+      option: { name: 'position', value },
+      userId: '42',
+    });
+  }
+
+  /** Where each playback of the voice session started in its track. */
+  function startsOf(): number[] {
+    return voice.lastSession?.playbacks.map(({ startMs }) => startMs) ?? [];
   }
 
   async function playAndReply(): Promise<FakeCardMessage> {
@@ -526,6 +552,69 @@ describe('command handlers', () => {
     expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
   });
 
+  describe('seek', () => {
+    beforeEach(() => {
+      resolver.chapters = CHAPTERS;
+    });
+
+    it('jumps to a time in the current song', async () => {
+      await playAndReply();
+
+      expect(await seekTo('1:23')).toEqual({ content: 'Jumped to 1:23 ⏩' });
+      await flush();
+
+      expect(startsOf()).toEqual([0, 83_000]);
+    });
+
+    it('jumps to the first chapter whose title contains the text', async () => {
+      await playAndReply();
+
+      expect(await seekTo('harbor')).toEqual({ content: 'Jumped to 0:40 ⏩' });
+      await flush();
+
+      expect(startsOf()).toEqual([0, 40_000]);
+    });
+
+    it('explains how to write a position it cannot read', async () => {
+      await playAndReply();
+
+      const reply = await seekTo('chorus');
+
+      expect(reply.embeds?.[0]?.description).toBe(
+        'Use a time like 1:23 or 83, or pick one of the chapters',
+      );
+      expect(startsOf()).toEqual([0]);
+    });
+
+    it('refuses a time past the end of the song', async () => {
+      await playAndReply();
+
+      expect(() => seekTo('3:33')).toThrow(SeekPositionError);
+    });
+
+    it('reports an idle player', async () => {
+      expect(await seekTo('1:00')).toEqual({ content: 'There is no song playing right now' });
+    });
+
+    it("refuses members outside the bot's voice channel", async () => {
+      await playAndReply();
+
+      expect(() => seekTo('1:00', { voiceChannelId: 'voice-other' })).toThrow(NotListeningError);
+      expect(startsOf()).toEqual([0]);
+    });
+
+    it('offers the chapters of the current song', async () => {
+      expect(await positionChoices('')).toEqual([]);
+
+      await playAndReply();
+
+      expect(await positionChoices('tro')).toEqual([
+        { name: '0:00 · Intro', value: '0:00' },
+        { name: '1:35 · Outro', value: '1:35' },
+      ]);
+    });
+  });
+
   it('reports an idle player for a loop', async () => {
     expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
       content: 'There is no song playing right now',
@@ -584,6 +673,7 @@ describe('command handlers', () => {
         '`/previous` - Play the previous song again',
         '`/skip` - Skip the currently playing song',
         '`/skipto` - Skip to a song in the queue',
+        '`/seek` - Jump to a time or chapter of the current song',
         '`/stop` - Stop playback and clear the queue',
         '`/nowplaying` - Show the currently playing song and its progress',
         '`/queue` - Show the songs in the queue',
@@ -622,6 +712,44 @@ describe(queryChoices, () => {
     const completions = Array.from({ length: 30 }, (_, index) => `song ${index}`);
 
     expect(queryChoices('song', completions)).toHaveLength(25);
+  });
+});
+
+describe(chapterChoices, () => {
+  it('offers every chapter as its time and title for blank text', () => {
+    const chapters = [
+      { startMs: 0, title: '' },
+      { startMs: 3_723_000, title: 'Finale' },
+    ];
+
+    expect(chapterChoices(chapters, ' ')).toEqual([
+      { name: '0:00', value: '0:00' },
+      { name: '1:02:03 · Finale', value: '1:02:03' },
+    ]);
+  });
+
+  it('matches the title whatever its case, or the start of the time', () => {
+    const chapters = [
+      { startMs: 0, title: 'Intro' },
+      { startMs: 61_000, title: 'Verse' },
+      { startMs: 125_000, title: 'Bridge to the INTRO' },
+    ];
+
+    expect(chapterChoices(chapters, 'intro').map(({ value }) => value)).toEqual(['0:00', '2:05']);
+    expect(chapterChoices(chapters, '1:').map(({ value }) => value)).toEqual(['1:01']);
+  });
+
+  it('cuts a long title and offers at most 25 chapters', () => {
+    const chapters = Array.from({ length: 30 }, (_, index) => ({
+      startMs: index * 60_000,
+      title: 'x'.repeat(120),
+    }));
+
+    const choices = chapterChoices(chapters, '');
+
+    expect(choices).toHaveLength(25);
+    expect(choices[0]?.name).toHaveLength(100);
+    expect(choices[0]?.name.endsWith('x…')).toBe(true);
   });
 });
 
@@ -678,6 +806,7 @@ describe(runControl, () => {
     [{ kind: 'pause' } as const, 'paused by <@77>', 'paused'],
     [{ kind: 'loop', mode: 'queue' } as const, '<@77> set the loop to queue', 'playing'],
     [{ kind: 'shuffle' } as const, 'shuffled by <@77>', 'playing'],
+    [{ kind: 'seek', positionMs: 83_000 } as const, '<@77> jumped to 1:23', 'playing'],
   ])('applies %o and credits the member on the card', async (control, note, status) => {
     expect(runControl({ cards, playback }, control, member)).toBe(true);
     await flushTimers();

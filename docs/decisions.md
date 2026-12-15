@@ -190,6 +190,13 @@ structurally:
 
 ## Player card
 
+- **Seeking replays the entry in place.** Unlike a loop or `previous`, a seek
+  does not requeue: the playback loop plays the same entry again from the
+  position, so the track starts once for the observer and the card, and goes
+  back to the queue or the history once, when it ends. A
+  pending seek is cleared by anything that drops the track (skip, stop,
+  `previous`, a queue edit), so the last action wins. Seeking a paused track
+  resumes it rather than leaving a new playback paused at the position.
 - **One live card per guild.** It is posted when a song starts, in the
   channel of the latest `play`, and the previous one is deleted, so the channel
   does not fill with stale controls. The first song's card is the `play` reply

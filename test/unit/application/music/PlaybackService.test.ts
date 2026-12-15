@@ -135,6 +135,7 @@ describe(PlaybackService, () => {
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.previous('guild-1', 'voice-guild-1')).toBe(false);
+    expect(service.seek('guild-1', 'voice-guild-1', 1000)).toBe(false);
     expect(service.stop('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.loop('guild-1', 'voice-guild-1', 'track')).toBe(false);
     expect(registry.size).toBe(0);
@@ -273,6 +274,9 @@ describe(PlaybackService, () => {
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(true);
     expect(service.loop('guild-1', 'voice-guild-1', 'queue')).toBe(true);
     expect(service.nowPlaying('guild-1')?.loop).toBe('queue');
+    expect(service.seek('guild-1', 'voice-guild-1', 30_000)).toBe(true);
+    await flush();
+    expect(voice.lastSession?.current?.startMs).toBe(30_000);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(true);
     await flush();
     expect(registry.get('guild-1')?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
@@ -308,6 +312,7 @@ describe(PlaybackService, () => {
       expect(() => service.move('guild-1', channelId, 1, 1)).toThrow(NotListeningError);
       expect(() => service.skipTo('guild-1', channelId, 1)).toThrow(NotListeningError);
       expect(() => service.loop('guild-1', channelId, 'track')).toThrow(NotListeningError);
+      expect(() => service.seek('guild-1', channelId, 1000)).toThrow(NotListeningError);
       expect(() => service.withdraw('guild-1', channelId, 'request', 'user')).toThrow(
         NotListeningError,
       );

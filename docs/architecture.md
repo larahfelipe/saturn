@@ -178,6 +178,18 @@ instead of being copied. A track that failed, was withdrawn or swapped, or
 plays again at once (a track loop, or the only song of a queue loop) is not
 remembered, and the history is cleared when the player leaves the channel.
 
+`seek` plays the current track again from a position, as the same play of it:
+the player aborts the track's signal, and once its playback has stopped, plays
+the same source from the position instead of moving on. YouTube then sends the
+part of the file holding the position, and FFmpeg drops the audio before it
+(see [decisions](decisions.md)). The observer hears no new start, only a change, and the track goes back to
+the queue or the history once, when it ends. A seek resumes a paused track,
+since a new playback starts unpaused. A skip, stop, `previous` or queue edit
+that drops the track while it is stopping wins over the seek. A live stream,
+or a position at or past the end, is refused. The command reads `1:02:03`,
+`1:23` or `83`, or else takes the first chapter whose title contains the text,
+and suggests the current track's chapters as the member types.
+
 `loop` sets the player's loop mode while a track plays. When a track ends, the
 playback loop puts it back before dequeuing the next one: at the front in
 `track` mode, unless it was skipped, and at the end in `queue` mode, skipped

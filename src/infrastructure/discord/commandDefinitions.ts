@@ -25,6 +25,7 @@ export type CommandName =
   | 'previous'
   | 'queue'
   | 'remove'
+  | 'seek'
   | 'shuffle'
   | 'skip'
   | 'skipto'
@@ -63,6 +64,9 @@ function positionOption(
 /** Room for a YouTube link with its playlist and tracking parameters. */
 export const MAX_QUERY_LENGTH = 300;
 
+/** Room for a chapter's title, which a member can type instead of a time. */
+const MAX_POSITION_LENGTH = 100;
+
 const LOOP_CHOICES: readonly { readonly name: string; readonly value: LoopMode }[] = [
   { name: 'Off', value: 'off' },
   { name: 'Current song', value: 'track' },
@@ -88,6 +92,16 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   define('skip', 'Skip the currently playing song'),
   define('skipto', 'Skip to a song in the queue', (builder) =>
     builder.addIntegerOption(positionOption('position', 'The queue position of the song')),
+  ),
+  define('seek', 'Jump to a time or chapter of the current song', (builder) =>
+    builder.addStringOption((option) =>
+      option
+        .setName('position')
+        .setDescription('A time like 1:23, or a chapter')
+        .setRequired(true)
+        .setMaxLength(MAX_POSITION_LENGTH)
+        .setAutocomplete(true),
+    ),
   ),
   define('stop', 'Stop playback and clear the queue'),
   define('nowplaying', 'Show the currently playing song and its progress'),

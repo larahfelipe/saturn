@@ -25,6 +25,7 @@ function handlers(): Record<CommandName, CommandHandler> {
     previous: reply('previous'),
     queue: reply('queue'),
     remove: reply('remove'),
+    seek: reply('seek'),
     shuffle: reply('shuffle'),
     skip: reply('skip'),
     skipto: reply('skipto'),
@@ -47,6 +48,7 @@ describe('command definitions', () => {
       ['previous', 'Play the previous song again'],
       ['skip', 'Skip the currently playing song'],
       ['skipto', 'Skip to a song in the queue'],
+      ['seek', 'Jump to a time or chapter of the current song'],
       ['stop', 'Stop playback and clear the queue'],
       ['nowplaying', 'Show the currently playing song and its progress'],
       ['queue', 'Show the songs in the queue'],
@@ -74,6 +76,19 @@ describe('command definitions', () => {
         description: 'A YouTube video link, or what to search for',
         max_length: 300,
         name: 'query',
+        required: true,
+        type: ApplicationCommandOptionType.String,
+      }),
+    ]);
+  });
+
+  it('takes a time or chapter to seek to, with suggestions', () => {
+    expect(optionsOf('seek')).toEqual([
+      expect.objectContaining({
+        autocomplete: true,
+        description: 'A time like 1:23, or a chapter',
+        max_length: 100,
+        name: 'position',
         required: true,
         type: ApplicationCommandOptionType.String,
       }),

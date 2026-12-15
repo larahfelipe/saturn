@@ -5,6 +5,7 @@ import type { PlaybackService } from '../../application/music/PlaybackService.ts
 import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
+import type { TrackChapter } from '../../domain/music/Track.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
@@ -12,10 +13,12 @@ import {
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
+  formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
+  parsePosition,
   QUEUE_CLEARED_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
@@ -59,7 +62,9 @@ export interface CommandDependencies extends ControlDependencies {
 
 export interface CommandHandler {
   /** Choices for the option a member is typing. */
-  autocomplete?(context: AutocompleteContext): Promise<readonly AutocompleteChoice[]>;
+  autocomplete?(
+    context: AutocompleteContext,
+  ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
   readonly defer?: boolean;
   execute(context: CommandContext): Promise<Reply> | Reply;
 }
@@ -67,7 +72,8 @@ export interface CommandHandler {
 /** A playback change a member can make with a command or a player card button. */
 export type Control =
   | { readonly kind: 'loop'; readonly mode: LoopMode }
-  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' };
+  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' }
+  | { readonly kind: 'seek'; readonly positionMs: number };
 
 export interface ControlContext {
   readonly guildId: string;
@@ -84,6 +90,8 @@ export interface ControlDependencies {
 const MAX_CHOICES = 25;
 const MAX_CHOICE_LENGTH = 100;
 
+const POSITION_HINT = 'Use a time like 1:23 or 83, or pick one of the chapters';
+
 export interface Reply {
   /**
    * Sends the live player card instead of the other fields, which become the
@@ -97,6 +105,23 @@ export interface Reply {
   readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
 }
 
+/** The chapters whose title or time contains what the member typed, as times to jump to. */
+export function chapterChoices(
+  chapters: readonly TrackChapter[],
+  typed: string,
+): AutocompleteChoice[] {
+  return chaptersMatching(chapters, typed)
+    .slice(0, MAX_CHOICES)
+    .map(({ startMs, title }) => {
+      const time = formatDuration(startMs);
+      const name = title.length === 0 ? time : `${time} · ${title}`;
+      return {
+        name: name.length > MAX_CHOICE_LENGTH ? `${name.slice(0, MAX_CHOICE_LENGTH - 1)}…` : name,
+        value: time,
+      };
+    });
+}
+
 export function controlMessage(control: Control): string {
   switch (control.kind) {
     case 'loop': {
@@ -108,6 +133,9 @@ export function controlMessage(control: Control): string {
     case 'skip':
     case 'stop': {
       return CONTROL_MESSAGES[control.kind];
+    }
+    case 'seek': {
+      return `Jumped to ${formatDuration(control.positionMs)} ⏩`;
     }
     case 'shuffle': {
       return QUEUE_SHUFFLED_MESSAGE;
@@ -238,6 +266,18 @@ export function createCommandHandlers(
         return queueChanged(`Removed ${trackLink(track)} from the queue`);
       },
     },
+    seek: {
+      autocomplete: ({ guildId, option }) =>
+        chapterChoices(playback.nowPlaying(guildId)?.track.chapters ?? [], option.value),
+      execute: (context) => {
+        const text = context.option('position');
+        if (text === undefined) return missingOption('position');
+        const chapters = playback.nowPlaying(context.guildId)?.track.chapters ?? [];
+        const positionMs = parsePosition(text) ?? chaptersMatching(chapters, text)[0]?.startMs;
+        if (positionMs === undefined) return { embeds: [errorEmbed(bot(), POSITION_HINT)] };
+        return control({ kind: 'seek', positionMs }).execute(context);
+      },
+    },
     shuffle: control({ kind: 'shuffle' }, EMPTY_QUEUE_MESSAGE),
     skip: control({ kind: 'skip' }),
     skipto: {
@@ -311,6 +351,11 @@ export function runControl(
         playback.resume(guildId, voiceChannelId),
       );
     }
+    case 'seek': {
+      return cards.attribute(guildId, { ...control, userId }, () =>
+        playback.seek(guildId, voiceChannelId, control.positionMs),
+      );
+    }
     case 'shuffle': {
       return cards.attribute(
         guildId,
@@ -347,5 +392,13 @@ export function withdrawRequest(
     { kind: 'skip', track, userId },
     withdraw,
     ({ playing }) => playing,
+  );
+}
+
+function chaptersMatching(chapters: readonly TrackChapter[], text: string): TrackChapter[] {
+  const needle = text.trim().toLowerCase();
+  return chapters.filter(
+    ({ startMs, title }) =>
+      title.toLowerCase().includes(needle) || formatDuration(startMs).startsWith(needle),
   );
 }

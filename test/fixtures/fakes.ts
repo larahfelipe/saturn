@@ -21,7 +21,7 @@ import type {
   VoiceConnector,
   VoiceTarget,
 } from '../../src/application/ports/Voice.ts';
-import type { Track } from '../../src/domain/music/Track.ts';
+import type { Track, TrackChapter } from '../../src/domain/music/Track.ts';
 import { makeTrack } from './tracks.ts';
 
 export interface ConnectCall {
@@ -43,6 +43,7 @@ export interface Playback {
   inProgress: boolean;
   readonly signal: AbortSignal;
   readonly source: AudioSource;
+  readonly startMs: number;
 }
 
 export interface PreloadCall {
@@ -106,7 +107,7 @@ export class FakeAudioSession implements AudioSession {
     return true;
   }
 
-  play(source: AudioSource, signal: AbortSignal): Promise<void> {
+  play(source: AudioSource, signal: AbortSignal, startMs = 0): Promise<void> {
     const { promise, reject, resolve } = Promise.withResolvers<undefined>();
     this.paused = false;
     const playback: Playback = {
@@ -121,6 +122,7 @@ export class FakeAudioSession implements AudioSession {
       inProgress: true,
       signal,
       source,
+      startMs,
     };
     if (this.settleOnAbort) {
       signal.addEventListener(
@@ -149,6 +151,7 @@ export class FakeAudioSession implements AudioSession {
 export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggester {
   alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
+  chapters: readonly TrackChapter[] = [];
   readonly completed: string[] = [];
   completions: readonly string[] = [];
   durationMs: number | undefined;
@@ -171,6 +174,7 @@ export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggest
       ...(this.alternatives !== undefined && { alternatives: this.alternatives }),
       source: { open: () => new PassThrough() },
       track: makeTrack({
+        chapters: this.chapters,
         id,
         requestedBy: request.requestedBy,
         ...(this.durationMs !== undefined && { durationMs: this.durationMs }),

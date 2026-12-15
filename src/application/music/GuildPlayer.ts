@@ -12,6 +12,8 @@ import {
   QueueFullError,
   QueuePositionError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   VoiceConnectionError,
 } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
@@ -121,6 +123,10 @@ export interface GuildPlayerOptions {
  * Tracks that played are remembered, newest last, so `previous` can go back
  * through them. A failed, withdrawn or replaced track is not remembered, nor
  * one that plays again at once.
+ *
+ * Seeking plays the current track again from a position, as the same play of
+ * it: the observer hears no new start, and the track goes back to the queue or
+ * the history only once, when it ends.
  */
 export class GuildPlayer {
   readonly guildId: string;
@@ -181,6 +187,8 @@ export class GuildPlayer {
   readonly #queue = new TrackQueue<QueueEntry>();
   readonly #requestIds: () => string;
   readonly #resolver: TrackResolver;
+  /** Where the current track plays again from, once its playback has stopped. */
+  #seek: { readonly entry: QueueEntry; readonly positionMs: number } | undefined;
   #session: AudioSession | undefined;
   #state: PlaybackState<Track> = IDLE;
   #tail: Promise<unknown> = Promise.resolve();
@@ -293,6 +301,24 @@ export class GuildPlayer {
     return this.#control({ type: 'resume' }, (session) => session.resume());
   }
 
+  /**
+   * Plays the current track from `positionMs`, resuming it if paused. False
+   * when no track plays.
+   */
+  seek(positionMs: number): boolean {
+    const entry = this.#hasTrack() ? this.#playing() : undefined;
+    if (entry === undefined) return false;
+    const { durationMs } = entry.track;
+    if (durationMs === 0) throw new SeekUnavailableError();
+    if (!Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs >= durationMs) {
+      throw new SeekPositionError(durationMs);
+    }
+    this.#seek = { entry, positionMs };
+    this.#track?.abort();
+    if (this.#state.status === 'paused') this.#setState({ type: 'resume' });
+    return true;
+  }
+
   /** Sets the loop mode while a track plays; false when none does. */
   setLoop(mode: LoopMode): boolean {
     if (!this.#hasTrack()) return false;
@@ -311,7 +337,7 @@ export class GuildPlayer {
 
   skip(): boolean {
     if (!this.#hasTrack()) return false;
-    this.#track?.abort();
+    this.#endTrack();
     return true;
   }
 
@@ -320,7 +346,7 @@ export class GuildPlayer {
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
     this.#changed();
-    this.#track?.abort();
+    this.#endTrack();
     return entry.track;
   }
 
@@ -466,7 +492,7 @@ export class GuildPlayer {
 
   #drop(entry: QueueEntry): void {
     this.#dropped = entry;
-    this.#track?.abort();
+    this.#endTrack();
     this.#refreshPreload();
   }
 
@@ -482,6 +508,12 @@ export class GuildPlayer {
     clearTimeout(this.#preloadTimer);
     this.#preloadTimer = undefined;
     this.#preloadDue = false;
+  }
+
+  /** Stops the current track for good, even when it was about to play again from a position. */
+  #endTrack(): void {
+    this.#seek = undefined;
+    this.#track?.abort();
   }
 
   /**
@@ -521,6 +553,7 @@ export class GuildPlayer {
 
     this.#queue.clear();
     this.#current = undefined;
+    this.#seek = undefined;
     this.#track = undefined;
     if (canTransition(this.#state, { type: 'stop' })) this.#setState({ type: 'stop' });
     this.#disconnect();
@@ -600,8 +633,37 @@ export class GuildPlayer {
     return { alternatives, position, requestId, startsInMs, status: 'queued', track };
   }
 
+  /**
+   * Plays `entry` to its end, again from each position it is sought to.
+   * Resolves whether it was skipped, or rejects with the error that ended it.
+   */
+  async #playEntry(session: AudioSession, entry: QueueEntry, epoch: AbortSignal): Promise<boolean> {
+    let startMs = 0;
+    for (let sought = false; ; sought = true) {
+      const track = new AbortController();
+      this.#track = track;
+      const signal = AbortSignal.any([epoch, track.signal]);
+      this.#releasePreload(startMs === 0 ? entry : undefined);
+      const playback = session.play(entry.source, signal, startMs);
+      if (sought) this.#changed();
+      this.#watchPreload(session, entry.track);
+      try {
+        await playback;
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        this.#endPreloadWindow();
+      }
+      const seek = this.#seek;
+      this.#seek = undefined;
+      if (seek?.entry !== entry || epoch.aborted) return track.signal.aborted;
+      startMs = seek.positionMs;
+    }
+  }
+
   /** The current track, unless it is already being skipped. */
   #playing(): QueueEntry | undefined {
+    if (this.#seek !== undefined) return this.#seek.entry;
     return this.#track?.signal.aborted === false ? this.#current : undefined;
   }
 
@@ -653,24 +715,15 @@ export class GuildPlayer {
       this.#notify((observer) => {
         observer.trackStarted(this.guildId, entry.track);
       });
-      const track = new AbortController();
       this.#current = entry;
-      this.#track = track;
-      const signal = AbortSignal.any([epoch, track.signal]);
-      this.#releasePreload(entry);
-      this.#watchPreload(session, entry.track);
-      let failed = false;
+      let skipped: boolean;
       try {
-        await session.play(entry.source, signal);
+        skipped = await this.#playEntry(session, entry, epoch);
       } catch (error) {
-        if (!signal.aborted) {
-          failed = true;
-          this.#logger.error({ err: error, trackId: entry.track.id }, 'track playback failed');
-        }
-      } finally {
-        this.#endPreloadWindow();
+        this.#logger.error({ err: error, trackId: entry.track.id }, 'track playback failed');
+        continue;
       }
-      if (!failed) this.#retire(entry, epoch, track.signal.aborted);
+      this.#retire(entry, epoch, skipped);
     }
   }
 

@@ -10,6 +10,8 @@ import {
   QueueFullError,
   QueuePositionError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   TrackUnavailableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
@@ -113,6 +115,17 @@ describe(GuildPlayer, () => {
 
   async function finish(): Promise<void> {
     session().current?.finish();
+    await flush();
+  }
+
+  /** Where each playback of the session started in its track. */
+  function startsOf(): number[] {
+    return session().playbacks.map(({ startMs }) => startMs);
+  }
+
+  /** Lets a playback that ignores its abort signal stop at last. */
+  async function stopPlayback(index: number): Promise<void> {
+    session().playbacks[index]?.finish();
     await flush();
   }
 
@@ -1000,6 +1013,213 @@ describe(GuildPlayer, () => {
         await flush();
         expect(session().current?.source).toBe(sourceOf(0));
         expect(session().preloads.at(-1)?.signal.aborted).toBe(false);
+      });
+    });
+  });
+
+  describe('seek', () => {
+    it('plays the current track again from the position, as the same play', async () => {
+      const observer = new RecordingObserver();
+      player = new GuildPlayer({ guildId: 'guild-1', logger, observer, onIdle, resolver, voice });
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      observer.events.length = 0;
+
+      expect(player.seek(61_500)).toBe(true);
+      await flush();
+
+      expect(startsOf()).toEqual([0, 61_500]);
+      expect(session().playbacks.map(({ source }) => source)).toEqual([sourceOf(0), sourceOf(0)]);
+      expect(session().playbacks[0]?.signal.aborted).toBe(true);
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      expect(observer.events).toEqual(['changed']);
+    });
+
+    it('puts the track back in the queue and the history once, when it ends', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      player.setLoop('queue');
+      player.seek(1000);
+      await flush();
+      player.seek(2000);
+      await flush();
+
+      expect(player.nowPlaying?.hasPrevious).toBe(false);
+      await finish();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(upcomingIds()).toEqual(['aaaaaaaaaaa']);
+      player.setLoop('off');
+      await goBack();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(() => player.previous()).toThrow(NoPreviousTrackError);
+    });
+
+    it('plays from the start again', async () => {
+      await playAll('aaaaaaaaaaa');
+
+      expect(player.seek(0)).toBe(true);
+      await flush();
+
+      expect(startsOf()).toEqual([0, 0]);
+    });
+
+    it('resumes a paused track', async () => {
+      await playAll('aaaaaaaaaaa');
+      player.pause();
+
+      player.seek(30_000);
+      await flush();
+
+      expect(player.state.status).toBe('playing');
+      expect(player.nowPlaying?.paused).toBe(false);
+      expect(session().paused).toBe(false);
+    });
+
+    it.each([213_000, 500_000, -1, 1.5, NaN])(
+      'refuses position %d of a 3:33 track and keeps playing',
+      async (positionMs) => {
+        await playAll('aaaaaaaaaaa');
+
+        expect(() => player.seek(positionMs)).toThrow(new SeekPositionError(213_000));
+        await flush();
+
+        expect(startsOf()).toEqual([0]);
+        expect(session().current?.signal.aborted).toBe(false);
+      },
+    );
+
+    it('refuses a live stream', async () => {
+      await requestTrack('aaaaaaaaaaa', 0);
+
+      expect(() => player.seek(1000)).toThrow(SeekUnavailableError);
+    });
+
+    it('does nothing while idle or between tracks', async () => {
+      expect(player.seek(1000)).toBe(false);
+
+      const { second } = await drainWhileResolving();
+
+      expect(player.state.status).toBe('waiting');
+      expect(player.seek(1000)).toBe(false);
+      resolver.calls[1]?.deferred.resolve(resolver.calls[1].result);
+      await second;
+    });
+
+    describe('while the track is still stopping', () => {
+      beforeEach(() => {
+        voice.settleOnAbort = false;
+      });
+
+      it('plays from the last position asked', async () => {
+        await playAll('aaaaaaaaaaa');
+        player.seek(10_000);
+        player.seek(20_000);
+
+        await stopPlayback(0);
+
+        expect(startsOf()).toEqual([0, 20_000]);
+      });
+
+      it('skips instead when asked to skip', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        player.seek(10_000);
+        expect(player.skip()).toBe(true);
+
+        await stopPlayback(0);
+
+        expect(playingId()).toBe('bbbbbbbbbbb');
+        expect(session().current?.source).toBe(sourceOf(1));
+        expect(startsOf()).toEqual([0, 0]);
+      });
+
+      it('goes back instead when asked to go back', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        await stopPlayback(0);
+        player.seek(10_000);
+
+        await goBack();
+        await stopPlayback(1);
+
+        expect(playingId()).toBe('aaaaaaaaaaa');
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+        expect(startsOf()).toEqual([0, 0, 0]);
+      });
+
+      it('stops instead when stopped', async () => {
+        await playAll('aaaaaaaaaaa');
+        player.seek(10_000);
+        player.stop();
+
+        await stopPlayback(0);
+
+        expect(player.state.status).toBe('idle');
+        expect(startsOf()).toEqual([0]);
+      });
+    });
+
+    it('skips the track when it fails to play from the position', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      player.seek(10_000);
+      await flush();
+
+      session().current?.fail(new Error('stream refused'));
+      await flush();
+
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(logger.contextOf('error', 'track playback failed')).toEqual({
+        err: new Error('stream refused'),
+        trackId: 'aaaaaaaaaaa',
+      });
+      expect(upcomingIds()).toEqual([]);
+    });
+
+    describe('preloading', () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('releases the next track sought away from the end, and preloads it again later', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(1));
+
+        player.seek(10_000);
+        session().elapsedMs = 10_000;
+        await flush();
+
+        expect(session().preloads[0]?.signal.aborted).toBe(true);
+        expect(session().preloaded).toBeUndefined();
+        session().elapsedMs = PRELOAD_DUE_MS;
+        vi.advanceTimersByTime(PRELOAD_DUE_MS - 10_000);
+        expect(session().preloaded).toBe(sourceOf(1));
+      });
+
+      it('preloads the next track at once when sought into the last seconds', async () => {
+        await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+        player.seek(PRELOAD_DUE_MS + 1000);
+        session().elapsedMs = PRELOAD_DUE_MS + 1000;
+        await flush();
+
+        expect(session().preloaded).toBe(sourceOf(1));
+      });
+
+      it('lets a looped track start from its preload only from the start', async () => {
+        await playAll('aaaaaaaaaaa');
+        player.setLoop('track');
+        reachPreloadWindow();
+        expect(session().preloaded).toBe(sourceOf(0));
+
+        player.seek(5000);
+        session().elapsedMs = 5000;
+        await flush();
+
+        expect(session().preloads[0]?.signal.aborted).toBe(true);
+        expect(startsOf()).toEqual([0, 5000]);
       });
     });
   });

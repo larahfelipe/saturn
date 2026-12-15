@@ -21,6 +21,8 @@ import {
   QueuePositionError,
   RateLimitedError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
@@ -50,6 +52,7 @@ import {
   CONTROL_FAILED_MESSAGE,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
+  formatDuration,
   IDLE_MESSAGE,
   nowPlayingEmbed,
   queuedEmbed,
@@ -612,6 +615,10 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'Saturn is shutting down. Please, try again later';
   }
   if (error instanceof RequestNotFoundError) return 'That song is no longer in the queue';
+  if (error instanceof SeekPositionError) {
+    return `That is past the end of the song, which lasts ${formatDuration(error.durationMs)}`;
+  }
+  if (error instanceof SeekUnavailableError) return 'A live stream cannot jump to a time';
   if (error instanceof NotRequesterError) {
     return 'Only the member who added this song can change it';
   }

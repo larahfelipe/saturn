@@ -108,6 +108,11 @@ export class PlaybackService {
     return this.#control(guildId, voiceChannelId, (player) => player.resume()) ?? false;
   }
 
+  /** Plays the current track from `positionMs`; false when none plays. */
+  seek(guildId: string, voiceChannelId: string | undefined, positionMs: number): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.seek(positionMs)) ?? false;
+  }
+
   shuffle(guildId: string, voiceChannelId: string | undefined): number {
     return this.#control(guildId, voiceChannelId, (player) => player.shuffle()) ?? 0;
   }

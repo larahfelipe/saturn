@@ -27,6 +27,7 @@ export type CardNote =
       readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'stop';
       readonly userId: string;
     }
+  | { readonly kind: 'seek'; readonly positionMs: number; readonly userId: string }
   | { readonly kind: 'skip'; readonly track: Track; readonly userId: string };
 
 export interface CardPayload {
@@ -269,6 +270,9 @@ function noteText(note: CardNote): string {
     }
     case 'resume': {
       return `resumed by ${user}`;
+    }
+    case 'seek': {
+      return `${user} jumped to ${formatDuration(note.positionMs)}`;
     }
     case 'shuffle': {
       return `shuffled by ${user}`;

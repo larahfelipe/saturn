@@ -36,6 +36,8 @@ export const CONTROL_MESSAGES: Readonly<
   stop: 'Playback stopped 🛑',
 };
 
+const POSITION_PATTERN = /^\d+(?::[0-5]?\d){0,2}$/u;
+
 const COLORS = {
   error: 0xfb_36_40,
   playing: 0x1e_d7_60,
@@ -117,6 +119,17 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
     description: `Requested by <@${track.requestedBy}>`,
     footer: { text: withLoop(formatProgress(elapsedMs, track.durationMs), loop) },
   };
+}
+
+/**
+ * Milliseconds from a time a member typed, as seconds (`83`), minutes and
+ * seconds (`1:23`) or hours too (`1:02:03`).
+ */
+export function parsePosition(text: string): number | undefined {
+  const time = text.trim();
+  if (!POSITION_PATTERN.test(time)) return undefined;
+  const positionMs = time.split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000;
+  return Number.isSafeInteger(positionMs) ? positionMs : undefined;
 }
 
 export function queuedEmbed(
