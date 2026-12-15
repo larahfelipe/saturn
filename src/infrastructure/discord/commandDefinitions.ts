@@ -90,8 +90,8 @@ const queryOption: Configure = (builder) =>
   );
 
 export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
-  define('play', 'Play a YouTube video audio', queryOption),
-  define('playnext', 'Queue a YouTube video audio to play next', queryOption),
+  define('play', 'Play a YouTube video or playlist, or queue it', queryOption),
+  define('playnext', 'Queue a YouTube video or playlist ahead of the others', queryOption),
   define('pause', 'Pause the currently playing song'),
   define('unpause', 'Resume song playback'),
   define('previous', 'Play the previous song again'),

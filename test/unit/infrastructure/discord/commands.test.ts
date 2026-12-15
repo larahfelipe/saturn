@@ -747,8 +747,8 @@ describe('command handlers', () => {
     expect(reply.embeds?.[0]?.description).toBe(
       [
         'Available slash commands:',
-        '`/play` - Play a YouTube video audio',
-        '`/playnext` - Queue a YouTube video audio to play next',
+        '`/play` - Play a YouTube video or playlist, or queue it',
+        '`/playnext` - Queue a YouTube video or playlist ahead of the others',
         '`/pause` - Pause the currently playing song',
         '`/unpause` - Resume song playback',
         '`/previous` - Play the previous song again',
