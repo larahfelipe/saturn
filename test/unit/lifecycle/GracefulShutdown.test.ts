@@ -27,7 +27,11 @@ describe(GracefulShutdown, () => {
     };
   }
 
-  function shutdown(steps: readonly ShutdownStep[], stepTimeoutMs = 1000): GracefulShutdown {
+  function shutdown(
+    steps: readonly ShutdownStep[],
+    stepTimeoutMs = 1000,
+    finalize: () => Promise<void> = () => Promise.resolve(),
+  ): GracefulShutdown {
     return new GracefulShutdown({
       exit: (code) => {
         events.push('exit');
@@ -35,7 +39,7 @@ describe(GracefulShutdown, () => {
       },
       finalize: () => {
         events.push('finalize');
-        return Promise.resolve();
+        return finalize();
       },
       logger,
       steps,
@@ -104,6 +108,33 @@ describe(GracefulShutdown, () => {
     expect(exits).toEqual([1]);
     expect(logger.contextOf('error', 'shutdown step timed out')).toEqual({
       step: 'gateway',
+      timeoutMs: 20,
+    });
+  });
+
+  it('still exits when finalizing fails', async () => {
+    const failure = new Error('stdout closed');
+
+    await shutdown([step('players')], 1000, () => Promise.reject(failure)).run('SIGTERM');
+
+    expect(events).toEqual(['players', 'finalize', 'exit']);
+    expect(exits).toEqual([0]);
+    expect(logger.contextOf('error', 'shutdown step failed')).toEqual({
+      err: failure,
+      step: 'finalize',
+    });
+  });
+
+  it('still exits when finalizing hangs', async () => {
+    await shutdown([step('players')], 20, () => new Promise<void>(() => undefined)).run(
+      'uncaught exception',
+      1,
+    );
+
+    expect(events).toEqual(['players', 'finalize', 'exit']);
+    expect(exits).toEqual([1]);
+    expect(logger.contextOf('error', 'shutdown step timed out')).toEqual({
+      step: 'finalize',
       timeoutMs: 20,
     });
   });

@@ -1,5 +1,5 @@
 import { ButtonStyle, ComponentType, MessageFlags } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   NoPreviousTrackError,
@@ -11,7 +11,10 @@ import {
 } from '../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+import {
+  COMMAND_DEFINITIONS,
+  MAX_QUERY_LENGTH,
+} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import {
   chapterChoices,
   createCommandHandlers,
@@ -315,6 +318,36 @@ describe('command handlers', () => {
       await expect(handlers.play.execute(context({ voiceChannelId: undefined }))).rejects.toThrow(
         NotInVoiceChannelError,
       );
+    });
+
+    it.each(['play', 'playnext'] as const)(
+      'rejects with /%s a query longer than Discord allows without touching playback',
+      async (name) => {
+        const longest = 'a'.repeat(MAX_QUERY_LENGTH);
+
+        const reply = await handlers[name].execute(context({ query: `${longest}b` }));
+
+        expect(reply.embeds).toEqual([
+          expect.objectContaining({
+            description: `The song query can have at most ${MAX_QUERY_LENGTH} characters`,
+          }),
+        ]);
+        expect(registry.size).toBe(0);
+      },
+    );
+
+    it('completes nothing for text longer than a query can be', async () => {
+      const complete = vi.spyOn(COMPLETIONS, 'complete');
+      const typed = 'a'.repeat(MAX_QUERY_LENGTH + 1);
+
+      const choices = await handlers.play.autocomplete?.({
+        guildId: GUILD_ID,
+        option: { name: 'query', value: ` ${typed} ` },
+        userId: '42',
+      });
+
+      expect(choices).toEqual([]);
+      expect(complete).not.toHaveBeenCalled();
     });
 
     it('completes the trimmed query as it is typed', async () => {

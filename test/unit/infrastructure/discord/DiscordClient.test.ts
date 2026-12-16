@@ -53,6 +53,12 @@ describe(DiscordClient, () => {
     expect(create().botProfile).toEqual({ avatarUrl: undefined, username: 'Saturn' });
   });
 
+  it('never lets a message it sends mention anyone', () => {
+    create();
+
+    expect(client.options.allowedMentions).toEqual({ parse: [], repliedUser: false });
+  });
+
   it('is not connected and in no guild before connecting', () => {
     create();
 

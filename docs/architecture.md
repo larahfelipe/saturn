@@ -100,7 +100,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   `GET /metrics`, with `GET /healthz` for container health checks. See
   [metrics](#metrics).
 - **`GracefulShutdown`** runs the shutdown steps once, in order, each with a
-  time limit, then flushes logs and exits.
+  time limit, then flushes logs, with the same limit, and exits even if a step
+  or the flush fails.
 
 ## Data flows
 

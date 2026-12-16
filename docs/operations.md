@@ -33,8 +33,8 @@ docker run -d --name saturn \
   `BOT_ACTIVITY_STATUS=Hello, earth!`, without quotes.
 - Publish port 8080 only to where Prometheus scrapes from. The endpoint has no
   authentication.
-- `--stop-timeout 20` leaves room for the shutdown steps (up to 5 s each)
-  before Docker sends `SIGKILL`. The default is 10 s.
+- `--stop-timeout 20` leaves room for the shutdown steps and the log flush
+  (up to 5 s each) before Docker sends `SIGKILL`. The default is 10 s.
 - The process exits on fatal errors, and the restart policy brings it back.
 - The image's `HEALTHCHECK` asks `GET /healthz` every 30 s, after a 60 s
   start period, and `docker ps` shows the container `unhealthy` after three
@@ -140,6 +140,9 @@ One JSON object per line on stdout, written by pino:
   `err` (`type`, `message`, `stack`, and the `cause` chain in the message).
 - Keys named `token`, `botToken`, `authorization` or `cookie`, at the top
   level or one object deep, are replaced with `[Redacted]`.
+- Discord request errors in `err` keep `method`, `status` and `url`, with the
+  interaction or webhook token in the URL replaced with `[Redacted]`. Their
+  `requestBody` is dropped.
 - `npm run dev` pretty-prints the logs. For production, collect stdout with the
   container runtime.
 
@@ -177,6 +180,8 @@ Messages worth alerting or searching on:
 | `playback observer failed`                          | error        | The card or metrics threw on a playback event; playback goes on    |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
+| `metrics collection failed` / `request failed`      | error        | A scrape or health check got a 500; the endpoint keeps serving     |
+| `metrics endpoint failed`                           | error        | The metrics server hit an error, e.g. out of file descriptors      |
 | `shutting down`, `shutdown complete`                | info         | Shutdown reason and exit code                                      |
 | `shutdown step failed` / `timed out`, `forced exit` | error / warn | Shutdown did not complete cleanly                                  |
 
@@ -184,7 +189,9 @@ Messages worth alerting or searching on:
 
 `GET /metrics` (or `HEAD`) on port 8080, all interfaces, in the Prometheus text
 format. `GET /healthz` answers `200 OK` while the Discord gateway is
-connected and `503` otherwise. Other paths return 404, other methods 405.
+connected and `503` otherwise. Other paths return 404, other methods 405, and
+request targets that are not URLs 400. It accepts 32 connections at once;
+headers must arrive within 5 s and the whole request within 10 s.
 
 | Metric                                               | Type      | Description                                                                                                               |
 | ---------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -240,9 +247,9 @@ On `SIGTERM` or `SIGINT`:
 3. **metrics server**: stop listening and drop open connections.
 4. Flush logs and exit.
 
-Each step has 5 s. A failed or timed-out step is logged, and the remaining
-steps still run. Queues are not persisted: playing and queued tracks are
-dropped.
+Each step, and the log flush, has 5 s. A failed or timed-out step is logged,
+and the remaining steps still run. Queues are not persisted: playing and
+queued tracks are dropped.
 
 Exit codes:
 

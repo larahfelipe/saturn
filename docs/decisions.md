@@ -262,8 +262,10 @@ structurally:
   age-restricted, region-blocked, …) is the member's to replace, so it is
   logged as a rejected request or a warning, and only a failed stream is an
   error.
-- **Nobody is pinged.** Every card is sent with `allowedMentions: { parse: [] }`;
-  mentions only name members. Titles and artists are escaped as markdown.
+- **Nobody is pinged.** The client sends every message with
+  `allowedMentions: { parse: [] }`, so a title with `@everyone` or a role
+  mention in a public reply pings nobody; mentions only name members. Titles
+  and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and
   playback goes on. It never retries in a loop.
 
@@ -337,13 +339,23 @@ structurally:
   is destroyed and the player stops. Joining a channel times out after 15 s.
 - **Shutdown order:** players first, while the gateway is still up so voice
   disconnects are delivered, then the gateway, then the metrics server. Each
-  step is limited to 5 s, and a failing step does not skip the next ones.
+  step is limited to 5 s, and a failing step does not skip the next ones. The
+  log flush that follows has the same limit, so the process exits even when
+  stdout is stuck, and a fatal error never leaves it running offline.
 
 ## Observability
 
 - **Logs are JSON on stdout** in every environment. Rotation and shipping are
   the platform's job. Credential-like keys are redacted, and the token is
-  never logged.
+  never logged. Discord request errors keep their method, status and URL, but
+  the interaction or webhook token in the URL is redacted, since it lets
+  anyone edit the bot's replies for 15 minutes, and the request body, which
+  repeats the message sent, is dropped.
+- **The metrics server cannot take the bot down.** A request target that is
+  not a URL gets 400, an unexpected error 500, and server errors are logged.
+  It accepts 32 connections at once and drops clients that do not send their
+  headers within 5 s or the whole request within 10 s, so a slow or abusive
+  client cannot use up the file descriptors the Discord connections need.
 - **Metric names and help texts match Go**, so existing dashboards keep working.
   Command counters start at zero for every command, so `rate()` and absence
   alerts work from the first scrape. The active-player gauge is read from the

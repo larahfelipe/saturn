@@ -39,7 +39,9 @@ export class DiscordClient {
   }
 
   readonly #activityStatus: string | undefined;
+  /** Replies quote song titles and names that members control; none of them may ping anyone. */
   readonly #client = new Client({
+    allowedMentions: { parse: [], repliedUser: false },
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   });
   readonly #logger: Logger;

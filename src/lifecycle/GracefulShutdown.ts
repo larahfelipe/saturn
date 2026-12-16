@@ -75,7 +75,7 @@ export class GracefulShutdown {
     }
     const code = succeeded && !this.#fatalError ? exitCode : 1;
     this.#logger.info({ exitCode: code }, 'shutdown complete');
-    await this.#finalize();
+    await this.#runStep({ name: 'finalize', run: () => this.#finalize() });
     this.#exit(code);
   }
 

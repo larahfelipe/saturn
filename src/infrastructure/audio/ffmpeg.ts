@@ -61,7 +61,7 @@ export function encodeOggOpus(input: Readable, options: OpusEncodeOptions): Opus
   });
 
   let spawnError: Error | undefined;
-  child.once('error', (error) => {
+  child.on('error', (error) => {
     if (child.pid === undefined) spawnError = error;
   });
   const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) => {

@@ -6,6 +6,7 @@ import type { SearchCompletions } from '../../application/music/SearchCompletion
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { TrackChapter } from '../../domain/music/Track.ts';
+import { MAX_QUERY_LENGTH } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
@@ -170,15 +171,27 @@ export function createCommandHandlers(
     embeds: [standardEmbed(bot(), description)],
   });
 
+  /**
+   * Discord holds the query to the option's maximum length, but not text typed
+   * for autocomplete, nor members on an older version of the command.
+   */
   const play = (next: boolean): CommandHandler => ({
     async autocomplete({ option, userId }) {
       const typed = option.value.trim();
+      if (typed.length > MAX_QUERY_LENGTH) return [];
       return queryChoices(typed, await completions.complete(typed, userId));
     },
     defer: true,
     async execute({ channelId, guildId, option, userId, voiceChannelId }) {
       const query = option('query');
       if (query === undefined) return missingOption('song query');
+      if (query.length > MAX_QUERY_LENGTH) {
+        return {
+          embeds: [
+            errorEmbed(bot(), `The song query can have at most ${MAX_QUERY_LENGTH} characters`),
+          ],
+        };
+      }
 
       const result = await playback.play({
         guildId,
