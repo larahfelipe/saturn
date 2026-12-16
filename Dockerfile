@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG NODE_IMAGE=node:26.13.1-trixie-slim
+ARG NODE_IMAGE=node:26.15.0-trixie-slim
 
 FROM ${NODE_IMAGE} AS base
 WORKDIR /app

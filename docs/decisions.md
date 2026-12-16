@@ -11,7 +11,8 @@ accepted. Behavior differences from the Go implementation are listed in
   compiled `dist/` output.
 - **TypeScript 6.0, not 7.** TypeScript 7 ships no classic compiler API, and
   typescript-eslint supports TypeScript below 6.1 only. Revisit once
-  typescript-eslint supports 7.
+  typescript-eslint supports 7; TypeScript 7.0.2 already type-checks the
+  project without errors.
 - **Erasable syntax only** (`erasableSyntaxOnly`): no enums, namespaces or
   parameter properties, so type stripping and `tsc` produce the same program.
   Imports use `.ts` extensions, rewritten to `.js` on build.
@@ -376,7 +377,7 @@ its own errors. Replacing an expired cookie takes a restart.
 
 ## Container image
 
-`node:26.13.1-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
+`node:26.15.0-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
 and FFmpeg with its libraries accounts for roughly 420 MB of it. A static
 FFmpeg build or a distroless base would be smaller, but would replace
 security updates from the distribution with manual tracking. Revisit if image

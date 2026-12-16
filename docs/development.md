@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Node.js 26 (`engines` is enforced through `.npmrc`; CI and the image use
-  26.13.1) and npm.
+  26.15.0) and npm.
 - FFmpeg with the `libopus` encoder, to run the bot and the `test:ffmpeg`
   suite. Check with `ffmpeg -hide_banner -encoders | grep libopus`.
   Debian/Ubuntu: `sudo apt install ffmpeg`; macOS: `brew install ffmpeg`.
