@@ -91,6 +91,44 @@ so a failing pipeline blocks merging.
 When bumping Node.js, change `NODE_VERSION` in the workflow and `NODE_IMAGE`
 in the `Dockerfile` together.
 
+## Adding a command
+
+1. **Define it.** Add the name to `CommandName` and a `define(...)` entry to
+   `COMMAND_DEFINITIONS` in `commandDefinitions.ts`. `/help` lists commands
+   in that order. Options are declared there with discord.js builders; mark
+   one `setAutocomplete(true)` to suggest values as members type.
+2. **Handle it.** Add the handler to `createCommandHandlers` in
+   `commands.ts`; the handler map is typed by `CommandName`, so a missing one
+   fails the typecheck. Set `defer: true` when the work can take longer than
+   Discord's 3 s deadline (any YouTube lookup): the handler then answers by
+   editing the deferred reply, and the guild's deferred commands run in
+   arrival order. An `autocomplete` handler must answer within the same 3 s,
+   since autocomplete cannot be deferred; one that throws is logged and
+   answered with no choices.
+3. **Keep rules out of the Discord layer.** Playback changes go through
+   `PlaybackService`, which checks the member's voice channel and the request
+   rate, and `GuildPlayer`, which serializes them per guild. A refusal the
+   member can act on is a `UserInputError` subclass with a message in
+   `userErrorMessage`; anything else gets the generic reply and is logged.
+4. **Add a card button, if it has one,** as a `Control` kind, handled by
+   `runControl` and described by `controlMessage`, so the command and the
+   button share one path and the same note on the card.
+5. **Test and document it.** `CommandRegistry.test.ts` pins the definitions,
+   `commands.test.ts` the handler against a real `PlaybackService` with fake
+   ports, and `InteractionHandler.test.ts` how it is acknowledged. Add a row
+   to the README's command table.
+
+Definitions are synchronized with Discord at every start, so a new or
+changed command appears once the bot restarts.
+
+## Adding metrics
+
+Define what the module reports as an interface in that module (as
+`CommandMetrics`, `VoiceMetrics` and `YouTubeMetrics` are), take it as an
+optional dependency, and implement it in `Metrics`. Give labels a small,
+fixed set of values; never use guild, user or video IDs. List the metric in
+[operations](operations.md#metrics).
+
 ## Conventions
 
 - **Layering:** domain imports nothing but `shared`; application talks to the
