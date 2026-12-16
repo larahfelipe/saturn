@@ -38,13 +38,13 @@ describe('graceful shutdown', () => {
     voice = new FakeVoiceConnector();
     logger = new RecordingLogger();
     const resolver = new FakeResolver();
-    registry = new PlayerRegistry({ logger, resolver, voice });
+    registry = new PlayerRegistry({ logger, resolver, suggester: resolver, voice });
     playback = new PlaybackService(registry, resolver);
     const metrics = new Metrics({
       activePlayers: () => registry.activeCount(),
       commands: ['play'],
     });
-    metricsServer = new MetricsServer({ logger, source: metrics });
+    metricsServer = new MetricsServer({ healthy: () => true, logger, source: metrics });
     const { port } = await metricsServer.listen(0);
     metricsUrl = `http://127.0.0.1:${port}/metrics`;
   });

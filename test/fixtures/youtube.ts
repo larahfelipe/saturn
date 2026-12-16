@@ -4,8 +4,11 @@ import type { Readable } from 'node:stream';
 import { Client } from '@distube/ytdl-core';
 import type {
   Author,
+  DiscoveryOptions,
   DownloadOptions,
+  ListOptions,
   LookupOptions,
+  PlaylistInfo,
   RelatedOptions,
   SearchOptions,
   Thumbnail,
@@ -33,8 +36,10 @@ export class FakeYouTubeClient implements YouTubeClient {
     stream: PassThrough;
   }[] = [];
   readonly infoCalls: { options: LookupOptions | undefined; video: string }[] = [];
+  readonly playlistCalls: { options: ListOptions | undefined; playlist: string }[] = [];
   readonly relatedCalls: { options: RelatedOptions | undefined; video: string }[] = [];
   readonly searchCalls: { options: SearchOptions; query: string }[] = [];
+  readonly suggestionCalls: { options: DiscoveryOptions | undefined; query: string }[] = [];
 
   download(info: VideoInfo, options?: DownloadOptions): Readable {
     const stream = new PassThrough();
@@ -51,12 +56,28 @@ export class FakeYouTubeClient implements YouTubeClient {
   getInfoImpl: (video: string, options?: LookupOptions) => Promise<VideoInfo> = () =>
     Promise.resolve(makeVideoInfo());
 
+  getPlaylist(playlist: string, options?: ListOptions): Promise<PlaylistInfo> {
+    this.playlistCalls.push({ options, playlist });
+    return this.getPlaylistImpl(playlist, options);
+  }
+
+  getPlaylistImpl: (playlist: string, options?: ListOptions) => Promise<PlaylistInfo> = () =>
+    Promise.reject(new Error('no playlist configured'));
+
   getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]> {
     this.relatedCalls.push({ options, video });
     return this.getRelatedImpl(video, options);
   }
 
   getRelatedImpl: (video: string, options?: RelatedOptions) => Promise<readonly VideoSummary[]> =
+    () => Promise.resolve([]);
+
+  getSuggestions(query: string, options?: DiscoveryOptions): Promise<readonly string[]> {
+    this.suggestionCalls.push({ options, query });
+    return this.getSuggestionsImpl(query, options);
+  }
+
+  getSuggestionsImpl: (query: string, options?: DiscoveryOptions) => Promise<readonly string[]> =
     () => Promise.resolve([]);
 
   search(query: string, options: SearchOptions): Promise<readonly VideoSummary[]> {
@@ -86,6 +107,29 @@ export function makeFormat(overrides: Partial<VideoFormat> = {}): VideoFormat {
     mimeType: 'audio/webm; codecs="opus"',
     url: 'https://rr1---sn.googlevideo.com/videoplayback?itag=251',
     videoCodec: undefined,
+    ...overrides,
+  };
+}
+
+export function makePlaylistInfo(overrides: Partial<PlaylistInfo> = {}): PlaylistInfo {
+  const id = overrides.id ?? 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+  return {
+    author: {
+      badges: [],
+      id: undefined,
+      name: 'Saturn',
+      thumbnails: [],
+      url: undefined,
+      verified: false,
+    },
+    description: undefined,
+    id,
+    thumbnails: [],
+    title: 'Road trip',
+    url: `https://www.youtube.com/playlist?list=${id}`,
+    videoCount: 2,
+    videos: [makeVideoSummary({ id: 'aaaaaaaaaaa' }), makeVideoSummary({ id: 'bbbbbbbbbbb' })],
+    viewCount: undefined,
     ...overrides,
   };
 }

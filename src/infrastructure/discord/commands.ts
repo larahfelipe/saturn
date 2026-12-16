@@ -2,19 +2,26 @@ import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } 
 
 import type { Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
+import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
+import type { TrackChapter } from '../../domain/music/Track.ts';
+import { MAX_QUERY_LENGTH } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
+  AUTOPLAY_MESSAGES,
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
+  formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
+  parsePosition,
+  playlistEmbed,
   QUEUE_CLEARED_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
@@ -25,6 +32,19 @@ import {
 } from './replies.ts';
 import type { BotProfile } from './replies.ts';
 import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';
+
+/** A choice Discord shows under an option as a member types it. */
+export interface AutocompleteChoice {
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface AutocompleteContext {
+  readonly guildId: string;
+  /** The option the member is typing, with what they typed so far. */
+  readonly option: { readonly name: string; readonly value: string };
+  readonly userId: string;
+}
 
 export interface CommandContext {
   /** The text channel the command was used in. */
@@ -38,19 +58,26 @@ export interface CommandContext {
 
 export interface CommandDependencies extends ControlDependencies {
   readonly bot: () => BotProfile;
+  readonly completions: Pick<SearchCompletions, 'complete'>;
   readonly definitions: readonly CommandDefinition[];
   readonly heartbeatLatency: () => number;
 }
 
 export interface CommandHandler {
+  /** Choices for the option a member is typing. */
+  autocomplete?(
+    context: AutocompleteContext,
+  ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
   readonly defer?: boolean;
   execute(context: CommandContext): Promise<Reply> | Reply;
 }
 
 /** A playback change a member can make with a command or a player card button. */
 export type Control =
+  | { readonly enabled: boolean; readonly kind: 'autoplay' }
   | { readonly kind: 'loop'; readonly mode: LoopMode }
-  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' };
+  | { readonly kind: 'pause' | 'previous' | 'resume' | 'shuffle' | 'skip' | 'stop' }
+  | { readonly kind: 'seek'; readonly positionMs: number };
 
 export interface ControlContext {
   readonly guildId: string;
@@ -62,6 +89,12 @@ export interface ControlDependencies {
   readonly cards: PlayerCardPresenter;
   readonly playback: PlaybackService;
 }
+
+/** Discord's limits on autocomplete choices. */
+const MAX_CHOICES = 25;
+const MAX_CHOICE_LENGTH = 100;
+
+const POSITION_HINT = 'Use a time like 1:23 or 83, or pick one of the chapters';
 
 export interface Reply {
   /**
@@ -76,8 +109,28 @@ export interface Reply {
   readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
 }
 
+/** The chapters whose title or time contains what the member typed, as times to jump to. */
+export function chapterChoices(
+  chapters: readonly TrackChapter[],
+  typed: string,
+): AutocompleteChoice[] {
+  return chaptersMatching(chapters, typed)
+    .slice(0, MAX_CHOICES)
+    .map(({ startMs, title }) => {
+      const time = formatDuration(startMs);
+      const name = title.length === 0 ? time : `${time} · ${title}`;
+      return {
+        name: name.length > MAX_CHOICE_LENGTH ? `${name.slice(0, MAX_CHOICE_LENGTH - 1)}…` : name,
+        value: time,
+      };
+    });
+}
+
 export function controlMessage(control: Control): string {
   switch (control.kind) {
+    case 'autoplay': {
+      return AUTOPLAY_MESSAGES[control.enabled ? 'on' : 'off'];
+    }
     case 'loop': {
       return LOOP_MESSAGES[control.mode];
     }
@@ -88,6 +141,9 @@ export function controlMessage(control: Control): string {
     case 'stop': {
       return CONTROL_MESSAGES[control.kind];
     }
+    case 'seek': {
+      return `Jumped to ${formatDuration(control.positionMs)} ⏩`;
+    }
     case 'shuffle': {
       return QUEUE_SHUFFLED_MESSAGE;
     }
@@ -97,7 +153,7 @@ export function controlMessage(control: Control): string {
 export function createCommandHandlers(
   dependencies: CommandDependencies,
 ): Readonly<Record<CommandName, CommandHandler>> {
-  const { bot, cards, definitions, heartbeatLatency, playback } = dependencies;
+  const { bot, cards, completions, definitions, heartbeatLatency, playback } = dependencies;
 
   const control = (value: Control, unchanged = IDLE_MESSAGE): CommandHandler => ({
     execute: ({ guildId, userId, voiceChannelId }) => ({
@@ -115,11 +171,27 @@ export function createCommandHandlers(
     embeds: [standardEmbed(bot(), description)],
   });
 
+  /**
+   * Discord holds the query to the option's maximum length, but not text typed
+   * for autocomplete, nor members on an older version of the command.
+   */
   const play = (next: boolean): CommandHandler => ({
+    async autocomplete({ option, userId }) {
+      const typed = option.value.trim();
+      if (typed.length > MAX_QUERY_LENGTH) return [];
+      return queryChoices(typed, await completions.complete(typed, userId));
+    },
     defer: true,
     async execute({ channelId, guildId, option, userId, voiceChannelId }) {
       const query = option('query');
       if (query === undefined) return missingOption('song query');
+      if (query.length > MAX_QUERY_LENGTH) {
+        return {
+          embeds: [
+            errorEmbed(bot(), `The song query can have at most ${MAX_QUERY_LENGTH} characters`),
+          ],
+        };
+      }
 
       const result = await playback.play({
         guildId,
@@ -129,6 +201,17 @@ export function createCommandHandlers(
         voiceChannelId,
       });
       if (channelId !== undefined) cards.useChannel(guildId, channelId);
+      if (result.playlist !== undefined) {
+        if (result.status === 'queued') {
+          return { embeds: [playlistEmbed(result.track, result.playlist, result)] };
+        }
+        const card = cards.claim(guildId);
+        return {
+          ...(card !== undefined && { card }),
+          embeds: [nowPlayingEmbed(result.track)],
+          followUp: { embeds: [playlistEmbed(result.track, result.playlist)] },
+        };
+      }
       const { alternatives, requestId } = result;
       const options = alternatives.map((alternative) => alternativeOption(alternative));
       if (result.status === 'queued') {
@@ -152,6 +235,13 @@ export function createCommandHandlers(
   });
 
   return {
+    autoplay: {
+      execute: (context) => {
+        const mode = context.option('mode');
+        if (mode !== 'on' && mode !== 'off') return missingOption('autoplay mode');
+        return control({ enabled: mode === 'on', kind: 'autoplay' }).execute(context);
+      },
+    },
     clear: {
       execute: ({ guildId, voiceChannelId }) => ({
         content:
@@ -213,6 +303,18 @@ export function createCommandHandlers(
         return queueChanged(`Removed ${trackLink(track)} from the queue`);
       },
     },
+    seek: {
+      autocomplete: ({ guildId, option }) =>
+        chapterChoices(playback.nowPlaying(guildId)?.track.chapters ?? [], option.value),
+      execute: (context) => {
+        const text = context.option('position');
+        if (text === undefined) return missingOption('position');
+        const chapters = playback.nowPlaying(context.guildId)?.track.chapters ?? [];
+        const positionMs = parsePosition(text) ?? chaptersMatching(chapters, text)[0]?.startMs;
+        if (positionMs === undefined) return { embeds: [errorEmbed(bot(), POSITION_HINT)] };
+        return control({ kind: 'seek', positionMs }).execute(context);
+      },
+    },
     shuffle: control({ kind: 'shuffle' }, EMPTY_QUEUE_MESSAGE),
     skip: control({ kind: 'skip' }),
     skipto: {
@@ -226,6 +328,23 @@ export function createCommandHandlers(
     stop: control({ kind: 'stop' }),
     unpause: control({ kind: 'resume' }),
   };
+}
+
+/**
+ * The text as typed first, so sending it unchanged stays one key away, then
+ * the completions. Text too long for a choice is left out rather than cut.
+ */
+export function queryChoices(typed: string, completions: readonly string[]): AutocompleteChoice[] {
+  const seen = new Set<string>();
+  const choices: AutocompleteChoice[] = [];
+  for (const value of [typed, ...completions]) {
+    const key = value.toLowerCase();
+    if (value.length === 0 || value.length > MAX_CHOICE_LENGTH || seen.has(key)) continue;
+    seen.add(key);
+    choices.push({ name: value, value });
+    if (choices.length === MAX_CHOICES) break;
+  }
+  return choices;
 }
 
 export function queueReply(
@@ -249,6 +368,11 @@ export function runControl(
   { guildId, userId, voiceChannelId }: ControlContext,
 ): boolean {
   switch (control.kind) {
+    case 'autoplay': {
+      return cards.attribute(guildId, { ...control, userId }, () =>
+        playback.autoplay(guildId, voiceChannelId, control.enabled, userId),
+      );
+    }
     case 'loop': {
       return cards.attribute(guildId, { ...control, userId }, () =>
         playback.loop(guildId, voiceChannelId, control.mode),
@@ -267,6 +391,11 @@ export function runControl(
     case 'resume': {
       return cards.attribute(guildId, { kind: 'resume', userId }, () =>
         playback.resume(guildId, voiceChannelId),
+      );
+    }
+    case 'seek': {
+      return cards.attribute(guildId, { ...control, userId }, () =>
+        playback.seek(guildId, voiceChannelId, control.positionMs),
       );
     }
     case 'shuffle': {
@@ -305,5 +434,13 @@ export function withdrawRequest(
     { kind: 'skip', track, userId },
     withdraw,
     ({ playing }) => playing,
+  );
+}
+
+function chaptersMatching(chapters: readonly TrackChapter[], text: string): TrackChapter[] {
+  const needle = text.trim().toLowerCase();
+  return chapters.filter(
+    ({ startMs, title }) =>
+      title.toLowerCase().includes(needle) || formatDuration(startMs).startsWith(needle),
   );
 }

@@ -1,5 +1,5 @@
 import { ButtonStyle, ComponentType, MessageFlags } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   NoPreviousTrackError,
@@ -7,12 +7,18 @@ import {
   NotListeningError,
   NotRequesterError,
   QueuePositionError,
+  SeekPositionError,
 } from '../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import {
+  COMMAND_DEFINITIONS,
+  MAX_QUERY_LENGTH,
+} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+import {
+  chapterChoices,
   createCommandHandlers,
+  queryChoices,
   runControl,
   withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
@@ -29,8 +35,18 @@ import {
 import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions.ts';
 
 const GUILD_ID = '123456789012345678';
+const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
 const TEXT_CHANNEL_ID = '400000000000000001';
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
+const COMPLETIONS = {
+  complete: (query: string): Promise<readonly string[]> =>
+    Promise.resolve([`${query} lyrics`, query.toUpperCase(), `${query} live`]),
+};
+const CHAPTERS = [
+  { startMs: 0, title: 'Intro' },
+  { startMs: 40_000, title: 'Harbor Lights' },
+  { startMs: 95_000, title: 'Outro' },
+];
 const ALTERNATIVES = [
   { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
   { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
@@ -44,6 +60,10 @@ interface ContextOverrides extends Partial<CommandContext> {
 function anyRequestId(action: 'swap' | 'undo'): string {
   const pattern = new RegExp(String.raw`^request:${action}:${GUILD_ID}:[\da-f-]{36}$`);
   return expect.stringMatching(pattern) as string;
+}
+
+function choice(value: string): { name: string; value: string } {
+  return { name: value, value };
 }
 
 function contents(reply: Reply): string {
@@ -87,14 +107,16 @@ describe('command handlers', () => {
     voice = new FakeVoiceConnector();
     registry = new PlayerRegistry({
       logger: new RecordingLogger(),
-      observer: cards,
+      observers: [cards],
       resolver,
+      suggester: resolver,
       voice,
     });
     playback = new PlaybackService(registry, resolver);
     handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
+      completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => 37,
       playback,
@@ -107,6 +129,25 @@ describe('command handlers', () => {
 
   function upcomingIds(): string[] {
     return playback.upcoming(GUILD_ID).map(({ id }) => id);
+  }
+
+  function seekTo(position: string, overrides: ContextOverrides = {}) {
+    return handlers.seek.execute(
+      context({ option: (name) => (name === 'position' ? position : undefined), ...overrides }),
+    );
+  }
+
+  function positionChoices(value: string) {
+    return handlers.seek.autocomplete?.({
+      guildId: GUILD_ID,
+      option: { name: 'position', value },
+      userId: '42',
+    });
+  }
+
+  /** Where each playback of the voice session started in its track. */
+  function startsOf(): number[] {
+    return voice.lastSession?.playbacks.map(({ startMs }) => startMs) ?? [];
   }
 
   async function playAndReply(): Promise<FakeCardMessage> {
@@ -220,6 +261,43 @@ describe('command handlers', () => {
       });
     });
 
+    it('answers a playlist that started with the card, then what it queued', async () => {
+      resolver.playlist = { ids: ['aaaaaaaaaaa', 'bbbbbbbbbbb'], title: 'Road trip' };
+
+      const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.card).toBeDefined();
+      expect(reply.components).toBeUndefined();
+      expect(reply.embeds).toEqual([expect.objectContaining({ title: 'Track aaaaaaaaaaa' })]);
+      expect(reply.followUp).toEqual({
+        embeds: [
+          expect.objectContaining({
+            author: { name: 'Queued playlist' },
+            description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})`,
+          }),
+        ],
+      });
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('reports where a queued playlist starts, without request buttons', async () => {
+      await playAndReply();
+      resolver.playlist = { ids: ['bbbbbbbbbbb', 'ccccccccccc'], title: 'Road trip' };
+
+      const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.card).toBeUndefined();
+      expect(reply.components).toBeUndefined();
+      expect(reply.followUp).toBeUndefined();
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          author: { name: 'Queued playlist' },
+          description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})\nThe first one is at position 1\nStarts in about 4 minutes`,
+        }),
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    });
+
     it('follows a link that started without anything else', async () => {
       const reply = await handlers.play.execute(context());
 
@@ -241,6 +319,50 @@ describe('command handlers', () => {
         NotInVoiceChannelError,
       );
     });
+
+    it.each(['play', 'playnext'] as const)(
+      'rejects with /%s a query longer than Discord allows without touching playback',
+      async (name) => {
+        const longest = 'a'.repeat(MAX_QUERY_LENGTH);
+
+        const reply = await handlers[name].execute(context({ query: `${longest}b` }));
+
+        expect(reply.embeds).toEqual([
+          expect.objectContaining({
+            description: `The song query can have at most ${MAX_QUERY_LENGTH} characters`,
+          }),
+        ]);
+        expect(registry.size).toBe(0);
+      },
+    );
+
+    it('completes nothing for text longer than a query can be', async () => {
+      const complete = vi.spyOn(COMPLETIONS, 'complete');
+      const typed = 'a'.repeat(MAX_QUERY_LENGTH + 1);
+
+      const choices = await handlers.play.autocomplete?.({
+        guildId: GUILD_ID,
+        option: { name: 'query', value: ` ${typed} ` },
+        userId: '42',
+      });
+
+      expect(choices).toEqual([]);
+      expect(complete).not.toHaveBeenCalled();
+    });
+
+    it('completes the trimmed query as it is typed', async () => {
+      const choices = await handlers.play.autocomplete?.({
+        guildId: GUILD_ID,
+        option: { name: 'query', value: ' daft punk ' },
+        userId: '42',
+      });
+
+      expect(choices?.map(({ value }) => value)).toEqual([
+        'daft punk',
+        'daft punk lyrics',
+        'daft punk live',
+      ]);
+    });
   });
 
   describe('playnext', () => {
@@ -260,6 +382,21 @@ describe('command handlers', () => {
         ],
       });
       expect(upcomingIds()).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
+    });
+
+    it('queues a playlist ahead of the others', async () => {
+      await playAndReply();
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
+      resolver.playlist = { ids: ['ccccccccccc', 'ddddddddddd'] };
+
+      const reply = await handlers.playnext.execute(context({ query: PLAYLIST_URL }));
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          description: expect.stringContaining('The first one is at position 1') as string,
+        }),
+      ]);
+      expect(upcomingIds()).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
     });
 
     it('rejects a missing URL without touching playback', async () => {
@@ -438,6 +575,27 @@ describe('command handlers', () => {
       ).toThrow(NotListeningError);
     });
 
+    it.each([
+      ['on', true, 'Autoplay enabled 📻 Songs like the last one will play once the queue ends'],
+      ['off', false, 'Autoplay disabled'],
+    ] as const)('turns autoplay %s', async (mode, enabled, content) => {
+      const reply = await handlers.autoplay.execute(
+        context({ option: (name) => (name === 'mode' ? mode : undefined) }),
+      );
+
+      expect(reply).toEqual({ content });
+      expect(playback.nowPlaying(GUILD_ID)?.autoplay).toBe(enabled);
+    });
+
+    it('rejects an unknown autoplay mode', async () => {
+      const reply = await handlers.autoplay.execute(context({ option: () => 'maybe' }));
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({ description: 'Missing autoplay mode option' }),
+      ]);
+      expect(playback.nowPlaying(GUILD_ID)?.autoplay).toBe(false);
+    });
+
     it('clears the queue, then reports it empty', async () => {
       expect(await handlers.clear.execute(context())).toEqual({ content: 'Queue cleared 🧹' });
       expect(upcomingIds()).toEqual([]);
@@ -502,6 +660,75 @@ describe('command handlers', () => {
     expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
   });
 
+  describe('seek', () => {
+    beforeEach(() => {
+      resolver.chapters = CHAPTERS;
+    });
+
+    it('jumps to a time in the current song', async () => {
+      await playAndReply();
+
+      expect(await seekTo('1:23')).toEqual({ content: 'Jumped to 1:23 ⏩' });
+      await flush();
+
+      expect(startsOf()).toEqual([0, 83_000]);
+    });
+
+    it('jumps to the first chapter whose title contains the text', async () => {
+      await playAndReply();
+
+      expect(await seekTo('harbor')).toEqual({ content: 'Jumped to 0:40 ⏩' });
+      await flush();
+
+      expect(startsOf()).toEqual([0, 40_000]);
+    });
+
+    it('explains how to write a position it cannot read', async () => {
+      await playAndReply();
+
+      const reply = await seekTo('chorus');
+
+      expect(reply.embeds?.[0]?.description).toBe(
+        'Use a time like 1:23 or 83, or pick one of the chapters',
+      );
+      expect(startsOf()).toEqual([0]);
+    });
+
+    it('refuses a time past the end of the song', async () => {
+      await playAndReply();
+
+      expect(() => seekTo('3:33')).toThrow(SeekPositionError);
+    });
+
+    it('reports an idle player', async () => {
+      expect(await seekTo('1:00')).toEqual({ content: 'There is no song playing right now' });
+    });
+
+    it("refuses members outside the bot's voice channel", async () => {
+      await playAndReply();
+
+      expect(() => seekTo('1:00', { voiceChannelId: 'voice-other' })).toThrow(NotListeningError);
+      expect(startsOf()).toEqual([0]);
+    });
+
+    it('offers the chapters of the current song', async () => {
+      expect(await positionChoices('')).toEqual([]);
+
+      await playAndReply();
+
+      expect(await positionChoices('tro')).toEqual([
+        { name: '0:00 · Intro', value: '0:00' },
+        { name: '1:35 · Outro', value: '1:35' },
+      ]);
+    });
+  });
+
+  it('reports an idle player for autoplay', async () => {
+    expect(await handlers.autoplay.execute(context({ option: () => 'on' }))).toEqual({
+      content: 'There is no song playing right now',
+    });
+  });
+
   it('reports an idle player for a loop', async () => {
     expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
       content: 'There is no song playing right now',
@@ -553,13 +780,14 @@ describe('command handlers', () => {
     expect(reply.embeds?.[0]?.description).toBe(
       [
         'Available slash commands:',
-        '`/play` - Play a YouTube video audio',
-        '`/playnext` - Queue a YouTube video audio to play next',
+        '`/play` - Play a YouTube video or playlist, or queue it',
+        '`/playnext` - Queue a YouTube video or playlist ahead of the others',
         '`/pause` - Pause the currently playing song',
         '`/unpause` - Resume song playback',
         '`/previous` - Play the previous song again',
         '`/skip` - Skip the currently playing song',
         '`/skipto` - Skip to a song in the queue',
+        '`/seek` - Jump to a time or chapter of the current song',
         '`/stop` - Stop playback and clear the queue',
         '`/nowplaying` - Show the currently playing song and its progress',
         '`/queue` - Show the songs in the queue',
@@ -567,12 +795,76 @@ describe('command handlers', () => {
         '`/move` - Move a song to another queue position',
         '`/shuffle` - Shuffle the queue',
         '`/loop` - Repeat the current song or the whole queue',
+        '`/autoplay` - Keep playing songs like the last one once the queue ends',
         '`/clear` - Remove every song from the queue, keeping the current one',
         '`/ping` - Verify bot responsiveness',
         '`/health` - Check bot heartbeat latency',
         '`/help` - Show available commands list',
       ].join('\n'),
     );
+  });
+});
+
+describe(queryChoices, () => {
+  it('offers the text as typed first, then each completion once, whatever its case', () => {
+    expect(queryChoices('Queen', ['queen', 'queen bohemian rhapsody', 'QUEEN'])).toEqual([
+      choice('Queen'),
+      choice('queen bohemian rhapsody'),
+    ]);
+  });
+
+  it('offers only completions for blank text', () => {
+    expect(queryChoices('', ['a', 'b'])).toEqual([choice('a'), choice('b')]);
+  });
+
+  it('leaves out text too long for a choice instead of cutting it', () => {
+    const long = 'x'.repeat(101);
+
+    expect(queryChoices(long, ['y'.repeat(100), long])).toEqual([choice('y'.repeat(100))]);
+  });
+
+  it('offers at most 25 choices', () => {
+    const completions = Array.from({ length: 30 }, (_, index) => `song ${index}`);
+
+    expect(queryChoices('song', completions)).toHaveLength(25);
+  });
+});
+
+describe(chapterChoices, () => {
+  it('offers every chapter as its time and title for blank text', () => {
+    const chapters = [
+      { startMs: 0, title: '' },
+      { startMs: 3_723_000, title: 'Finale' },
+    ];
+
+    expect(chapterChoices(chapters, ' ')).toEqual([
+      { name: '0:00', value: '0:00' },
+      { name: '1:02:03 · Finale', value: '1:02:03' },
+    ]);
+  });
+
+  it('matches the title whatever its case, or the start of the time', () => {
+    const chapters = [
+      { startMs: 0, title: 'Intro' },
+      { startMs: 61_000, title: 'Verse' },
+      { startMs: 125_000, title: 'Bridge to the INTRO' },
+    ];
+
+    expect(chapterChoices(chapters, 'intro').map(({ value }) => value)).toEqual(['0:00', '2:05']);
+    expect(chapterChoices(chapters, '1:').map(({ value }) => value)).toEqual(['1:01']);
+  });
+
+  it('cuts a long title and offers at most 25 chapters', () => {
+    const chapters = Array.from({ length: 30 }, (_, index) => ({
+      startMs: index * 60_000,
+      title: 'x'.repeat(120),
+    }));
+
+    const choices = chapterChoices(chapters, '');
+
+    expect(choices).toHaveLength(25);
+    expect(choices[0]?.name).toHaveLength(100);
+    expect(choices[0]?.name.endsWith('x…')).toBe(true);
   });
 });
 
@@ -595,14 +887,16 @@ describe(runControl, () => {
     const resolver = new FakeResolver();
     const registry = new PlayerRegistry({
       logger: new RecordingLogger(),
-      observer: cards,
+      observers: [cards],
       resolver,
+      suggester: resolver,
       voice: new FakeVoiceConnector(),
     });
     playback = new PlaybackService(registry, resolver);
     const handlers = createCommandHandlers({
       bot: () => BOT,
       cards,
+      completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => 37,
       playback,
@@ -628,6 +922,7 @@ describe(runControl, () => {
     [{ kind: 'pause' } as const, 'paused by <@77>', 'paused'],
     [{ kind: 'loop', mode: 'queue' } as const, '<@77> set the loop to queue', 'playing'],
     [{ kind: 'shuffle' } as const, 'shuffled by <@77>', 'playing'],
+    [{ kind: 'seek', positionMs: 83_000 } as const, '<@77> jumped to 1:23', 'playing'],
   ])('applies %o and credits the member on the card', async (control, note, status) => {
     expect(runControl({ cards, playback }, control, member)).toBe(true);
     await flushTimers();
@@ -707,8 +1002,9 @@ describe(withdrawRequest, () => {
     playback = new PlaybackService(
       new PlayerRegistry({
         logger: new RecordingLogger(),
-        observer: cards,
+        observers: [cards],
         resolver,
+        suggester: resolver,
         voice: new FakeVoiceConnector(),
       }),
       resolver,

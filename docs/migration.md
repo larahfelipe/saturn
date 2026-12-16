@@ -163,8 +163,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   radio to queue, and `queue` has page buttons. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply with the ephemeral failure text.
-- New commands: `playnext`, `previous`, `skipto`, `nowplaying`, `queue`,
-  `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
+- New commands: `playnext`, `previous`, `skipto`, `seek`, `nowplaying`,
+  `queue`, `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
   commands above.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.

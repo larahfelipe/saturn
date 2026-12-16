@@ -7,7 +7,10 @@ import {
   RateLimitedError,
   RequestNotFoundError,
 } from '../../../../src/application/errors.ts';
-import { EMPTY_CHANNEL_TIMEOUT_MS } from '../../../../src/application/music/GuildPlayer.ts';
+import {
+  EMPTY_CHANNEL_TIMEOUT_MS,
+  MAX_QUEUE_LENGTH,
+} from '../../../../src/application/music/GuildPlayer.ts';
 import {
   PlaybackService,
   SUGGESTION_LIMIT,
@@ -47,7 +50,12 @@ describe(PlaybackService, () => {
   beforeEach(() => {
     resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
-    registry = new PlayerRegistry({ logger: new RecordingLogger(), resolver, voice });
+    registry = new PlayerRegistry({
+      logger: new RecordingLogger(),
+      resolver,
+      suggester: resolver,
+      voice,
+    });
     service = new PlaybackService(registry, resolver);
   });
 
@@ -111,6 +119,26 @@ describe(PlaybackService, () => {
       expect(resolver.suggested).toHaveLength(1);
     });
 
+    it('counts turning autoplay on as a request, but not turning it off', async () => {
+      await service.play(command('guild-1'));
+      await flush();
+      expect(() => service.autoplay('guild-1', 'voice-other', true, 'user')).toThrow(
+        NotListeningError,
+      );
+      expect(service.autoplay('guild-1', 'voice-guild-1', false, 'user')).toBe(true);
+      expect(service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toBe(true);
+
+      expect(() => service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toThrow(
+        RateLimitedError,
+      );
+      expect(service.autoplay('guild-1', 'voice-guild-1', false, 'user')).toBe(true);
+      expect(service.nowPlaying('guild-1')?.autoplay).toBe(false);
+    });
+
+    it('does not count autoplay while nothing plays', () => {
+      expect(service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toBe(false);
+    });
+
     it('does not count requests from outside a voice channel', async () => {
       const outside = command('guild-1', { voiceChannelId: undefined });
       await expect(service.play(outside)).rejects.toThrow(NotInVoiceChannelError);
@@ -124,6 +152,7 @@ describe(PlaybackService, () => {
     await expect(service.play(command('guild-1'))).resolves.toMatchObject({ status: 'playing' });
 
     expect(resolver.calls[0]?.request).toEqual({
+      playlistLimit: MAX_QUEUE_LENGTH,
       query: trackUrl('aaaaaaaaaaa'),
       requestedBy: 'user',
     });
@@ -135,6 +164,7 @@ describe(PlaybackService, () => {
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.previous('guild-1', 'voice-guild-1')).toBe(false);
+    expect(service.seek('guild-1', 'voice-guild-1', 1000)).toBe(false);
     expect(service.stop('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.loop('guild-1', 'voice-guild-1', 'track')).toBe(false);
     expect(registry.size).toBe(0);
@@ -273,6 +303,9 @@ describe(PlaybackService, () => {
     expect(service.resume('guild-1', 'voice-guild-1')).toBe(true);
     expect(service.loop('guild-1', 'voice-guild-1', 'queue')).toBe(true);
     expect(service.nowPlaying('guild-1')?.loop).toBe('queue');
+    expect(service.seek('guild-1', 'voice-guild-1', 30_000)).toBe(true);
+    await flush();
+    expect(voice.lastSession?.current?.startMs).toBe(30_000);
     expect(service.skip('guild-1', 'voice-guild-1')).toBe(true);
     await flush();
     expect(registry.get('guild-1')?.state).toMatchObject({ current: { id: 'bbbbbbbbbbb' } });
@@ -308,6 +341,7 @@ describe(PlaybackService, () => {
       expect(() => service.move('guild-1', channelId, 1, 1)).toThrow(NotListeningError);
       expect(() => service.skipTo('guild-1', channelId, 1)).toThrow(NotListeningError);
       expect(() => service.loop('guild-1', channelId, 'track')).toThrow(NotListeningError);
+      expect(() => service.seek('guild-1', channelId, 1000)).toThrow(NotListeningError);
       expect(() => service.withdraw('guild-1', channelId, 'request', 'user')).toThrow(
         NotListeningError,
       );

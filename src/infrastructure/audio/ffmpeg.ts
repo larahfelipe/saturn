@@ -16,10 +16,19 @@ const STDERR_LIMIT = 4096;
  */
 const OGG_PAGE_DURATION_US = 20_000;
 
+export type FfmpegArgumentOptions = Pick<OpusEncodeOptions, 'bitrateKbps' | 'copy' | 'startMs'>;
+
 export interface OpusEncodeOptions {
   readonly bitrateKbps: number;
+  /** Copies Opus input as it is instead of encoding it again; `bitrateKbps` is then unused. */
+  readonly copy?: boolean;
   readonly ffmpegPath: string;
   readonly signal: AbortSignal;
+  /**
+   * Drops the audio before this input timestamp. Input timestamps are kept,
+   * so input that starts partway through the file is cut at the same point.
+   */
+  readonly startMs?: number;
 }
 
 export interface OpusEncoding {
@@ -31,7 +40,7 @@ export class FfmpegUnavailableError extends SaturnError {}
 
 export function encodeOggOpus(input: Readable, options: OpusEncodeOptions): OpusEncoding {
   const { signal } = options;
-  const child = spawn(options.ffmpegPath, ffmpegArguments(options.bitrateKbps), {
+  const child = spawn(options.ffmpegPath, ffmpegArguments(options), {
     killSignal: 'SIGKILL',
     signal,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -52,7 +61,7 @@ export function encodeOggOpus(input: Readable, options: OpusEncodeOptions): Opus
   });
 
   let spawnError: Error | undefined;
-  child.once('error', (error) => {
+  child.on('error', (error) => {
     if (child.pid === undefined) spawnError = error;
   });
   const exited = new Promise<[number | null, NodeJS.Signals | null]>((resolve) => {
@@ -86,11 +95,17 @@ export function encodeOggOpus(input: Readable, options: OpusEncodeOptions): Opus
   return { completion, output: child.stdout };
 }
 
-export function ffmpegArguments(bitrateKbps: number): string[] {
+export function ffmpegArguments(options: FfmpegArgumentOptions): string[] {
+  const { bitrateKbps, copy = false, startMs = 0 } = options;
+  const seek = startMs > 0;
   return [
     ['-hide_banner', '-loglevel', 'error'],
+    seek ? ['-copyts'] : [],
     ['-i', 'pipe:0', '-vn'],
-    ['-c:a', 'libopus', '-b:a', `${bitrateKbps}k`, '-ar', '48000', '-ac', '2'],
+    seek ? ['-ss', (startMs / 1000).toFixed(3)] : [],
+    copy
+      ? ['-c:a', 'copy']
+      : ['-c:a', 'libopus', '-b:a', `${bitrateKbps}k`, '-ar', '48000', '-ac', '2'],
     ['-page_duration', String(OGG_PAGE_DURATION_US), '-f', 'ogg', 'pipe:1'],
   ].flat();
 }

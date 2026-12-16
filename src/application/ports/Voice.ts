@@ -3,9 +3,11 @@ import type { AudioSource } from './TrackResolver.ts';
 export interface AudioSession {
   readonly channelId: string | undefined;
   destroy(): void;
+  /** The position in the current track, counting from where `play` started it. */
   readonly elapsedMs: number;
   pause(): boolean;
-  play(source: AudioSource, signal: AbortSignal): Promise<void>;
+  /** Plays `source` to its end, from `startMs` when given. */
+  play(source: AudioSource, signal: AbortSignal, startMs?: number): Promise<void>;
   /**
    * Opens `source` ahead of its `play`, so that it starts without waiting for
    * the stream. Holds one source: preloading another, or playing any other,

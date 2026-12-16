@@ -49,20 +49,24 @@
 ## Features
 
 - **Multi-Guild Isolation**: Each server has its own queue, playback state and voice connection.
-- **YouTube Playback**: Audio is streamed through FFmpeg and encoded to Opus at the voice channel's bitrate.
-- **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays.
+- **YouTube Playback**: YouTube's Opus audio is streamed to Discord as it is, without a second lossy encoding; other formats are encoded at the voice channel's bitrate.
+- **Search or Link**: Paste a YouTube link, or type what to look for and the first video found plays. Searches are completed with YouTube's suggestions as you type.
+- **Playlists**: A YouTube playlist link queues its videos, up to the queue limit, in one go. Each video is looked up only shortly before it plays.
 - **Seamless Transitions**: The next song is loaded before the current one ends, so it starts without a pause.
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
+  When a song cannot be played, the next card says which one was skipped and why, e.g. private, removed or blocked in the bot's region.
   In a long video whose description lists chapters, it also shows the chapter playing.
-  Its buttons go back a song, pause, skip, stop, loop, shuffle and show the queue, updating the card in place. When playback ends, it sums up the session.
+  Its buttons go back a song, pause, skip, stop, loop, shuffle, turn autoplay on or off and show the queue, updating the card in place. When playback ends, it sums up the session.
 - **Similar Songs**: The card's ✨ Similar button privately lists five songs from YouTube Music's radio for the current song; picking one queues it.
+- **Autoplay**: Once the queue runs out, keep playing songs like the last one from YouTube Music's radio, picked and loaded before the current song ends. Any song a member queues comes first.
 - **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
 - **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue.
+- **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
-- **Observability**: Prometheus metrics on `:8080/metrics` and structured JSON logs.
+- **Observability**: Prometheus metrics on `:8080/metrics` (commands, playback, failures, YouTube, voice and gateway), a `/healthz` check used by the image's `HEALTHCHECK`, and structured JSON logs.
 - **Graceful Shutdown**: Voice connections, streams and FFmpeg processes are released on `SIGTERM`/`SIGINT`.
 - **Hardened Container**: Multi-stage Docker build running as a non-root user with production dependencies only.
 
@@ -74,26 +78,28 @@ Commands are registered as native Discord slash commands and work in servers onl
 While the bot is in a voice channel, only members in that channel can add songs, control playback or change the queue.
 Anyone can view the queue and the current song.
 
-| Command      | Arguments                | Description                                         |
-| :----------- | :----------------------- | :-------------------------------------------------- |
-| `play`       | `query:<link-or-search>` | Play a YouTube video's audio, or queue it           |
-| `playnext`   | `query:<link-or-search>` | Queue a YouTube video's audio ahead of the others   |
-| `pause`      | None                     | Pause playback                                      |
-| `unpause`    | None                     | Resume playback                                     |
-| `previous`   | None                     | Play the previous song again, then the current one  |
-| `skip`       | None                     | Skip the current track                              |
-| `skipto`     | `position:<n>`           | Skip to a queued track, dropping the ones before it |
-| `stop`       | None                     | Stop playback and clear the queue                   |
-| `nowplaying` | None                     | Show the player card with the song's progress       |
-| `queue`      | `page:<n>` (optional)    | Show the queue, 10 tracks per page                  |
-| `remove`     | `position:<n>`           | Remove a track from the queue                       |
-| `move`       | `from:<n>` `to:<n>`      | Move a track to another queue position              |
-| `shuffle`    | None                     | Shuffle the queue                                   |
-| `loop`       | `mode:<off/track/queue>` | Repeat the current song or the whole queue          |
-| `clear`      | None                     | Clear the queue, keeping the current track          |
-| `help`       | None                     | List the available commands                         |
-| `ping`       | None                     | Check bot responsiveness                            |
-| `health`     | None                     | Show the gateway heartbeat latency                  |
+| Command      | Arguments                    | Description                                                  |
+| :----------- | :--------------------------- | :----------------------------------------------------------- |
+| `play`       | `query:<link-or-search>`     | Play a YouTube video or playlist, or queue it                |
+| `playnext`   | `query:<link-or-search>`     | Queue a YouTube video or playlist ahead of the others        |
+| `pause`      | None                         | Pause playback                                               |
+| `unpause`    | None                         | Resume playback                                              |
+| `previous`   | None                         | Play the previous song again, then the current one           |
+| `skip`       | None                         | Skip the current track                                       |
+| `skipto`     | `position:<n>`               | Skip to a queued track, dropping the ones before it          |
+| `seek`       | `position:<time-or-chapter>` | Jump to a time (`1:23`, `83`) or chapter of the current song |
+| `stop`       | None                         | Stop playback and clear the queue                            |
+| `nowplaying` | None                         | Show the player card with the song's progress                |
+| `queue`      | `page:<n>` (optional)        | Show the queue, 10 tracks per page                           |
+| `remove`     | `position:<n>`               | Remove a track from the queue                                |
+| `move`       | `from:<n>` `to:<n>`          | Move a track to another queue position                       |
+| `shuffle`    | None                         | Shuffle the queue                                            |
+| `loop`       | `mode:<off/track/queue>`     | Repeat the current song or the whole queue                   |
+| `autoplay`   | `mode:<on/off>`              | Keep playing songs like the last one once the queue ends     |
+| `clear`      | None                         | Clear the queue, keeping the current track                   |
+| `help`       | None                         | List the available commands                                  |
+| `ping`       | None                         | Check bot responsiveness                                     |
+| `health`     | None                         | Show the gateway heartbeat latency                           |
 
 ---
 

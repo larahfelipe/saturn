@@ -9,6 +9,8 @@ export interface Config {
   readonly botToken: string;
   readonly environment: AppEnvironment;
   readonly ffmpegPath: string;
+  /** Whether Opus sources play without being encoded again. */
+  readonly opusPassthrough: boolean;
   readonly youtubeCookieFile: string | undefined;
 }
 
@@ -25,7 +27,10 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     problems.push(`APP_ENVIRONMENT must be one of: ${APP_ENVIRONMENTS.join(', ')}`);
   }
 
-  if (botToken === undefined || !isAppEnvironment(environment)) {
+  const opusPassthrough = booleanValue(env.OPUS_PASSTHROUGH, true);
+  if (opusPassthrough === undefined) problems.push('OPUS_PASSTHROUGH must be true or false');
+
+  if (botToken === undefined || opusPassthrough === undefined || !isAppEnvironment(environment)) {
     throw new ConfigurationError(`Invalid configuration: ${problems.join('; ')}`);
   }
 
@@ -33,10 +38,19 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     activityStatus: value(env.BOT_ACTIVITY_STATUS),
     environment,
     ffmpegPath: value(env.FFMPEG_PATH) ?? 'ffmpeg',
+    opusPassthrough,
     youtubeCookieFile: value(env.YOUTUBE_COOKIE_FILE),
   };
   Object.defineProperty(config, 'botToken', { enumerable: false, value: botToken });
   return Object.freeze(config as Config);
+}
+
+function booleanValue(raw: string | undefined, fallback: boolean): boolean | undefined {
+  const text = value(raw);
+  if (text === undefined) return fallback;
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  return undefined;
 }
 
 function isAppEnvironment(value: string): value is AppEnvironment {

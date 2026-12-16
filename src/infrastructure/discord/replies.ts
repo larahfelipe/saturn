@@ -1,7 +1,12 @@
 import { escapeMarkdown } from 'discord.js';
 import type { APIEmbed } from 'discord.js';
 
-import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
+import type { TrackFailure } from '../../application/errors.ts';
+import type {
+  NowPlaying,
+  QueuedPlaylist,
+  Withdrawal,
+} from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
 
@@ -15,6 +20,23 @@ export const EMPTY_QUEUE_MESSAGE = 'The queue is empty';
 export const QUEUE_CLEARED_MESSAGE = 'Queue cleared 🧹';
 export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const QUEUE_PAGE_SIZE = 10;
+export const AUTOPLAY_MESSAGES = {
+  off: 'Autoplay disabled',
+  on: 'Autoplay enabled 📻 Songs like the last one will play once the queue ends',
+} as const;
+/** Why a song could not be played, to end a sentence with. */
+export const TRACK_FAILURE_REASONS: Readonly<Record<TrackFailure, string>> = {
+  'age-restricted': 'it is age-restricted',
+  lookup: 'looking it up on YouTube failed',
+  'members-only': 'it is for channel members only',
+  'no-audio': 'it has no audio I can play',
+  'not-found': 'it was removed or does not exist',
+  'not-started': 'it has not started yet',
+  playback: 'its audio stream failed',
+  'premium-only': 'it needs YouTube Premium',
+  private: 'it is private',
+  'region-blocked': 'it is blocked where I am',
+};
 export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
   off: 'Loop disabled ➡️',
   queue: 'Looping the queue 🔁',
@@ -35,6 +57,8 @@ export const CONTROL_MESSAGES: Readonly<
   skip: 'Song skipped ⏭️',
   stop: 'Playback stopped 🛑',
 };
+
+const POSITION_PATTERN = /^\d+(?::[0-5]?\d){0,2}$/u;
 
 const COLORS = {
   error: 0xfb_36_40,
@@ -116,6 +140,47 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
     color: COLORS.playing,
     description: `Requested by <@${track.requestedBy}>`,
     footer: { text: withLoop(formatProgress(elapsedMs, track.durationMs), loop) },
+  };
+}
+
+/**
+ * Milliseconds from a time a member typed, as seconds (`83`), minutes and
+ * seconds (`1:23`) or hours too (`1:02:03`).
+ */
+export function parsePosition(text: string): number | undefined {
+  const time = text.trim();
+  if (!POSITION_PATTERN.test(time)) return undefined;
+  const positionMs = time.split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000;
+  return Number.isSafeInteger(positionMs) ? positionMs : undefined;
+}
+
+/**
+ * The reply to a playlist link: how many of its songs were queued and, when
+ * something already plays, where the first of them is.
+ */
+export function playlistEmbed(
+  first: Track,
+  { complete, count, title, url }: QueuedPlaylist,
+  queued?: { readonly position: number; readonly startsInMs: number | undefined },
+  now = new Date(),
+): APIEmbed {
+  const songs = `${count} ${count === 1 ? 'song' : 'songs'}`;
+  const link = markdownLink(title, url);
+  const lines = [
+    complete
+      ? `<@${first.requestedBy}> added ${songs} from ${link}`
+      : `<@${first.requestedBy}> added the first ${songs} from ${link}, as many as the queue has room for`,
+  ];
+  if (queued !== undefined) {
+    lines.push(`The first one is at position ${queued.position}`);
+    if (queued.startsInMs !== undefined) lines.push(startText(queued.startsInMs));
+  }
+  return {
+    author: { name: 'Queued playlist' },
+    color: COLORS.queued,
+    description: lines.join('\n'),
+    ...(first.artworkUrl !== undefined && { thumbnail: { url: first.artworkUrl } }),
+    timestamp: now.toISOString(),
   };
 }
 

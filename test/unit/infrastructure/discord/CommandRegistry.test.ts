@@ -12,6 +12,7 @@ import type { CommandHandler } from '../../../../src/infrastructure/discord/comm
 function handlers(): Record<CommandName, CommandHandler> {
   const reply = (content: string): CommandHandler => ({ execute: () => ({ content }) });
   return {
+    autoplay: reply('autoplay'),
     clear: reply('clear'),
     health: reply('health'),
     help: reply('help'),
@@ -25,6 +26,7 @@ function handlers(): Record<CommandName, CommandHandler> {
     previous: reply('previous'),
     queue: reply('queue'),
     remove: reply('remove'),
+    seek: reply('seek'),
     shuffle: reply('shuffle'),
     skip: reply('skip'),
     skipto: reply('skipto'),
@@ -40,13 +42,14 @@ function optionsOf(command: CommandName): CommandDefinition['options'] {
 describe('command definitions', () => {
   it('defines every command in registration order', () => {
     expect(COMMAND_DEFINITIONS.map(({ description, name }) => [name, description])).toEqual([
-      ['play', 'Play a YouTube video audio'],
-      ['playnext', 'Queue a YouTube video audio to play next'],
+      ['play', 'Play a YouTube video or playlist, or queue it'],
+      ['playnext', 'Queue a YouTube video or playlist ahead of the others'],
       ['pause', 'Pause the currently playing song'],
       ['unpause', 'Resume song playback'],
       ['previous', 'Play the previous song again'],
       ['skip', 'Skip the currently playing song'],
       ['skipto', 'Skip to a song in the queue'],
+      ['seek', 'Jump to a time or chapter of the current song'],
       ['stop', 'Stop playback and clear the queue'],
       ['nowplaying', 'Show the currently playing song and its progress'],
       ['queue', 'Show the songs in the queue'],
@@ -54,6 +57,7 @@ describe('command definitions', () => {
       ['move', 'Move a song to another queue position'],
       ['shuffle', 'Shuffle the queue'],
       ['loop', 'Repeat the current song or the whole queue'],
+      ['autoplay', 'Keep playing songs like the last one once the queue ends'],
       ['clear', 'Remove every song from the queue, keeping the current one'],
       ['ping', 'Verify bot responsiveness'],
       ['health', 'Check bot heartbeat latency'],
@@ -70,8 +74,37 @@ describe('command definitions', () => {
   it.each(['play', 'playnext'] as const)('requires the %s query option', (command) => {
     expect(optionsOf(command)).toEqual([
       expect.objectContaining({
-        description: 'A YouTube video link, or what to search for',
+        autocomplete: true,
+        description: 'A YouTube video or playlist link, or what to search for',
+        max_length: 300,
         name: 'query',
+        required: true,
+        type: ApplicationCommandOptionType.String,
+      }),
+    ]);
+  });
+
+  it('takes a time or chapter to seek to, with suggestions', () => {
+    expect(optionsOf('seek')).toEqual([
+      expect.objectContaining({
+        autocomplete: true,
+        description: 'A time like 1:23, or a chapter',
+        max_length: 100,
+        name: 'position',
+        required: true,
+        type: ApplicationCommandOptionType.String,
+      }),
+    ]);
+  });
+
+  it('offers autoplay on and off as choices', () => {
+    expect(optionsOf('autoplay')).toEqual([
+      expect.objectContaining({
+        choices: [
+          { name: 'On', value: 'on' },
+          { name: 'Off', value: 'off' },
+        ],
+        name: 'mode',
         required: true,
         type: ApplicationCommandOptionType.String,
       }),

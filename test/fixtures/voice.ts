@@ -6,6 +6,7 @@ import { VoiceConnectionDisconnectReason, VoiceConnectionStatus } from '@discord
 import type { AudioPlayer, VoiceConnection } from '@discordjs/voice';
 
 import type { AudioSource } from '../../src/application/ports/TrackResolver.ts';
+import type { VoiceMetrics } from '../../src/infrastructure/audio/VoiceMetrics.ts';
 
 export interface FakeDisconnect {
   readonly closeCode?: number;
@@ -74,8 +75,28 @@ export class FakeVoiceConnection extends EventEmitter {
   }
 }
 
+export class RecordingVoiceMetrics implements VoiceMetrics {
+  readonly audioStarts: { ms: number; preloaded: boolean }[] = [];
+  readonly joins: { ms: number; ready: boolean }[] = [];
+  rejoins = 0;
+
+  audioStarted(ms: number, preloaded: boolean): void {
+    this.audioStarts.push({ ms, preloaded });
+  }
+
+  voiceJoined(ready: boolean, ms: number): void {
+    this.joins.push({ ms, ready });
+  }
+
+  voiceRejoining(): void {
+    this.rejoins++;
+  }
+}
+
 export class StreamSource implements AudioSource {
+  readonly opus: boolean;
   readonly signals: AbortSignal[] = [];
+  readonly starts: (number | undefined)[] = [];
   readonly streams: PassThrough[] = [];
 
   get stream(): PassThrough | undefined {
@@ -85,12 +106,14 @@ export class StreamSource implements AudioSource {
   readonly #data: Buffer;
   readonly #end: boolean;
 
-  constructor(data: Buffer, { end = true }: { end?: boolean } = {}) {
+  constructor(data: Buffer, { end = true, opus = false }: { end?: boolean; opus?: boolean } = {}) {
     this.#data = data;
     this.#end = end;
+    this.opus = opus;
   }
 
-  open(signal: AbortSignal): Readable {
+  open(signal: AbortSignal, startMs?: number): Readable {
+    this.starts.push(startMs);
     const stream = new PassThrough();
     if (this.#end) stream.end(this.#data);
     else stream.write(this.#data);

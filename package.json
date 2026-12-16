@@ -42,14 +42,14 @@
     "@vitest/eslint-plugin": "1.6.28",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "eslint-plugin-import-x": "4.20.1",
+    "eslint-plugin-import-x": "4.20.2",
     "eslint-plugin-perfectionist": "5.14.0",
     "eslint-plugin-regexp": "3.3.3",
-    "eslint-plugin-unicorn": "80.0.0",
+    "eslint-plugin-unicorn": "81.0.2",
     "pino-pretty": "13.2.0",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0",
+    "typescript-eslint": "8.76.0",
     "vitest": "5.1.2"
   }
 }

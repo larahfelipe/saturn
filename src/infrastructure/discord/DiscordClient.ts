@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 
-import { ActivityType, ChannelType, Client, Events, GatewayIntentBits } from 'discord.js';
+import { ActivityType, ChannelType, Client, Events, GatewayIntentBits, Status } from 'discord.js';
 import type { Guild, Interaction, VoiceBasedChannel } from 'discord.js';
 
 import { VoiceChannelUnusableError } from '../../application/errors.ts';
@@ -27,16 +27,26 @@ export class DiscordClient {
       username: user?.username ?? 'Saturn',
     };
   }
+  get guildCount(): number {
+    return this.#client.guilds.cache.size;
+  }
   get heartbeatLatency(): number {
     return this.#client.ws.ping;
   }
+  /** Whether the gateway connection is up, after the client became ready. */
+  get isConnected(): boolean {
+    return this.#client.isReady() && this.#client.ws.status === Status.Ready;
+  }
 
   readonly #activityStatus: string | undefined;
+  /** Replies quote song titles and names that members control; none of them may ping anyone. */
   readonly #client = new Client({
+    allowedMentions: { parse: [], repliedUser: false },
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   });
   readonly #logger: Logger;
   #onGatewayLost: ((code: number) => void) | undefined;
+  #onGatewayReconnecting: (() => void) | undefined;
   #stopping = false;
   readonly #token: string;
 
@@ -58,6 +68,7 @@ export class DiscordClient {
     this.#client.on(Events.ShardReconnecting, (shardId) => {
       if (this.#stopping) return;
       this.#logger.warn({ shardId }, 'discord gateway reconnecting');
+      this.#onGatewayReconnecting?.();
     });
     this.#client.on(Events.ShardResume, (shardId) => {
       this.#logger.info({ shardId }, 'discord gateway resumed');
@@ -66,6 +77,10 @@ export class DiscordClient {
 
   onGatewayLost(handler: (code: number) => void): void {
     this.#onGatewayLost = handler;
+  }
+
+  onGatewayReconnecting(handler: () => void): void {
+    this.#onGatewayReconnecting = handler;
   }
 
   onInteraction(handler: (interaction: Interaction) => Promise<void>): void {

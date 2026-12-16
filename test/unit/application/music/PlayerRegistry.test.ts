@@ -31,7 +31,7 @@ describe(PlayerRegistry, () => {
     resolver = new FakeResolver();
     voice = new FakeVoiceConnector();
     logger = new RecordingLogger();
-    registry = new PlayerRegistry({ logger, resolver, voice });
+    registry = new PlayerRegistry({ logger, resolver, suggester: resolver, voice });
   });
 
   it('keeps one player per guild', () => {
@@ -64,7 +64,7 @@ describe(PlayerRegistry, () => {
   });
 
   it('releases a player whose only request failed', async () => {
-    resolver.failWith = new TrackUnavailableError('PRIVATE');
+    resolver.failWith = new TrackUnavailableError('private');
     const player = registry.acquire('guild-1');
 
     await expect(player.play(REQUEST)).rejects.toThrow(TrackUnavailableError);
@@ -76,7 +76,7 @@ describe(PlayerRegistry, () => {
   it('keeps a player that is still playing when another request fails', async () => {
     const player = registry.acquire('guild-1');
     await player.play(REQUEST);
-    resolver.failWith = new TrackUnavailableError('PRIVATE');
+    resolver.failWith = new TrackUnavailableError('private');
 
     await expect(player.play(REQUEST)).rejects.toThrow(TrackUnavailableError);
 
@@ -109,9 +109,15 @@ describe(PlayerRegistry, () => {
     expect(registry.activeCount()).toBe(0);
   });
 
-  it('lets the observer hear every player', async () => {
+  it('lets the observers hear every player', async () => {
     const observer = new RecordingObserver();
-    registry = new PlayerRegistry({ logger, observer, resolver, voice });
+    registry = new PlayerRegistry({
+      logger,
+      observers: [observer],
+      resolver,
+      suggester: resolver,
+      voice,
+    });
 
     await registry.acquire('guild-1').play(REQUEST);
     registry.get('guild-1')?.stop();

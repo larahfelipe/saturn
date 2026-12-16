@@ -4,6 +4,7 @@ import type { PlaybackEvent, PlaybackState } from '../../domain/music/PlaybackSt
 import type { Track } from '../../domain/music/Track.ts';
 import { TrackQueue } from '../../domain/music/TrackQueue.ts';
 import {
+  EmptyPlaylistError,
   NoPreviousTrackError,
   NotListeningError,
   NotRequesterError,
@@ -12,14 +13,27 @@ import {
   QueueFullError,
   QueuePositionError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
+  trackFailure,
   VoiceConnectionError,
 } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
 import type { PlaybackEndReason, PlaybackObserver } from '../ports/PlaybackObserver.ts';
-import type { ResolvedTrack, TrackAlternative, TrackResolver } from '../ports/TrackResolver.ts';
+import type {
+  AudioSource,
+  ResolvedPlaylist,
+  ResolvedTrack,
+  TrackAlternative,
+  TrackResolver,
+  TrackSuggester,
+} from '../ports/TrackResolver.ts';
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
 
 export interface NowPlaying {
+  readonly autoplay: boolean;
+  /** Whether autoplay chose the track, for the member who turned it on. */
+  readonly autoplayed: boolean;
   readonly channelId: string | undefined;
   readonly elapsedMs: number;
   readonly hasPrevious: boolean;
@@ -35,9 +49,14 @@ export interface PlayRequest {
   readonly voiceChannelId: string;
 }
 
+/**
+ * What a request queued: the first of its tracks, with its position and
+ * request ID, and the playlist the tracks came from, if any.
+ */
 export type PlayResult =
   | {
       readonly alternatives: readonly TrackAlternative[];
+      readonly playlist?: QueuedPlaylist;
       readonly position: number;
       readonly requestId: string;
       readonly startsInMs: number | undefined;
@@ -46,10 +65,20 @@ export type PlayResult =
     }
   | {
       readonly alternatives: readonly TrackAlternative[];
+      readonly playlist?: QueuedPlaylist;
       readonly requestId: string;
       readonly status: 'playing';
       readonly track: Track;
     };
+
+export interface QueuedPlaylist {
+  /** Whether every video the playlist holds was queued. */
+  readonly complete: boolean;
+  /** How many of its videos were queued, from the first on. */
+  readonly count: number;
+  readonly title: string;
+  readonly url: string;
+}
 
 export interface SwapRequest {
   readonly query: string;
@@ -74,8 +103,13 @@ export interface Withdrawal {
   readonly track: Track;
 }
 
-interface QueueEntry extends ResolvedTrack {
+interface QueueEntry {
+  /** Chosen by autoplay, not requested. */
+  readonly autoplay?: true;
   readonly requestId: string;
+  /** Unknown for a playlist's video until it is looked up, shortly before it plays. */
+  source: AudioSource | undefined;
+  track: Track;
 }
 
 export const MAX_QUEUE_LENGTH = 100;
@@ -89,11 +123,14 @@ export interface GuildPlayerOptions {
   readonly guildId: string;
   readonly logger: Logger;
   readonly maxQueueLength?: number;
-  readonly observer?: PlaybackObserver | undefined;
+  /** Hear what the player does, each in turn; one that throws does not keep the others from hearing it. */
+  readonly observers?: readonly PlaybackObserver[];
   readonly onIdle?: () => void;
   readonly preloadLeadMs?: number;
   readonly requestIds?: () => string;
   readonly resolver: TrackResolver;
+  /** Finds the songs autoplay picks from. */
+  readonly suggester: TrackSuggester;
   readonly voice: VoiceConnector;
 }
 
@@ -111,6 +148,16 @@ export interface GuildPlayerOptions {
  * a track ends, the next one is preloaded so it starts without waiting for its
  * stream.
  *
+ * A playlist queues its videos as the playlist describes them. Each is looked
+ * up once: when it is preloaded or its turn comes, whichever is first, and
+ * the first video while the player joins. A lookup that fails for a preload
+ * is tried once more when the video's turn comes.
+ *
+ * Autoplay, once on, queues a song like the current one when nothing else
+ * would play next: as the current song nears its end, or once the queue ran
+ * out, for example after a skip. It picks once per song, never a live stream
+ * or a song played lately, and gives up its pick to any song a member queues.
+ *
  * Looping puts a track that ended back in the queue: at the front for a track
  * loop, unless it was skipped, and at the end for a queue loop. A failed track
  * is never put back, and the mode is reset when playback ends.
@@ -121,6 +168,10 @@ export interface GuildPlayerOptions {
  * Tracks that played are remembered, newest last, so `previous` can go back
  * through them. A failed, withdrawn or replaced track is not remembered, nor
  * one that plays again at once.
+ *
+ * Seeking plays the current track again from a position, as the same play of
+ * it: observers hear no new start, and the track goes back to the queue or
+ * the history only once, when it ends.
  */
 export class GuildPlayer {
   readonly guildId: string;
@@ -141,6 +192,8 @@ export class GuildPlayer {
     const state = this.#state;
     if (state.status !== 'playing' && state.status !== 'paused') return undefined;
     return {
+      autoplay: this.#autoplay !== undefined,
+      autoplayed: this.#current?.autoplay === true,
       channelId: this.channelId,
       elapsedMs: this.#session?.elapsedMs ?? 0,
       hasPrevious: this.#history.length > 0,
@@ -157,8 +210,12 @@ export class GuildPlayer {
     return this.#queue.snapshot().map(({ track }) => track);
   }
 
-  /** Whether the observer heard a track start since playback last ended. */
+  /** Whether observers heard a track start since playback last ended. */
   #announced = false;
+  /** The member who turned autoplay on, while it is on. */
+  #autoplay: string | undefined;
+  /** The song autoplay last picked a song after; it picks once per song. */
+  #autoplaySeed: QueueEntry | undefined;
   #connection: Promise<AudioSession> | undefined;
   #current: QueueEntry | undefined;
   #disposed = false;
@@ -169,11 +226,16 @@ export class GuildPlayer {
   #epoch = new AbortController();
   #history: readonly QueueEntry[] = [];
   readonly #logger: Logger;
+  readonly #lookups = new WeakMap<QueueEntry, Promise<AudioSource>>();
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
-  readonly #observer: PlaybackObserver | undefined;
+  readonly #observers: readonly PlaybackObserver[];
   readonly #onIdle: (() => void) | undefined;
   #pending = 0;
+  /** The song autoplay queued, until it starts. */
+  #pick: QueueEntry | undefined;
+  /** Whether autoplay is looking for a song, which it does for one song at a time. */
+  #picking = false;
   #preload: { readonly controller: AbortController; readonly entry: QueueEntry } | undefined;
   #preloadDue = false;
   readonly #preloadLeadMs: number;
@@ -181,8 +243,11 @@ export class GuildPlayer {
   readonly #queue = new TrackQueue<QueueEntry>();
   readonly #requestIds: () => string;
   readonly #resolver: TrackResolver;
+  /** Where the current track plays again from, once its playback has stopped. */
+  #seek: { readonly entry: QueueEntry; readonly positionMs: number } | undefined;
   #session: AudioSession | undefined;
   #state: PlaybackState<Track> = IDLE;
+  readonly #suggester: TrackSuggester;
   #tail: Promise<unknown> = Promise.resolve();
 
   #target: string | undefined;
@@ -192,11 +257,12 @@ export class GuildPlayer {
   constructor(options: GuildPlayerOptions) {
     this.guildId = options.guildId;
     this.#resolver = options.resolver;
+    this.#suggester = options.suggester;
     this.#voice = options.voice;
     this.#logger = options.logger;
     this.#maxQueueLength = options.maxQueueLength ?? MAX_QUEUE_LENGTH;
     this.#emptyChannelTimeoutMs = options.emptyChannelTimeoutMs ?? EMPTY_CHANNEL_TIMEOUT_MS;
-    this.#observer = options.observer;
+    this.#observers = options.observers ?? [];
     this.#onIdle = options.onIdle;
     this.#preloadLeadMs = options.preloadLeadMs ?? PRELOAD_LEAD_MS;
     this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
@@ -244,13 +310,19 @@ export class GuildPlayer {
     try {
       const { query, requestedBy } = request;
       const requestedAt = performance.now();
-      const resolution = this.#resolver.resolve({ query, requestedBy }, epoch);
+      const resolution = this.#resolver.resolve(
+        { playlistLimit: this.#maxQueueLength, query, requestedBy },
+        epoch,
+      );
       resolution.then(
-        ({ track }) => {
-          this.#logger.info(
-            { lookupMs: millisecondsSince(requestedAt), trackId: track.id },
-            'track resolved',
-          );
+        (resolved) => {
+          const lookupMs = millisecondsSince(requestedAt);
+          if ('tracks' in resolved) {
+            const { tracks, truncated } = resolved;
+            this.#logger.info({ lookupMs, tracks: tracks.length, truncated }, 'playlist resolved');
+          } else {
+            this.#logger.info({ lookupMs, trackId: resolved.track.id }, 'track resolved');
+          }
         },
         () => undefined,
       );
@@ -293,6 +365,42 @@ export class GuildPlayer {
     return this.#control({ type: 'resume' }, (session) => session.resume());
   }
 
+  /**
+   * Plays the current track from `positionMs`, resuming it if paused. False
+   * when no track plays.
+   */
+  seek(positionMs: number): boolean {
+    const entry = this.#hasTrack() ? this.#playing() : undefined;
+    if (entry === undefined) return false;
+    const { durationMs } = entry.track;
+    if (durationMs === 0) throw new SeekUnavailableError();
+    if (!Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs >= durationMs) {
+      throw new SeekPositionError(durationMs);
+    }
+    this.#seek = { entry, positionMs };
+    this.#track?.abort();
+    if (this.#state.status === 'paused') this.#setState({ type: 'resume' });
+    return true;
+  }
+
+  /**
+   * Turns autoplay on, for `userId`, or off while a track plays; false when
+   * none does. Turning it off takes its pick out of the queue.
+   */
+  setAutoplay(enabled: boolean, userId: string): boolean {
+    if (!this.#hasTrack()) return false;
+    if (enabled) {
+      this.#autoplay = userId;
+    } else {
+      this.#autoplay = undefined;
+      this.#autoplaySeed = undefined;
+      this.#unqueuePick();
+    }
+    this.#refreshPreload();
+    this.#changed();
+    return true;
+  }
+
   /** Sets the loop mode while a track plays; false when none does. */
   setLoop(mode: LoopMode): boolean {
     if (!this.#hasTrack()) return false;
@@ -311,7 +419,7 @@ export class GuildPlayer {
 
   skip(): boolean {
     if (!this.#hasTrack()) return false;
-    this.#track?.abort();
+    this.#endTrack();
     return true;
   }
 
@@ -320,7 +428,7 @@ export class GuildPlayer {
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
     this.#changed();
-    this.#track?.abort();
+    this.#endTrack();
     return entry.track;
   }
 
@@ -397,6 +505,38 @@ export class GuildPlayer {
     return { playing: false, track: entry.track };
   }
 
+  /**
+   * Has autoplay queue a song like `seed`, as a request of the member who
+   * turned it on, unless it already did for `seed`. The search counts as a
+   * pending request, so the player waits for it once the queue ran out.
+   */
+  #autoplayAfter(seed: QueueEntry | undefined): void {
+    const requestedBy = this.#autoplay;
+    if (
+      requestedBy === undefined ||
+      seed === undefined ||
+      this.#picking ||
+      seed === this.#autoplaySeed
+    ) {
+      return;
+    }
+    this.#autoplaySeed = seed;
+    this.#picking = true;
+    this.#pending++;
+    const epoch = this.#epoch.signal;
+    this.#pickAfter(seed, requestedBy, epoch)
+      .catch((error: unknown) => {
+        if (!epoch.aborted) {
+          this.#logger.warn({ err: error, trackId: seed.track.id }, 'autoplay failed');
+        }
+      })
+      .finally(() => {
+        this.#picking = false;
+        this.#pending--;
+        if (this.#pending === 0) this.#settle();
+      });
+  }
+
   #changed(): void {
     if (!this.#announced) return;
     this.#notify((observer) => {
@@ -452,6 +592,9 @@ export class GuildPlayer {
   }
 
   #disconnect(): void {
+    this.#autoplay = undefined;
+    this.#autoplaySeed = undefined;
+    this.#pick = undefined;
     this.#loop = 'off';
     this.#history = [];
     clearTimeout(this.#emptyChannelTimer);
@@ -466,7 +609,7 @@ export class GuildPlayer {
 
   #drop(entry: QueueEntry): void {
     this.#dropped = entry;
-    this.#track?.abort();
+    this.#endTrack();
     this.#refreshPreload();
   }
 
@@ -482,6 +625,37 @@ export class GuildPlayer {
     clearTimeout(this.#preloadTimer);
     this.#preloadTimer = undefined;
     this.#preloadDue = false;
+  }
+
+  /** Stops the current track for good, even when it was about to play again from a position. */
+  #endTrack(): void {
+    this.#seek = undefined;
+    this.#track?.abort();
+  }
+
+  /** Queues `entries` in order, at the front or the end; the position of the first. */
+  #enqueue(entries: readonly QueueEntry[], next: boolean): number {
+    if (next) {
+      for (const entry of entries.toReversed()) this.#queue.enqueueNext(entry);
+      return 1;
+    }
+    const position = this.#queue.size + 1;
+    for (const entry of entries) this.#queue.enqueue(entry);
+    return position;
+  }
+
+  /**
+   * Reports a track that could not be played. A video YouTube will not play
+   * or a failed lookup is a warning; a failed stream or FFmpeg is an error.
+   */
+  #fail(entry: QueueEntry, error: unknown): void {
+    const failure = trackFailure(error);
+    const context = { err: error, failure, trackId: entry.track.id };
+    if (failure === 'playback') this.#logger.error(context, 'track playback failed');
+    else this.#logger.warn(context, 'track playback failed');
+    this.#notify((observer) => {
+      observer.trackFailed(this.guildId, entry.track, failure);
+    });
   }
 
   /**
@@ -521,6 +695,7 @@ export class GuildPlayer {
 
     this.#queue.clear();
     this.#current = undefined;
+    this.#seek = undefined;
     this.#track = undefined;
     if (canTransition(this.#state, { type: 'stop' })) this.#setState({ type: 'stop' });
     this.#disconnect();
@@ -557,12 +732,41 @@ export class GuildPlayer {
     this.#halt(new PlaybackCancelledError(), 'channel-empty');
   }
 
+  /** The audio of `entry`, looking up a playlist's video the first time it is needed. */
+  #load(entry: QueueEntry): Promise<AudioSource> {
+    if (entry.source !== undefined) return Promise.resolve(entry.source);
+    let lookup = this.#lookups.get(entry);
+    if (lookup === undefined) {
+      lookup = this.#lookUp(entry, this.#epoch.signal);
+      lookup.catch(() => undefined);
+      this.#lookups.set(entry, lookup);
+    }
+    return lookup;
+  }
+
+  async #lookUp(entry: QueueEntry, epoch: AbortSignal): Promise<AudioSource> {
+    const startedAt = performance.now();
+    const { source, track } = await this.#resolver.resolve(
+      { query: entry.track.url, requestedBy: entry.track.requestedBy },
+      epoch,
+    );
+    this.#logger.info(
+      { lookupMs: millisecondsSince(startedAt), trackId: track.id },
+      'track resolved',
+    );
+    entry.source = source;
+    entry.track = track;
+    return source;
+  }
+
   #notify(event: (observer: PlaybackObserver) => void): void {
-    if (this.#disposed || this.#observer === undefined) return;
-    try {
-      event(this.#observer);
-    } catch (error) {
-      this.#logger.error({ err: error }, 'playback observer failed');
+    if (this.#disposed) return;
+    for (const observer of this.#observers) {
+      try {
+        event(observer);
+      } catch (error) {
+        this.#logger.error({ err: error }, 'playback observer failed');
+      }
     }
   }
 
@@ -570,38 +774,131 @@ export class GuildPlayer {
     if (!this.#disposed && this.isIdle) this.#onIdle?.();
   }
 
+  /**
+   * Queues the first song YouTube suggests after `seed` that is no live stream
+   * and has not played lately, nor is queued, if it is still wanted once it
+   * has been looked up.
+   */
+  async #pickAfter(seed: QueueEntry, requestedBy: string, epoch: AbortSignal): Promise<void> {
+    const startedAt = performance.now();
+    const suggestions = await untilAborted(this.#suggester.suggest(seed.track), epoch);
+    const taken = new Set(
+      [seed, this.#current, ...this.#history, ...this.#queue.snapshot()].map(
+        (entry) => entry?.track.url,
+      ),
+    );
+    const suggestion = suggestions.find(({ durationMs, url }) => durationMs > 0 && !taken.has(url));
+    if (suggestion === undefined) {
+      this.#logger.info(
+        { suggestions: suggestions.length, trackId: seed.track.id },
+        'autoplay found nothing',
+      );
+      return;
+    }
+    const resolution = this.#resolver.resolve({ query: suggestion.url, requestedBy }, epoch);
+    resolution.catch(() => undefined);
+    await this.#serialize(async () => {
+      const { source, track } = await resolution;
+      epoch.throwIfAborted();
+      const session = this.#session;
+      if (session === undefined || !this.#wantsPick(seed)) return;
+      const entry: QueueEntry = { autoplay: true, requestId: this.#requestIds(), source, track };
+      this.#queue.enqueue(entry);
+      this.#pick = entry;
+      this.#logger.info(
+        { lookupMs: millisecondsSince(startedAt), seedId: seed.track.id, trackId: track.id },
+        'autoplay picked',
+      );
+      if (this.#start(session, epoch)) return;
+      this.#refreshPreload();
+      this.#changed();
+    });
+  }
+
   async #play(
     request: PlayRequest,
-    resolution: Promise<ResolvedTrack>,
+    resolution: Promise<ResolvedPlaylist | ResolvedTrack>,
     epoch: AbortSignal,
   ): Promise<PlayResult> {
     epoch.throwIfAborted();
-    const { alternatives = [], source, track } = await resolution;
+    const resolved = await resolution;
     epoch.throwIfAborted();
+    const entries: QueueEntry[] =
+      'tracks' in resolved
+        ? resolved.tracks.map((track) => ({
+            requestId: this.#requestIds(),
+            source: undefined,
+            track,
+          }))
+        : [{ requestId: this.#requestIds(), source: resolved.source, track: resolved.track }];
+    const [first] = entries;
+    if (first === undefined) throw new EmptyPlaylistError();
+    if (!this.#hasTrack()) void this.#load(first);
 
     const session = this.#session ?? (await this.#join(request.voiceChannelId, epoch));
     epoch.throwIfAborted();
     this.assertListener(request.voiceChannelId);
-    const entry: QueueEntry = { requestId: this.#requestIds(), source, track };
-    const position =
-      request.next === true ? this.#queue.enqueueNext(entry) : this.#queue.enqueue(entry);
+    this.#unqueuePick();
+    const room = this.#maxQueueLength - this.#queue.size - (this.#pending - 1);
+    const queued = entries.slice(0, Math.max(1, room));
+    const position = this.#enqueue(queued, request.next === true);
     this.#refreshPreload();
 
-    const { requestId } = entry;
-    if (this.#state.status === 'connecting' || this.#state.status === 'waiting') {
-      this.#runQueue(session, epoch).catch((error: unknown) => {
-        this.#logger.error({ err: error }, 'playback loop failed');
-        if (!epoch.aborted) this.#halt(new PlaybackCancelledError(), 'stopped');
-      });
-      return { alternatives, requestId, status: 'playing', track };
-    }
+    const result = {
+      alternatives: 'tracks' in resolved ? [] : (resolved.alternatives ?? []),
+      requestId: first.requestId,
+      track: first.track,
+      ...('tracks' in resolved && {
+        playlist: {
+          complete: !resolved.truncated && queued.length === entries.length,
+          count: queued.length,
+          title: resolved.title,
+          url: resolved.url,
+        },
+      }),
+    };
+    if (this.#start(session, epoch)) return { ...result, status: 'playing' };
     this.#changed();
-    const startsInMs = this.#startsIn(position);
-    return { alternatives, position, requestId, startsInMs, status: 'queued', track };
+    return { ...result, position, startsInMs: this.#startsIn(position), status: 'queued' };
+  }
+
+  /**
+   * Plays `entry` to its end, again from each position it is sought to.
+   * Resolves whether it was skipped, or rejects with the error that ended it.
+   */
+  async #playEntry(session: AudioSession, entry: QueueEntry, epoch: AbortSignal): Promise<boolean> {
+    let startMs = 0;
+    for (let sought = false; ; sought = true) {
+      const track = new AbortController();
+      this.#track = track;
+      const signal = AbortSignal.any([epoch, track.signal]);
+      try {
+        const lookedUp = entry.source === undefined;
+        const source = entry.source ?? (await untilAborted(this.#load(entry), signal));
+        if (lookedUp) {
+          signal.throwIfAborted();
+          this.#setState({ track: entry.track, type: 'start' });
+        }
+        this.#releasePreload(startMs === 0 ? entry : undefined);
+        const playback = session.play(source, signal, startMs);
+        if (sought || lookedUp) this.#changed();
+        this.#watchPreload(session, entry.track);
+        await playback;
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        this.#endPreloadWindow();
+      }
+      const seek = this.#seek;
+      this.#seek = undefined;
+      if (seek?.entry !== entry || epoch.aborted) return track.signal.aborted;
+      startMs = seek.positionMs;
+    }
   }
 
   /** The current track, unless it is already being skipped. */
   #playing(): QueueEntry | undefined {
+    if (this.#seek !== undefined) return this.#seek.entry;
     return this.#track?.signal.aborted === false ? this.#current : undefined;
   }
 
@@ -610,12 +907,26 @@ export class GuildPlayer {
     const session = this.#session;
     if (session === undefined || !this.#preloadDue) return;
     const next = this.#upNext();
+    if (next === undefined && this.#current !== this.#dropped) this.#autoplayAfter(this.#current);
     if (next === this.#preload?.entry) return;
     this.#releasePreload();
     if (next === undefined) return;
-    const controller = new AbortController();
-    this.#preload = { controller, entry: next };
-    session.preload(next.source, AbortSignal.any([this.#epoch.signal, controller.signal]));
+    const preload = { controller: new AbortController(), entry: next };
+    this.#preload = preload;
+    const signal = AbortSignal.any([this.#epoch.signal, preload.controller.signal]);
+    if (next.source !== undefined) {
+      session.preload(next.source, signal);
+      return;
+    }
+    const lookup = this.#load(next);
+    lookup.then(
+      (source) => {
+        if (this.#preload === preload && !signal.aborted) session.preload(source, signal);
+      },
+      () => {
+        if (this.#lookups.get(next) === lookup) this.#lookups.delete(next);
+      },
+    );
   }
 
   /** Releases the preloaded track, unless it is `starting`, which the session takes over. */
@@ -642,10 +953,12 @@ export class GuildPlayer {
     while (!epoch.aborted) {
       const entry = this.#queue.dequeue();
       if (entry === undefined) {
+        if (this.#pending === 0) this.#autoplayAfter(this.#history.at(-1));
         if (this.#pending > 0) this.#wait();
         else this.#finish();
         return;
       }
+      if (entry === this.#pick) this.#pick = undefined;
 
       this.#setState({ track: entry.track, type: 'start' });
       this.#dropped = undefined;
@@ -653,24 +966,15 @@ export class GuildPlayer {
       this.#notify((observer) => {
         observer.trackStarted(this.guildId, entry.track);
       });
-      const track = new AbortController();
       this.#current = entry;
-      this.#track = track;
-      const signal = AbortSignal.any([epoch, track.signal]);
-      this.#releasePreload(entry);
-      this.#watchPreload(session, entry.track);
-      let failed = false;
+      let skipped: boolean;
       try {
-        await session.play(entry.source, signal);
+        skipped = await this.#playEntry(session, entry, epoch);
       } catch (error) {
-        if (!signal.aborted) {
-          failed = true;
-          this.#logger.error({ err: error, trackId: entry.track.id }, 'track playback failed');
-        }
-      } finally {
-        this.#endPreloadWindow();
+        this.#fail(entry, error);
+        continue;
       }
-      if (!failed) this.#retire(entry, epoch, track.signal.aborted);
+      this.#retire(entry, epoch, skipped);
     }
   }
 
@@ -688,10 +992,15 @@ export class GuildPlayer {
     }
   }
 
-  /** Ends what the last request left behind once no request remains. */
+  /**
+   * Ends what the last request left behind once no request remains, unless
+   * autoplay picks a song to wait for instead.
+   */
   #settle(): void {
-    if (this.#state.status === 'waiting') this.#finish();
-    else if (this.#state.status === 'connecting') {
+    if (this.#state.status === 'waiting') {
+      this.#autoplayAfter(this.#history.at(-1));
+      if (this.#pending === 0) this.#finish();
+    } else if (this.#state.status === 'connecting') {
       this.#halt(new PlaybackCancelledError(), 'stopped');
     } else {
       if (this.#state.status === 'idle') {
@@ -700,6 +1009,16 @@ export class GuildPlayer {
       }
       this.#notifyIfIdle();
     }
+  }
+
+  /** Starts the playback loop when the player waits for a track; whether it did. */
+  #start(session: AudioSession, epoch: AbortSignal): boolean {
+    if (this.#state.status !== 'connecting' && this.#state.status !== 'waiting') return false;
+    this.#runQueue(session, epoch).catch((error: unknown) => {
+      this.#logger.error({ err: error }, 'playback loop failed');
+      if (!epoch.aborted) this.#halt(new PlaybackCancelledError(), 'stopped');
+    });
+    return true;
   }
 
   /**
@@ -722,6 +1041,17 @@ export class GuildPlayer {
     return totalMs - Math.min(this.#session?.elapsedMs ?? 0, current.durationMs);
   }
 
+  /** Takes autoplay's pick out of the queue, so a member's songs play first, and lets it pick again. */
+  #unqueuePick(): void {
+    const pick = this.#pick;
+    if (pick === undefined) return;
+    this.#pick = undefined;
+    const position = this.#queue.snapshot().indexOf(pick) + 1;
+    if (position === 0) return;
+    this.#queue.remove(position);
+    this.#autoplaySeed = undefined;
+  }
+
   /** The track that plays after the current one, counting the one the loop puts back. */
   #upNext(): QueueEntry | undefined {
     const current = this.#current === this.#dropped ? undefined : this.#current;
@@ -733,6 +1063,18 @@ export class GuildPlayer {
     this.#current = undefined;
     this.#track = undefined;
     this.#setState({ type: 'wait' });
+  }
+
+  /**
+   * Whether autoplay's pick after `seed` should still be queued: autoplay is
+   * on, nothing is queued, and `seed` plays or the player waits after it.
+   */
+  #wantsPick(seed: QueueEntry): boolean {
+    return (
+      this.#autoplay !== undefined &&
+      this.#queue.isEmpty &&
+      (this.#state.status === 'waiting' || this.#current === seed)
+    );
   }
 
   /** Opens the window for preloading once `track` is within the lead time of its end. */
@@ -754,4 +1096,19 @@ export class GuildPlayer {
 
 function millisecondsSince(start: number): number {
   return Math.round(performance.now() - start);
+}
+
+/** Settles as `promise` does, unless `signal` aborts first, rejecting with its reason. */
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const { promise: aborted, reject } = Promise.withResolvers<never>();
+  const onAbort = (): void => {
+    reject(signal.reason);
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await Promise.race([promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }

@@ -1,3 +1,4 @@
+import type { TrackFailure } from '../../application/errors.ts';
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
 import type {
@@ -209,6 +210,19 @@ export class PlayerCardPresenter implements PlaybackObserver {
     this.#satisfy(card);
     card.shown = JSON.stringify(payload);
     return payload;
+  }
+
+  /**
+   * Has the next card, or the ended one, say which song was skipped and why,
+   * or how many in a row were. A song that failed does not count as played.
+   */
+  trackFailed(guildId: string, track: Track, failure: TrackFailure): void {
+    const card = this.#cards.get(guildId);
+    if (card === undefined) return;
+    card.recap.songs--;
+    const count = card.note?.kind === 'failed' ? card.note.count + 1 : 1;
+    card.note = { count, failure, kind: 'failed', track };
+    card.noteCarries = true;
   }
 
   trackStarted(guildId: string, track: Track): void {

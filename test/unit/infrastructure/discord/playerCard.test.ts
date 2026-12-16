@@ -69,6 +69,8 @@ function view({
 }: Partial<Omit<PlayerCardView, 'current'>> & { readonly current?: Partial<NowPlaying> } = {}) {
   return {
     current: {
+      autoplay: false,
+      autoplayed: false,
       channelId: '223456789012345678',
       elapsedMs: 50_000,
       hasPrevious: false,
@@ -107,16 +109,21 @@ describe(playerCard, () => {
       'Stop',
       'Loop: Off',
       'Shuffle',
+      'Autoplay: Off',
       'Queue',
       'Similar',
     ]);
     expect(
       buttons(payload).map((button) => ('custom_id' in button ? button.custom_id : '')),
     ).toEqual(
-      ['previous', 'pause', 'skip', 'stop', 'loop', 'shuffle', 'queue', 'similar'].map(
+      ['previous', 'pause', 'skip', 'stop', 'loop', 'shuffle', 'autoplay', 'queue', 'similar'].map(
         (action) => `player:${action}:${GUILD}`,
       ),
     );
+    expect(buttons(payload)[6]).toMatchObject({
+      emoji: { name: '📻' },
+      style: ButtonStyle.Secondary,
+    });
     expect(payload.components[0]).toMatchObject({ accent_color: 0x1e_d7_60 });
     expect(nodes(payload).find(({ type }) => type === ComponentType.Thumbnail)).toMatchObject({
       media: { url: TRACK.artworkUrl },
@@ -151,6 +158,52 @@ describe(playerCard, () => {
     });
   });
 
+  it('shows that autoplay is on, in its button and under what plays next', () => {
+    const next = makeTrack({ durationMs: 192_000, id: 'bbbbbbbbbbb', title: 'Glass Tides' });
+
+    const payload = playerCard(view({ current: { autoplay: true }, upcoming: [next] }));
+
+    expect(texts(payload)).toContain(
+      `**Up next** · [Glass Tides](${next.url}), Rick Astley · 3:12\n-# 3:12 queued · 📻 Autoplay on`,
+    );
+    expect(buttons(payload)[6]).toMatchObject({
+      emoji: { name: '📻' },
+      label: 'Autoplay: On',
+      style: ButtonStyle.Success,
+    });
+  });
+
+  it('says autoplay picks the next song when nothing is queued', () => {
+    const payload = playerCard(view({ current: { autoplay: true, loop: 'track' } }));
+
+    expect(texts(payload)).toContain(
+      'Nothing queued · 📻 autoplay picks the next song\n-# 🔂 Looping this song',
+    );
+  });
+
+  it('credits the member who turned autoplay on for its pick', () => {
+    const payload = playerCard(
+      view({
+        current: { autoplay: true, autoplayed: true },
+        note: { enabled: true, kind: 'autoplay', userId: '300000000000000003' },
+      }),
+    );
+
+    expect(texts(payload).at(-1)).toBe(
+      '-# Picked by autoplay, turned on by <@100000000000000001> · <@300000000000000003> turned autoplay on',
+    );
+  });
+
+  it('says who turned autoplay off', () => {
+    const payload = playerCard(
+      view({ note: { enabled: false, kind: 'autoplay', userId: '300000000000000003' } }),
+    );
+
+    expect(texts(payload).at(-1)).toBe(
+      '-# Requested by <@100000000000000001> · <@300000000000000003> turned autoplay off',
+    );
+  });
+
   it('offers to go back only once a song played before', () => {
     const [first] = buttons(playerCard(view()));
     const [again] = buttons(playerCard(view({ current: { hasPrevious: true } })));
@@ -165,6 +218,16 @@ describe(playerCard, () => {
 
     expect(texts(payload).at(-1)).toBe(
       '-# Requested by <@100000000000000001> · <@300000000000000003> went back a song',
+    );
+  });
+
+  it('says who jumped to a time', () => {
+    const payload = playerCard(
+      view({ note: { kind: 'seek', positionMs: 83_500, userId: '300000000000000003' } }),
+    );
+
+    expect(texts(payload).at(-1)).toBe(
+      '-# Requested by <@100000000000000001> · <@300000000000000003> jumped to 1:23',
     );
   });
 
@@ -251,7 +314,7 @@ describe(playerCard, () => {
 
     const payload = playerCard(
       view({
-        current: { loop: 'queue', track: current },
+        current: { autoplay: true, autoplayed: true, loop: 'queue', track: current },
         note: { kind: 'skip', track: longTrack('skipped'), userId: '300000000000000003' },
         progress: true,
         upcoming,
@@ -314,7 +377,7 @@ describe(endedCard, () => {
 });
 
 describe(parsePlayerAction, () => {
-  it.each(['shuffle', 'previous', 'similar'] as const)(
+  it.each(['shuffle', 'previous', 'similar', 'autoplay'] as const)(
     'reads the %s action of a player button',
     (action) => {
       expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });

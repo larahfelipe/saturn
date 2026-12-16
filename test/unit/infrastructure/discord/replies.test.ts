@@ -9,6 +9,8 @@ import {
   formatSpan,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
+  parsePosition,
+  playlistEmbed,
   queuedEmbed,
   queueEmbed,
   queuePages,
@@ -20,6 +22,12 @@ import { makeTrack } from '../../../fixtures/tracks.ts';
 
 const NOW = new Date('2026-11-14T12:00:00.000Z');
 const BOT = { avatarUrl: 'https://cdn.discordapp.com/avatars/1/a.png', username: 'Saturn' };
+const PLAYLIST = {
+  complete: true,
+  count: 12,
+  title: 'Road [trip]',
+  url: 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI',
+};
 
 describe('embeds', () => {
   it('builds the standard embed', () => {
@@ -65,6 +73,8 @@ describe('embeds', () => {
 
     expect(
       nowPlayingProgressEmbed({
+        autoplay: false,
+        autoplayed: false,
         channelId: undefined,
         elapsedMs: 50_000,
         hasPrevious: false,
@@ -93,6 +103,8 @@ describe('embeds', () => {
   ] as const)('shows a %s loop under the progress', (loop, text) => {
     const track = makeTrack({ durationMs: 200_000 });
     const current = {
+      autoplay: false,
+      autoplayed: false,
       channelId: undefined,
       elapsedMs: 50_000,
       hasPrevious: false,
@@ -133,6 +145,42 @@ describe('embeds', () => {
   });
 });
 
+describe(playlistEmbed, () => {
+  const first = makeTrack({ requestedBy: '42' });
+  const link = String.raw`[Road \[trip\]](${PLAYLIST.url})`;
+
+  it('says how many songs of the playlist were queued, and by whom', () => {
+    expect(playlistEmbed(first, PLAYLIST, undefined, NOW)).toEqual({
+      author: { name: 'Queued playlist' },
+      color: 0xff_b3_19,
+      description: `<@42> added 12 songs from ${link}`,
+      thumbnail: { url: first.artworkUrl },
+      timestamp: '2026-11-14T12:00:00.000Z',
+    });
+  });
+
+  it('says when only the first songs fit in the queue', () => {
+    expect(playlistEmbed(first, { ...PLAYLIST, complete: false, count: 1 }).description).toBe(
+      `<@42> added the first 1 song from ${link}, as many as the queue has room for`,
+    );
+  });
+
+  it('tells where the first song is and when it starts while something plays', () => {
+    expect(playlistEmbed(first, PLAYLIST, { position: 3, startsInMs: 540_000 }).description).toBe(
+      `<@42> added 12 songs from ${link}\nThe first one is at position 3\nStarts in about 9 minutes`,
+    );
+    expect(playlistEmbed(first, PLAYLIST, { position: 3, startsInMs: undefined }).description).toBe(
+      `<@42> added 12 songs from ${link}\nThe first one is at position 3`,
+    );
+  });
+
+  it('leaves out the thumbnail of a song without artwork', () => {
+    expect(playlistEmbed(makeTrack({ artworkUrl: undefined }), PLAYLIST)).not.toHaveProperty(
+      'thumbnail',
+    );
+  });
+});
+
 describe(withdrawnEmbed, () => {
   const track = makeTrack({ requestedBy: '42', title: 'Neon Harbor' });
 
@@ -151,6 +199,8 @@ describe(withdrawnEmbed, () => {
 
 describe('queue embed', () => {
   const current: NowPlaying = {
+    autoplay: false,
+    autoplayed: false,
     channelId: 'voice-1',
     elapsedMs: 61_000,
     hasPrevious: false,
@@ -294,4 +344,25 @@ describe(formatDuration, () => {
   ])('formats %i ms as %s', (durationMs, expected) => {
     expect(formatDuration(durationMs)).toBe(expected);
   });
+});
+
+describe(parsePosition, () => {
+  it.each([
+    ['83', 83_000],
+    ['0', 0],
+    ['1:23', 83_000],
+    ['1:5', 65_000],
+    ['90:00', 5_400_000],
+    ['1:02:03', 3_723_000],
+    [' 0:05 ', 5000],
+  ])('reads %j as %i ms', (text, positionMs) => {
+    expect(parsePosition(text)).toBe(positionMs);
+  });
+
+  it.each(['', 'soon', '1:60', '1:2:3:4', '-5', '1.5', ':30', '1:', '1:234', '9'.repeat(20)])(
+    'refuses %j',
+    (text) => {
+      expect(parsePosition(text)).toBeUndefined();
+    },
+  );
 });

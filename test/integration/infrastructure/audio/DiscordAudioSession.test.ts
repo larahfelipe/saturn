@@ -1,13 +1,10 @@
-import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
   AudioPlayerStatus,
   createAudioPlayer,
-  createAudioResource,
   entersState,
   NoSubscriberBehavior,
-  StreamType,
   VoiceConnectionDisconnectReason,
   VoiceConnectionStatus,
 } from '@discordjs/voice';
@@ -15,11 +12,18 @@ import type { AudioPlayer, AudioPlayerPlayingState } from '@discordjs/voice';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AudioStreamError, VoiceConnectionError } from '../../../../src/application/errors.ts';
-import { DiscordAudioSession } from '../../../../src/infrastructure/audio/DiscordAudioSession.ts';
+import {
+  DiscordAudioSession,
+  prepareAudioResources,
+} from '../../../../src/infrastructure/audio/DiscordAudioSession.ts';
 import { fakeFfmpeg, FRAME_MS, oggOpus, oggOpusHeaders } from '../../../fixtures/audio.ts';
 import type { FakeFfmpeg } from '../../../fixtures/audio.ts';
 import { RecordingLogger } from '../../../fixtures/fakes.ts';
-import { FakeVoiceConnection, StreamSource } from '../../../fixtures/voice.ts';
+import {
+  FakeVoiceConnection,
+  RecordingVoiceMetrics,
+  StreamSource,
+} from '../../../fixtures/voice.ts';
 
 const RECONNECT_TIMEOUT_MS = 50;
 const READY_TIMEOUT_MS = 100;
@@ -39,16 +43,19 @@ describe(DiscordAudioSession, () => {
   let lost: Error[];
   let sessions: DiscordAudioSession[];
   let logger: RecordingLogger;
+  let metrics: RecordingVoiceMetrics;
 
-  function createSession(ffmpeg: FakeFfmpeg = 'passthrough'): DiscordAudioSession {
+  function createSession(ffmpeg: FakeFfmpeg = 'passthrough', passthrough = false) {
     const session = new DiscordAudioSession({
       bitrateKbps: 64,
       connection: connection.asConnection(),
       ffmpegPath: fakeFfmpeg(ffmpeg),
       logger,
+      metrics,
       onLost: (error) => {
         lost.push(error);
       },
+      passthrough,
       player,
       readyTimeoutMs: READY_TIMEOUT_MS,
       reconnectTimeoutMs: RECONNECT_TIMEOUT_MS,
@@ -59,10 +66,22 @@ describe(DiscordAudioSession, () => {
     return session;
   }
 
+  async function argumentsFor(
+    source: StreamSource,
+    { passthrough = false, startMs }: { passthrough?: boolean; startMs?: number } = {},
+  ): Promise<string> {
+    const session = createSession('echo-arguments', passthrough);
+    const error: unknown = await session
+      .play(source, new AbortController().signal, startMs)
+      .catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(AudioStreamError);
+    return (error as Error).message;
+  }
+
   // @discordjs/voice runs `ffmpeg -h` synchronously when it builds its first resource. Do it
   // here, where it does not count against the first track's start deadline.
   beforeAll(() => {
-    createAudioResource(Readable.from([]), { inputType: StreamType.OggOpus }).playStream.destroy();
+    prepareAudioResources();
   });
 
   beforeEach(() => {
@@ -78,6 +97,7 @@ describe(DiscordAudioSession, () => {
     lost = [];
     sessions = [];
     logger = new RecordingLogger();
+    metrics = new RecordingVoiceMetrics();
   });
 
   afterEach(() => {
@@ -139,6 +159,7 @@ describe(DiscordAudioSession, () => {
       const logged = logger.at('info');
       expect(logged).toMatchObject([{ message: 'audio started' }]);
       expect(logged[0]?.context.startMs).toBeTypeOf('number');
+      expect(metrics.audioStarts).toEqual([{ ms: logged[0]?.context.startMs, preloaded: false }]);
     });
 
     it('applies a pause requested before the track starts playing', async () => {
@@ -211,6 +232,72 @@ describe(DiscordAudioSession, () => {
     });
   });
 
+  describe('encoding', () => {
+    it('copies Opus sources instead of encoding them again', async () => {
+      const source = new StreamSource(oggOpus(5), { opus: true });
+
+      await expect(argumentsFor(source, { passthrough: true })).resolves.toContain(
+        '-i pipe:0 -vn -c:a copy -page_duration',
+      );
+    });
+
+    it.each([
+      ['a source that is not Opus', true, false],
+      ['every source without passthrough', false, true],
+    ])('encodes %s at the channel bitrate', async (_, passthrough, opus) => {
+      const source = new StreamSource(oggOpus(5), { opus });
+
+      await expect(argumentsFor(source, { passthrough })).resolves.toContain(
+        '-c:a libopus -b:a 64k',
+      );
+    });
+
+    it('starts a track partway through, keeping the input timestamps to cut it there', async () => {
+      const source = new StreamSource(oggOpus(5));
+
+      const message = await argumentsFor(source, { startMs: 61_500 });
+
+      expect(message).toContain('-copyts -i pipe:0 -vn -ss 61.500 -c:a libopus');
+      expect(source.starts).toEqual([61_500]);
+    });
+
+    it('counts the position from where the track started', async () => {
+      const session = createSession();
+
+      const playback = session.play(
+        new StreamSource(oggOpus(15)),
+        new AbortController().signal,
+        60_000,
+      );
+      await entersState(player, AudioPlayerStatus.Playing, 2000);
+      const { resource } = player.state as AudioPlayerPlayingState;
+      await vi.waitFor(() => {
+        expect(session.elapsedMs).toBeGreaterThan(60_000);
+      });
+      expect(session.elapsedMs).toBe(60_000 + resource.playbackDuration);
+      expect(logger.contextOf('info', 'audio started')).toMatchObject({
+        passthrough: false,
+        positionMs: 60_000,
+      });
+
+      await playback;
+      expect(session.elapsedMs).toBe(0);
+    });
+
+    it('opens a preloaded source again to start it partway through', async () => {
+      const session = createSession();
+      const source = new StreamSource(oggOpus(5));
+      session.preload(source, new AbortController().signal);
+
+      await session.play(source, new AbortController().signal, 5000);
+
+      expect(source.starts).toEqual([0, 5000]);
+      expect(source.signals[0]?.aborted).toBe(true);
+      expect(logger.contextOf('info', 'audio started')?.preloaded).toBe(false);
+      expect(metrics.audioStarts).toMatchObject([{ preloaded: false }]);
+    });
+  });
+
   describe('preload', () => {
     it('starts a preloaded track without buffering', async () => {
       const session = createSession();
@@ -235,6 +322,7 @@ describe(DiscordAudioSession, () => {
       expect(next.streams).toHaveLength(1);
       expect(next.signals[0]?.aborted).toBe(true);
       expect(logger.at('info').map(({ context }) => context.preloaded)).toEqual([false, true]);
+      expect(metrics.audioStarts.map(({ preloaded }) => preloaded)).toEqual([false, true]);
     });
 
     it('keeps a preload that play takes over when its signal aborts', async () => {
@@ -535,6 +623,7 @@ describe(DiscordAudioSession, () => {
       expect(logger.at('warn').map(({ context, message }) => [message, context])).toEqual(
         [1, 2, 3, 4].map((attempt) => ['voice connection rejoining', { attempt }]),
       );
+      expect(metrics.rejoins).toBe(4);
     });
 
     it('reports the session lost after five failed rejoins', async () => {

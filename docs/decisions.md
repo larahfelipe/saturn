@@ -11,7 +11,8 @@ accepted. Behavior differences from the Go implementation are listed in
   compiled `dist/` output.
 - **TypeScript 6.0, not 7.** TypeScript 7 ships no classic compiler API, and
   typescript-eslint supports TypeScript below 6.1 only. Revisit once
-  typescript-eslint supports 7.
+  typescript-eslint supports 7; TypeScript 7.0.2 already type-checks the
+  project without errors.
 - **Erasable syntax only** (`erasableSyntaxOnly`): no enums, namespaces or
   parameter properties, so type stripping and `tsc` produce the same program.
   Imports use `.ts` extensions, rewritten to `.js` on build.
@@ -31,14 +32,16 @@ accepted. Behavior differences from the Go implementation are listed in
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
   file-system discovery.
-- **Playback is observed, not polled.** `GuildPlayer` reports to a
-  `PlaybackObserver` port, synchronously, and logs anything the observer
-  throws, so the player card never changes or breaks playback. The
-  application layer stays free of discord.js.
+- **Playback is observed, not polled.** `GuildPlayer` reports to its
+  `PlaybackObserver`s, synchronously and in turn, and logs anything one of
+  them throws without skipping the rest, so neither the player card nor the
+  metrics can change or break playback. The application layer stays free of
+  discord.js and Prometheus.
 - **Typed error hierarchy** rooted at `SaturnError`. `UserInputError` and
   `ExternalServiceError` are mapped to replies in one place
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
-  error.
+  error; a button or picker that fails before it was answered gets the generic
+  reply privately, so no press ends in Discord's "This interaction failed".
 
 ## Dependencies
 
@@ -70,6 +73,22 @@ resolver if it stops being maintained.
   writing 48 kHz stereo Ogg/Opus to stdout. `@discordjs/voice` demuxes the Ogg
   pages and sends the Opus packets as they are, so no audio is encoded in
   JavaScript. FFmpeg handles any input codec YouTube serves.
+- **Opus is copied, not encoded again** (`OPUS_PASSTHROUGH`, on by default).
+  YouTube's preferred formats are stereo Opus in WebM, which FFmpeg moves into
+  Ogg pages with `-c:a copy`. On 180 s of 130 kbit/s Opus with FFmpeg 7.1, the
+  copy took 0.13 s of CPU against 2.6 s to encode (about 0.07% against 1.5% of
+  a core per stream) at the same 50 MB peak memory, and it keeps the audio
+  from losing quality to a second lossy encoding. The trade-off: copied audio
+  keeps YouTube's bitrate (about 130–160 kbit/s) instead of the channel's.
+  Lavaplayer sends YouTube's Opus frames the same way, which relies on them
+  being 20 ms, the duration `@discordjs/voice` sends each packet for. Other
+  codecs, and every source with `OPUS_PASSTHROUGH=false`, are encoded at the
+  channel's bitrate.
+- **Seeking cuts in FFmpeg.** A source opened at a position may start at the
+  part of the file that holds it (YouTube sends the file's header and seek
+  index, then the cluster holding the position) but keeps the file's
+  timestamps. FFmpeg then drops what comes before the position with
+  `-copyts -ss`, to the packet, whether it copies or encodes.
 - **One Opus packet per Ogg page** (`-page_duration 20000`). FFmpeg's default
   page holds a second of audio, so no audio leaves FFmpeg until a second of it
   is encoded: fed the first 20 kB (1.2 s) of a 130 kbit/s Opus stream, it
@@ -78,13 +97,24 @@ resolver if it stops being maintained.
   Page headers add about 1.4 kB/s, only on the local pipe.
 - **Bitrate** follows the voice channel's bitrate, clamped to 8–128 kbit/s.
 - **Audio format preference:** audio-only over muxed, then Opus, then the
-  highest bitrate. DRM formats are excluded. FFmpeg decodes and re-encodes
-  every format, Opus included, so the output follows the channel's bitrate.
+  highest bitrate. DRM formats are excluded.
 - **A query that is not a link searches YouTube** and plays the first of up to
   five results that is not an upcoming premiere, so users need not leave
   Discord to find a link. Only text with a scheme (`https://…`) or starting
   with a YouTube host is read as a link, so `Artist: Song` or `AC/DC` search.
   The search and the metadata lookup share the 20 s deadline.
+- **Playlists are looked up lazily.** Listing a playlist is one request;
+  looking up each of 100 videos at once would take minutes and risk YouTube's
+  rate limit. A video is looked up when it is preloaded or its turn comes, so a
+  long playlist costs one lookup per song that plays. The listing's title,
+  duration and artwork are enough for the queue and the start estimates until
+  then. A lookup that fails for a preload is tried once more at the video's
+  turn, since the failure may be transient; one that fails at its turn skips
+  the video, without retrying.
+- **Only playlist pages are playlists.** A watch link with `&list=` is a video
+  someone is listening to, so it plays that video, as before. Mixes and
+  account lists are refused: YouTube generates them per session or account,
+  and the bot has neither.
 - **Streams open shortly before the track starts**, not when it is
   requested. YouTube stream URLs expire, and a long queue would otherwise hold
   dead URLs and open connections. Only the next track is preloaded: its stream
@@ -97,7 +127,9 @@ resolver if it stops being maintained.
   such as live streams, preload nothing.
 - **FFmpeg is verified at startup** (binary present, `libopus` available), so a
   broken installation fails the process immediately instead of on the first
-  `play`.
+  `play`. An audio resource is also built once at startup: @discordjs/voice
+  probes FFmpeg with a synchronous `ffmpeg -h` the first time it builds one,
+  which blocks every guild for about 100 ms.
 - **Stall tolerance:** up to 1 MiB of source audio, about a minute, is read
   ahead of playback. ytdl resumes a download whose next chunk takes longer
   than 10 s, so a network stall is absorbed by the read-ahead instead of
@@ -172,6 +204,13 @@ structurally:
 
 ## Player card
 
+- **Seeking replays the entry in place.** Unlike a loop or `previous`, a seek
+  does not requeue: the playback loop plays the same entry again from the
+  position, so the track starts once for the observer and the card, and goes
+  back to the queue or the history once, when it ends. A
+  pending seek is cleared by anything that drops the track (skip, stop,
+  `previous`, a queue edit), so the last action wins. Seeking a paused track
+  resumes it rather than leaving a new playback paused at the position.
 - **One live card per guild.** It is posted when a song starts, in the
   channel of the latest `play`, and the previous one is deleted, so the channel
   does not fill with stale controls. The first song's card is the `play` reply
@@ -197,12 +236,36 @@ structurally:
   play rate limit, as it sends a request to YouTube. The list is private, so
   each member gets their own and picking from it queues the song as theirs.
   Songs already playing or queued are left out.
+- **Autoplay picks ahead, once per song.** The pick is chosen and looked up as
+  the current song enters its last 15 s, so it is preloaded like any next song
+  and starts without a gap; after a skip the bot waits a second or two for it
+  instead. One pick per song bounds YouTube requests to one radio and one
+  lookup per song played, and a failure ends playback instead of retrying in
+  a loop. It never picks a live stream, which would never end, nor a song from
+  the last 20, so a radio cannot bounce between two songs. Turning it on
+  counts against the play rate limit, so toggling it cannot flood YouTube.
+- **Members come before autoplay.** Any song a member queues takes the pick
+  out of the queue, instead of playing after it, and autoplay picks again
+  after the member's songs. The pick is queued as a request of the member who
+  turned autoplay on, so the card can credit them; it has no Undo, like a
+  playlist's songs. Autoplay is off when a session starts and is not
+  remembered, since Saturn keeps no state between sessions.
 - **Button presses answer with the card.** A press on the live card updates it
   in the interaction response, so the member sees the change at once and no
   separate reply is sent; only failures reply, privately. Presses on older
   messages still work, with a private confirmation.
-- **Nobody is pinged.** Every card is sent with `allowedMentions: { parse: [] }`;
-  mentions only name members. Titles and artists are escaped as markdown.
+- **Failures are said on the card.** A song that cannot be played is named,
+  with why, on the next card or the ended one, instead of in a message of its
+  own, so a playlist with dead videos does not flood the channel; songs that
+  fail in a row are counted. A request that fails before it is queued is
+  answered with the reason. A video YouTube will not play (private, removed,
+  age-restricted, region-blocked, …) is the member's to replace, so it is
+  logged as a rejected request or a warning, and only a failed stream is an
+  error.
+- **Nobody is pinged.** The client sends every message with
+  `allowedMentions: { parse: [] }`, so a title with `@everyone` or a role
+  mention in a public reply pings nobody; mentions only name members. Titles
+  and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and
   playback goes on. It never retries in a loop.
 
@@ -221,10 +284,23 @@ structurally:
   counts against the same rate limit.
 - **A wrong song is not looped back.** Undo of a playing song and a swap skip
   it without the loop putting it back, since the member said it was not wanted.
+- **No Undo for a playlist.** One button for up to 100 songs would either undo
+  them all, including songs already played or edited since, or only the first,
+  which is not what its label says. Each song still has its own request ID, and
+  `remove`, `skipto` and `clear` work on them.
 - **Queue pages turn in place.** Page buttons update the reply instead of
   sending a new one, and render the queue as it is at the press, so a page
   never shows songs that have gone. Anyone can turn them, as anyone can read
   the queue.
+- **Completions as the member types, bounded.** `/play` and `/playnext`
+  complete the query with YouTube's search box suggestions, the requests a
+  browser sends on each key, without the account cookie. The text as typed is
+  always the first choice, so sending it unchanged stays one key away. A
+  completion cache (1,000 texts for 10 minutes) and a per-member limit of 20
+  requests in 10 s keep a member typing fast, or many members, from sending a
+  request per key, and a 2 s deadline answers within Discord's 3 s. When the
+  limit or the deadline is hit, the member gets no completions rather than an
+  error, and the command works as before.
 - **The estimate is rough and fixed.** It is rounded to minutes and not
   updated, and it is left out when it cannot hold: behind a live stream, while
   paused, or while the current song loops.
@@ -242,9 +318,10 @@ structurally:
   act on a later one.
 - **Bounded queues.** A guild holds at most 100 queued songs, counting
   requests still resolving. Further `play` requests are refused before any
-  YouTube lookup.
+  YouTube lookup. A playlist fills the room left and says how many of its
+  songs fit; it lists at most 100 videos.
 - **Per-user request limit.** A user may send 5 `play` requests in any 10 s,
-  counting swaps and ✨ Similar lists, across guilds, so one user cannot flood
+  counting swaps and ✨ Similar lists, with a playlist counting once, across guilds, so one user cannot flood
   YouTube with lookups and get the bot's IP address rate-limited for every
   guild. Refused requests do not count, and limits for inactive users are
   forgotten. The limit lives in memory, so each instance and restart counts
@@ -262,17 +339,40 @@ structurally:
   is destroyed and the player stops. Joining a channel times out after 15 s.
 - **Shutdown order:** players first, while the gateway is still up so voice
   disconnects are delivered, then the gateway, then the metrics server. Each
-  step is limited to 5 s, and a failing step does not skip the next ones.
+  step is limited to 5 s, and a failing step does not skip the next ones. The
+  log flush that follows has the same limit, so the process exits even when
+  stdout is stuck, and a fatal error never leaves it running offline.
 
 ## Observability
 
 - **Logs are JSON on stdout** in every environment. Rotation and shipping are
   the platform's job. Credential-like keys are redacted, and the token is
-  never logged.
+  never logged. Discord request errors keep their method, status and URL, but
+  the interaction or webhook token in the URL is redacted, since it lets
+  anyone edit the bot's replies for 15 minutes, and the request body, which
+  repeats the message sent, is dropped.
+- **The metrics server cannot take the bot down.** A request target that is
+  not a URL gets 400, an unexpected error 500, and server errors are logged.
+  It accepts 32 connections at once and drops clients that do not send their
+  headers within 5 s or the whole request within 10 s, so a slow or abusive
+  client cannot use up the file descriptors the Discord connections need.
 - **Metric names and help texts match Go**, so existing dashboards keep working.
   Command counters start at zero for every command, so `rate()` and absence
   alerts work from the first scrape. The active-player gauge is read from the
   registry at scrape time, so it cannot drift.
+- **Measured at the edges.** Playback, YouTube, voice and gateway metrics are
+  taken where Saturn meets each outside system, not inside the playback
+  logic: the player's observer events, a wrapper around the YouTube client,
+  and the voice adapters. Labels have fixed, small value sets (operations,
+  outcomes, failure and end reasons), never guild, user or video IDs, so the
+  series count does not grow with usage. Event loop lag, CPU, memory and GC
+  come from the default Node.js collectors.
+- **Health is the gateway.** `/healthz` reports whether the gateway connection
+  is ready, since nothing works without it. It does not check YouTube or
+  voice: an outage there is not fixed by restarting, and the metrics show it.
+  The process already exits when discord.js gives up on the gateway, so the
+  health check is for visibility and orchestrators that act on it. Docker
+  alone only marks the container unhealthy.
 
 ## Configuration
 
@@ -289,7 +389,7 @@ its own errors. Replacing an expired cookie takes a restart.
 
 ## Container image
 
-`node:26.13.1-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
+`node:26.15.0-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
 and FFmpeg with its libraries accounts for roughly 420 MB of it. A static
 FFmpeg build or a distroless base would be smaller, but would replace
 security updates from the distribution with manual tracking. Revisit if image

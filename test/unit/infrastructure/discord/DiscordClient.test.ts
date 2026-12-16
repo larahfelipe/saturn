@@ -53,6 +53,19 @@ describe(DiscordClient, () => {
     expect(create().botProfile).toEqual({ avatarUrl: undefined, username: 'Saturn' });
   });
 
+  it('never lets a message it sends mention anyone', () => {
+    create();
+
+    expect(client.options.allowedMentions).toEqual({ parse: [], repliedUser: false });
+  });
+
+  it('is not connected and in no guild before connecting', () => {
+    create();
+
+    expect(discord.isConnected).toBe(false);
+    expect(discord.guildCount).toBe(0);
+  });
+
   it('finds no voice channel in a guild it is not in', () => {
     expect(
       create().voiceChannel({ channelId: VOICE_CHANNEL_ID, guildId: GUILD_ID }),
@@ -236,18 +249,26 @@ describe(DiscordClient, () => {
     });
   });
 
-  it('logs gateway reconnects', () => {
-    create();
+  it('logs and reports gateway reconnects', () => {
+    let reconnects = 0;
+    create().onGatewayReconnecting(() => {
+      reconnects++;
+    });
 
     client.emit(Events.ShardReconnecting, 0);
 
+    expect(reconnects).toBe(1);
     expect(logger.contextOf('warn', 'discord gateway reconnecting')).toEqual({ shardId: 0 });
   });
 
   it('ignores gateway closes caused by stopping', async () => {
     const lost: number[] = [];
+    let reconnects = 0;
     create().onGatewayLost((code) => {
       lost.push(code);
+    });
+    discord.onGatewayReconnecting(() => {
+      reconnects++;
     });
     await discord.stop();
 
@@ -255,6 +276,7 @@ describe(DiscordClient, () => {
     client.emit(Events.ShardDisconnect, new CloseEvent('close', { code: 4004 }), 0);
 
     expect(lost).toEqual([]);
+    expect(reconnects).toBe(0);
     expect(logger.entries).toEqual([]);
   });
 

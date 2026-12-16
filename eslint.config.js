@@ -172,12 +172,6 @@ export default defineConfig(
     },
   },
   {
-    files: ['test/fixtures/ffmpeg/**'],
-    rules: {
-      'unicorn/filename-case': ['error', { case: 'kebabCase' }],
-    },
-  },
-  {
     files: ['src/main.ts'],
     rules: {
       'unicorn/no-process-exit': 'off',

@@ -33,25 +33,28 @@ docker run -d --name saturn \
   `BOT_ACTIVITY_STATUS=Hello, earth!`, without quotes.
 - Publish port 8080 only to where Prometheus scrapes from. The endpoint has no
   authentication.
-- `--stop-timeout 20` leaves room for the shutdown steps (up to 5 s each)
-  before Docker sends `SIGKILL`. The default is 10 s.
+- `--stop-timeout 20` leaves room for the shutdown steps and the log flush
+  (up to 5 s each) before Docker sends `SIGKILL`. The default is 10 s.
 - The process exits on fatal errors, and the restart policy brings it back.
-  There is no health endpoint. A running process with a reachable
-  `/metrics` has passed configuration and FFmpeg checks, but it may not have
-  connected to Discord yet.
+- The image's `HEALTHCHECK` asks `GET /healthz` every 30 s, after a 60 s
+  start period, and `docker ps` shows the container `unhealthy` after three
+  failures in a row. It fails while the Discord gateway is not connected.
+  Docker does not restart an unhealthy container by itself; an orchestrator
+  or an autoheal tool can.
 
 The image runs `node dist/main.js` as the unprivileged `node` user from
 `/app`. It contains production dependencies only and FFmpeg from Debian.
 
 ## Environment variables
 
-| Variable              | Required | Default      | Description                                                                              |
-| --------------------- | -------- | ------------ | ---------------------------------------------------------------------------------------- |
-| `BOT_TOKEN`           | yes      |              | Discord bot token. Never logged.                                                         |
-| `BOT_ACTIVITY_STATUS` | no       | none         | Custom status text shown on the bot's profile.                                           |
-| `APP_ENVIRONMENT`     | no       | `production` | `production` (info logs) or `development` (debug logs).                                  |
-| `FFMPEG_PATH`         | no       | `ffmpeg`     | FFmpeg binary, resolved through `PATH` when not a path.                                  |
-| `YOUTUBE_COOKIE_FILE` | no       | none         | File with a signed-in YouTube session's cookie. See [YouTube sign-in](#youtube-sign-in). |
+| Variable              | Required | Default      | Description                                                                                       |
+| --------------------- | -------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `BOT_TOKEN`           | yes      |              | Discord bot token. Never logged.                                                                  |
+| `BOT_ACTIVITY_STATUS` | no       | none         | Custom status text shown on the bot's profile.                                                    |
+| `APP_ENVIRONMENT`     | no       | `production` | `production` (info logs) or `development` (debug logs).                                           |
+| `FFMPEG_PATH`         | no       | `ffmpeg`     | FFmpeg binary, resolved through `PATH` when not a path.                                           |
+| `OPUS_PASSTHROUGH`    | no       | `true`       | `true` copies YouTube's Opus audio as it is; `false` encodes every song at the channel's bitrate. |
+| `YOUTUBE_COOKIE_FILE` | no       | none         | File with a signed-in YouTube session's cookie. See [YouTube sign-in](#youtube-sign-in).          |
 
 Values are trimmed, and blank values count as unset. Invalid configuration
 stops the process with exit code 1 and an `invalid configuration` log naming
@@ -137,6 +140,9 @@ One JSON object per line on stdout, written by pino:
   `err` (`type`, `message`, `stack`, and the `cause` chain in the message).
 - Keys named `token`, `botToken`, `authorization` or `cookie`, at the top
   level or one object deep, are replaced with `[Redacted]`.
+- Discord request errors in `err` keep `method`, `status` and `url`, with the
+  interaction or webhook token in the URL replaced with `[Redacted]`. Their
+  `requestBody` is dropped.
 - `npm run dev` pretty-prints the logs. For production, collect stdout with the
   container runtime.
 
@@ -150,36 +156,79 @@ Messages worth alerting or searching on:
 | `discord ready`, `slash commands synchronized`      | info         | Connected and serving                                              |
 | `discord gateway reconnecting` / `resumed`          | warn / info  | Gateway connection dropped / recovered                             |
 | `discord gateway closed permanently`                | error        | Discord refused the session (e.g. token reset); exiting with 1     |
-| `command rejected`                                  | info         | User error (invalid URL, wrong or no voice channel, rate limited)  |
+| `command rejected`                                  | info         | Bad link, unavailable video, wrong voice channel, rate limited…    |
 | `rejected request change`                           | warn         | An Undo or picker ID or value that is malformed or not offered     |
 | `rejected suggestion`                               | warn         | A similar songs pick from another server or not offered            |
 | `suggestions failed`                                | warn         | YouTube Music's radio failed; the member got a private reply       |
+| `search completion failed`                          | warn         | YouTube's search completions failed; the member saw no completions |
+| `autocomplete failed`                               | error        | Unexpected error while completing an option; no choices were sent  |
+| `failed to respond to autocomplete`                 | warn         | Discord refused the choices, e.g. after its 3 s deadline           |
 | `command failed`                                    | warn         | YouTube or voice failure reported to the user                      |
 | `command failed`, `interaction failed`              | error        | Unexpected error; the user got a generic reply                     |
-| `track playback failed`                             | error        | Stream or FFmpeg failure; the track was skipped                    |
+| `track playback failed`                             | warn / error | Skipped a song; `failure` says why, `error` for stream or FFmpeg   |
 | `track resolved`                                    | info         | YouTube lookup finished after `lookupMs`                           |
+| `playlist resolved`                                 | info         | Playlist listed after `lookupMs`, with `tracks` and `truncated`    |
+| `autoplay picked`                                   | info         | Autoplay queued `trackId` after `seedId` in `lookupMs`             |
+| `autoplay found nothing`                            | info         | The radio had no new song; playback ends after this one            |
+| `autoplay failed`                                   | warn         | The radio or the pick's lookup failed; playback ends after it      |
 | `voice channel joined`                              | info         | Voice became ready after `joinMs`                                  |
 | `audio started`                                     | info         | First audio of a track played `startMs` after `play`; `preloaded`  |
 | `track preload failed`                              | warn         | The next track's early stream failed; it is opened again on start  |
 | `player card unavailable`                           | warn         | Posting or editing the card failed; playback goes on without one   |
 | `player card reply failed`                          | warn         | Discord rejected the card as a reply; a plain reply was sent       |
 | `old player card not deleted`                       | debug        | The previous card could not be deleted, e.g. already deleted       |
-| `playback observer failed`                          | error        | The player card threw on a playback event; playback goes on        |
+| `playback observer failed`                          | error        | The card or metrics threw on a playback event; playback goes on    |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
+| `metrics collection failed` / `request failed`      | error        | A scrape or health check got a 500; the endpoint keeps serving     |
+| `metrics endpoint failed`                           | error        | The metrics server hit an error, e.g. out of file descriptors      |
 | `shutting down`, `shutdown complete`                | info         | Shutdown reason and exit code                                      |
 | `shutdown step failed` / `timed out`, `forced exit` | error / warn | Shutdown did not complete cleanly                                  |
 
 ## Metrics
 
 `GET /metrics` (or `HEAD`) on port 8080, all interfaces, in the Prometheus text
-format. Other paths return 404, other methods 405.
+format. `GET /healthz` answers `200 OK` while the Discord gateway is
+connected and `503` otherwise. Other paths return 404, other methods 405, and
+request targets that are not URLs 400. It accepts 32 connections at once;
+headers must arrive within 5 s and the whole request within 10 s.
 
-| Metric                                     | Type    | Description                                                                      |
-| ------------------------------------------ | ------- | -------------------------------------------------------------------------------- |
-| `saturn_commands_processed_total{command}` | counter | Slash commands received, per command. Starts at 0 for each. Buttons not counted. |
-| `saturn_active_players`                    | gauge   | Guilds holding playback resources (connecting, playing, paused or waiting).      |
-| `process_*`, `nodejs_*`                    | various | Node.js runtime and process metrics.                                             |
+| Metric                                               | Type      | Description                                                                                                               |
+| ---------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `saturn_commands_processed_total{command}`           | counter   | Slash commands received, per command. Starts at 0 for each. Buttons not counted.                                          |
+| `saturn_active_players`                              | gauge     | Guilds holding playback resources (connecting, playing, paused or waiting).                                               |
+| `saturn_tracks_started_total`                        | counter   | Tracks that started playing, including repeats and autoplay picks.                                                        |
+| `saturn_track_failures_total{failure}`               | counter   | Tracks skipped because they could not be played: `playback`, `lookup`, `no-audio`, or why YouTube refused (`private`, …). |
+| `saturn_playback_sessions_ended_total{reason}`       | counter   | Sessions ended: `finished`, `stopped`, `channel-empty` or `connection-lost`.                                              |
+| `saturn_youtube_requests_total{operation,outcome}`   | counter   | Requests to YouTube. `operation`: `info`, `playlist`, `related`, `search`, `suggestions`. `outcome`: see below.           |
+| `saturn_youtube_request_duration_seconds{operation}` | histogram | How long requests to YouTube took, whatever their outcome.                                                                |
+| `saturn_voice_joins_total{outcome}`                  | counter   | Voice channel joins that became `ready` or `failed`. Cancelled joins are not counted.                                     |
+| `saturn_voice_join_duration_seconds`                 | histogram | How long ready joins took.                                                                                                |
+| `saturn_voice_rejoins_total`                         | counter   | Rejoin attempts after a voice disconnect.                                                                                 |
+| `saturn_audio_start_duration_seconds{preloaded}`     | histogram | From asking a track to play to its first audio. `preloaded="true"` when it was already streaming.                         |
+| `saturn_discord_guilds`                              | gauge     | Guilds the bot is in.                                                                                                     |
+| `saturn_discord_gateway_latency_seconds`             | gauge     | Last gateway heartbeat round trip. `NaN` before the first one.                                                            |
+| `saturn_discord_gateway_reconnects_total`            | counter   | Gateway reconnects. discord.js resumes most of them on its own.                                                           |
+| `process_*`, `nodejs_*`                              | various   | Node.js runtime and process metrics, including `nodejs_eventloop_lag_seconds` and GC.                                     |
+
+YouTube outcomes are `ok`, `timeout`, `cancelled` (the member's request was
+withdrawn or the player stopped), ytdl-core's error code in lower case
+(`bot_check`, `rate_limited`, `private`, …) or `error`. A rise in
+`bot_check` or `rate_limited` means YouTube is refusing Saturn; see
+[YouTube sign-in](#youtube-sign-in).
+
+Useful queries:
+
+```promql
+# Share of tracks that could not be played, over the last hour
+sum(increase(saturn_track_failures_total[1h])) / sum(increase(saturn_tracks_started_total[1h]))
+
+# 95th percentile time from request to first audio, cold starts only
+histogram_quantile(0.95, sum by (le) (rate(saturn_audio_start_duration_seconds_bucket{preloaded="false"}[15m])))
+
+# YouTube requests that did not succeed, by outcome
+sum by (outcome) (rate(saturn_youtube_requests_total{outcome!="ok"}[15m]))
+```
 
 ```yaml
 scrape_configs:
@@ -198,9 +247,9 @@ On `SIGTERM` or `SIGINT`:
 3. **metrics server**: stop listening and drop open connections.
 4. Flush logs and exit.
 
-Each step has 5 s. A failed or timed-out step is logged, and the remaining
-steps still run. Queues are not persisted: playing and queued tracks are
-dropped.
+Each step, and the log flush, has 5 s. A failed or timed-out step is logged,
+and the remaining steps still run. Queues are not persisted: playing and
+queued tracks are dropped.
 
 Exit codes:
 
@@ -215,21 +264,23 @@ process is needed.
 
 ## Troubleshooting
 
-| Symptom                                                       | Likely cause and action                                                                                                                                                                                    |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Exits with `invalid configuration`                            | `BOT_TOKEN` missing, `APP_ENVIRONMENT` not `development`/`production`, or the `YOUTUBE_COOKIE_FILE` file unreadable, empty or signed out. The log names the variable.                                      |
-| `startup failed` with `FfmpegUnavailableError`                | FFmpeg not found or built without libopus. Install it or set `FFMPEG_PATH`.                                                                                                                                |
-| `startup failed` with `TokenInvalid` or HTTP 401              | Wrong or reset token. Copy a fresh one from the Developer Portal.                                                                                                                                          |
-| `startup failed` with `EAI_AGAIN`, `ENOTFOUND` or `ETIMEDOUT` | No DNS or outbound access to Discord.                                                                                                                                                                      |
-| `startup failed` with `EADDRINUSE`                            | Port 8080 is taken.                                                                                                                                                                                        |
-| Commands missing in Discord                                   | Bot invited without `applications.commands`, or synchronization failed (see `startup failed`). Reload the Discord client to refresh its command list.                                                      |
-| `Something went wrong while searching your song`              | YouTube refused or the video is unavailable. `command failed` shows the code, e.g. `BOT_CHECK` ([sign in](#youtube-sign-in)), `AUTH_FAILED` (export a fresh cookie), `PRIVATE`, or `timed out` after 20 s. |
-| `No YouTube video matches your search`                        | The search found no video that can play now. Try other words, or paste the video's link.                                                                                                                   |
-| `…trying to join the party`                                   | User not in a voice channel, or voice did not become ready within 15 s.                                                                                                                                    |
-| `I need permission to connect and speak…`                     | Grant the bot View Channels, Connect and Speak in that channel. Stage, AFK and full channels have their own replies.                                                                                       |
-| `You need to be in my voice channel…`                         | The member is not in the bot's voice channel. Only listeners control playback; disconnect the bot through Discord to stop it from elsewhere.                                                               |
-| Tracks skip right after starting                              | `track playback failed`: the message includes FFmpeg's last error line or the stream error. `Audio stream did not start`: no audio arrived within 20 s.                                                    |
-| Bot leaves voice unexpectedly                                 | `leaving empty voice channel`: no listeners for 30 s. `voice connection lost`: kicked, channel deleted, five rejoin attempts over 30 s failed, or a reconnect did not become ready within 15 s.            |
-| No player card after the first song                           | `player card unavailable`: grant the bot View Channels and Send Messages in the channel where `play` is used. The card returns once `play` is used in another channel or playback starts again.            |
-| `/health` shows `-1ms`                                        | No heartbeat acknowledged yet after connecting. Retry after a minute.                                                                                                                                      |
-| Discord shows "The application did not respond"               | Another instance uses the same token, or the process is overloaded or stopped. Check for `failed to respond to interaction`.                                                                               |
+| Symptom                                                       | Likely cause and action                                                                                                                                                                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Exits with `invalid configuration`                            | `BOT_TOKEN` missing, `APP_ENVIRONMENT` not `development`/`production`, or the `YOUTUBE_COOKIE_FILE` file unreadable, empty or signed out. The log names the variable.                                                                            |
+| `startup failed` with `FfmpegUnavailableError`                | FFmpeg not found or built without libopus. Install it or set `FFMPEG_PATH`.                                                                                                                                                                      |
+| `startup failed` with `TokenInvalid` or HTTP 401              | Wrong or reset token. Copy a fresh one from the Developer Portal.                                                                                                                                                                                |
+| `startup failed` with `EAI_AGAIN`, `ENOTFOUND` or `ETIMEDOUT` | No DNS or outbound access to Discord.                                                                                                                                                                                                            |
+| `startup failed` with `EADDRINUSE`                            | Port 8080 is taken.                                                                                                                                                                                                                              |
+| `docker ps` shows `unhealthy`                                 | The gateway has not been connected for three checks in a row. Look for `discord gateway reconnecting` without `resumed`, and check the host's network. While starting, it can take up to the 60 s start period.                                  |
+| Commands missing in Discord                                   | Bot invited without `applications.commands`, or synchronization failed (see `startup failed`). Reload the Discord client to refresh its command list.                                                                                            |
+| `Something went wrong while searching your song`              | YouTube refused or did not answer. `command failed` shows the code, e.g. `BOT_CHECK` ([sign in](#youtube-sign-in)), `AUTH_FAILED` (export a fresh cookie), or `timed out` after 20 s.                                                            |
+| `I cannot play that video: …`                                 | YouTube will not play that video to the bot: the reply says why (private, removed, age-restricted, members-only, Premium, not started, blocked in its region).                                                                                   |
+| `No YouTube video matches your search`                        | The search found no video that can play now. Try other words, or paste the video's link.                                                                                                                                                         |
+| `…trying to join the party`                                   | User not in a voice channel, or voice did not become ready within 15 s.                                                                                                                                                                          |
+| `I need permission to connect and speak…`                     | Grant the bot View Channels, Connect and Speak in that channel. Stage, AFK and full channels have their own replies.                                                                                                                             |
+| `You need to be in my voice channel…`                         | The member is not in the bot's voice channel. Only listeners control playback; disconnect the bot through Discord to stop it from elsewhere.                                                                                                     |
+| Tracks skip right after starting                              | The next card says which song was skipped and why. `track playback failed`: `failure` names the cause; for `playback`, the message has FFmpeg's last error line or the stream error. `Audio stream did not start`: no audio arrived within 20 s. |
+| Bot leaves voice unexpectedly                                 | `leaving empty voice channel`: no listeners for 30 s. `voice connection lost`: kicked, channel deleted, five rejoin attempts over 30 s failed, or a reconnect did not become ready within 15 s.                                                  |
+| No player card after the first song                           | `player card unavailable`: grant the bot View Channels and Send Messages in the channel where `play` is used. The card returns once `play` is used in another channel or playback starts again.                                                  |
+| `/health` shows `-1ms`                                        | No heartbeat acknowledged yet after connecting. Retry after a minute.                                                                                                                                                                            |
+| Discord shows "The application did not respond"               | Another instance uses the same token, or the process is overloaded or stopped. Check for `failed to respond to interaction`.                                                                                                                     |

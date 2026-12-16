@@ -91,6 +91,8 @@ describe(PlayerCardPresenter, () => {
   function start(id: string, requestedBy = USER, chapters: readonly TrackChapter[] = []): Track {
     const track = makeTrack({ chapters, id, requestedBy, title: `Song ${id}` });
     playback.current = {
+      autoplay: false,
+      autoplayed: false,
       channelId: 'voice-1',
       elapsedMs: 0,
       hasPrevious: false,
@@ -295,6 +297,55 @@ describe(PlayerCardPresenter, () => {
 
       expect(contents(channel.messages[1]?.payload)).toContain('skipped “Song aaaaaaaaaaa”');
       expect(contents(channel.messages[2]?.payload)).not.toContain('skipped');
+    });
+
+    it('says on the next card which song could not be played, and why', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      const failed = start('aaaaaaaaaaa');
+      presenter.trackFailed(GUILD, failed, 'region-blocked');
+      start('bbbbbbbbbbb');
+      await settle();
+      start('ccccccccccc');
+      await settle();
+
+      expect(channel.messages).toHaveLength(2);
+      expect(contents(channel.messages[0]?.payload)).toContain(
+        '⚠️ Skipped “Song aaaaaaaaaaa”: it is blocked where I am',
+      );
+      expect(contents(channel.messages[1]?.payload)).not.toContain('Skipped');
+    });
+
+    it('counts songs that could not be played in a row', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
+        presenter.trackFailed(GUILD, start(id), 'not-found');
+      }
+      start('ddddddddddd');
+      await settle();
+
+      expect(contents(channel.messages[0]?.payload)).toContain(
+        '⚠️ Skipped 3 songs that could not be played',
+      );
+    });
+
+    it('says why the last song could not be played when playback ends', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      start('aaaaaaaaaaa');
+      await settle();
+      presenter.trackFailed(GUILD, start('bbbbbbbbbbb'), 'playback');
+
+      presenter.playbackEnded(GUILD, 'finished');
+      await vi.advanceTimersByTimeAsync(0);
+
+      const ended = contents(channel.messages[0]?.edits[0]);
+      expect(ended).toContain('⚠️ Skipped “Song bbbbbbbbbbb”: its audio stream failed');
+      expect(ended).toContain('1 song ·');
+    });
+
+    it('ignores a failure in a guild without a card', () => {
+      presenter.trackFailed(GUILD, makeTrack({ id: 'aaaaaaaaaaa' }), 'private');
+
+      expect(channel.messages).toEqual([]);
     });
 
     it('carries going back over to the card of the previous track', async () => {

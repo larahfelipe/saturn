@@ -1,10 +1,18 @@
 import type { Readable } from 'node:stream';
 
-import { parseVideoId, SearchType, YtdlError, YtdlErrorCode } from '@distube/ytdl-core';
+import {
+  parsePlaylistId,
+  parseVideoId,
+  SearchType,
+  YtdlError,
+  YtdlErrorCode,
+} from '@distube/ytdl-core';
 import type {
-  Author,
+  DiscoveryOptions,
   DownloadOptions,
+  ListOptions,
   LookupOptions,
+  PlaylistInfo,
   RelatedOptions,
   SearchOptions,
   Thumbnail,
@@ -14,13 +22,18 @@ import type {
 } from '@distube/ytdl-core';
 
 import {
+  EmptyPlaylistError,
   InvalidTrackUrlError,
   NoAudioFormatError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../application/errors.ts';
+import type { UnavailableReason } from '../../application/errors.ts';
 import type {
+  QueryCompleter,
+  QueueRequest,
+  ResolvedPlaylist,
   ResolvedTrack,
   TrackAlternative,
   TrackRequest,
@@ -34,7 +47,9 @@ import { descriptionChapters } from './descriptionChapters.ts';
 export interface YouTubeClient {
   download(video: VideoInfo, options?: DownloadOptions): Readable;
   getInfo(video: string, options?: LookupOptions): Promise<VideoInfo>;
+  getPlaylist(playlist: string, options?: ListOptions): Promise<PlaylistInfo>;
   getRelated(video: string, options?: RelatedOptions): Promise<readonly VideoSummary[]>;
+  getSuggestions(query: string, options?: DiscoveryOptions): Promise<readonly string[]>;
   search(
     query: string,
     options: SearchOptions & { readonly type: typeof SearchType.Video },
@@ -68,17 +83,17 @@ export interface YouTubeTrackResolverOptions {
   readonly timeoutMs?: number;
 }
 
-const UNAVAILABLE_CODES: ReadonlySet<YtdlErrorCode> = new Set([
-  YtdlErrorCode.AGE_RESTRICTED,
-  YtdlErrorCode.MEMBERS_ONLY,
-  YtdlErrorCode.NOT_FOUND,
-  YtdlErrorCode.NOT_STARTED,
-  YtdlErrorCode.PREMIUM_ONLY,
-  YtdlErrorCode.PRIVATE,
-  YtdlErrorCode.REGION_BLOCKED,
+const UNAVAILABLE_REASONS: ReadonlyMap<YtdlErrorCode, UnavailableReason> = new Map([
+  [YtdlErrorCode.AGE_RESTRICTED, 'age-restricted'],
+  [YtdlErrorCode.MEMBERS_ONLY, 'members-only'],
+  [YtdlErrorCode.NOT_FOUND, 'not-found'],
+  [YtdlErrorCode.NOT_STARTED, 'not-started'],
+  [YtdlErrorCode.PREMIUM_ONLY, 'premium-only'],
+  [YtdlErrorCode.PRIVATE, 'private'],
+  [YtdlErrorCode.REGION_BLOCKED, 'region-blocked'],
 ]);
 
-export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
+export class YouTubeTrackResolver implements QueryCompleter, TrackResolver, TrackSuggester {
   readonly #client: YouTubeClient;
   readonly #timeoutMs: number;
 
@@ -88,13 +103,39 @@ export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
   }
 
   /**
-   * Looks up a YouTube link, or the first video a search for anything else
-   * finds. Throws for an invalid link or an empty search before any request.
+   * YouTube's completions for search terms; none for a link. Sent without the
+   * account cookie, like a signed-out search box.
    */
-  resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack> {
+  async complete(query: string, signal: AbortSignal): Promise<readonly string[]> {
+    const text = query.trim();
+    if (text.length === 0 || URL_PATTERN.test(text)) return [];
+    try {
+      return await this.#client.getSuggestions(text, { signal });
+    } catch (error) {
+      if (signal.aborted) throw new TrackResolutionError('timed out', { cause: error });
+      throw toResolutionError(error);
+    }
+  }
+
+  /**
+   * Looks up a YouTube video link, the videos of a playlist link when the
+   * request has a playlist limit, or the first video a search for anything
+   * else finds. Throws for an invalid link or an empty search before any
+   * request.
+   */
+  resolve(request: QueueRequest, signal: AbortSignal): Promise<ResolvedPlaylist | ResolvedTrack>;
+  resolve(request: TrackRequest, signal: AbortSignal): Promise<ResolvedTrack>;
+  resolve(
+    request: TrackRequest & { readonly playlistLimit?: number },
+    signal: AbortSignal,
+  ): Promise<ResolvedPlaylist | ResolvedTrack> {
     const query = request.query.trim();
     if (URL_PATTERN.test(query)) {
       const url = query.includes('://') ? query : `https://${query}`;
+      const playlistId = parseYouTubePlaylistUrl(url);
+      if (playlistId !== undefined && request.playlistLimit !== undefined) {
+        return this.#playlist(playlistId, request.playlistLimit, request.requestedBy, signal);
+      }
       return this.#lookup(parseYouTubeVideoUrl(url), request.requestedBy, signal);
     }
     if (query.length === 0) throw new TrackNotFoundError();
@@ -122,15 +163,7 @@ export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
     signal: AbortSignal,
   ): Promise<ResolvedTrack> {
     const lookup = AbortSignal.any([signal, AbortSignal.timeout(this.#timeoutMs)]);
-    const request = async <T>(send: () => Promise<T>): Promise<T> => {
-      try {
-        return await send();
-      } catch (error) {
-        if (signal.aborted) throw signal.reason;
-        if (lookup.aborted) throw new TrackResolutionError('timed out', { cause: error });
-        throw toResolutionError(error);
-      }
-    };
+    const request = <T>(send: () => Promise<T>): Promise<T> => this.#request(send, signal, lookup);
 
     let videoId: string;
     let alternatives: readonly TrackAlternative[] = [];
@@ -172,16 +205,66 @@ export class YouTubeTrackResolver implements TrackResolver, TrackSuggester {
     return {
       alternatives,
       source: {
-        open: (streamSignal) =>
+        open: (streamSignal, startMs = 0) =>
           this.#client.download(info, {
             format,
             highWaterMark: READ_AHEAD_BYTES,
             signal: streamSignal,
+            ...(startMs > 0 && { startTimeMs: startMs }),
           }),
+        opus: isStereoOpus(format),
       },
       track,
     };
   }
+
+  async #playlist(
+    id: string,
+    limit: number,
+    requestedBy: string,
+    signal: AbortSignal,
+  ): Promise<ResolvedPlaylist> {
+    const lookup = AbortSignal.any([signal, AbortSignal.timeout(this.#timeoutMs)]);
+    const playlist = await this.#request(
+      () => this.#client.getPlaylist(id, { limit, signal: lookup }),
+      signal,
+      lookup,
+    );
+    const tracks = playlist.videos
+      .filter(({ isUpcoming }) => !isUpcoming)
+      .map((summary) => summaryTrack(summary, requestedBy));
+    if (tracks.length === 0) throw new EmptyPlaylistError();
+    const title = playlist.title?.trim() ?? '';
+    return {
+      title: title.length > 0 ? title : 'YouTube playlist',
+      tracks,
+      truncated: playlist.videos.length >= limit && (playlist.videoCount ?? 0) > limit,
+      url: `https://www.youtube.com/playlist?list=${id}`,
+    };
+  }
+
+  /** Sends one request of a lookup, its failure mapped to the application's errors. */
+  async #request<T>(send: () => Promise<T>, signal: AbortSignal, lookup: AbortSignal): Promise<T> {
+    try {
+      return await send();
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (lookup.aborted) throw new TrackResolutionError('timed out', { cause: error });
+      throw toResolutionError(error);
+    }
+  }
+}
+
+/** Opus in any container FFmpeg reads; YouTube lists two channels for its Opus formats. */
+export function isStereoOpus(format: VideoFormat): boolean {
+  return format.audioCodec?.startsWith('opus') === true && (format.audioChannels ?? 2) === 2;
+}
+
+/** The ID of a playlist page's link; `undefined` for any other link, and for mixes and account lists. */
+export function parseYouTubePlaylistUrl(input: string): string | undefined {
+  const url = URL.parse(input.trim());
+  if (url?.protocol !== 'https:' || !SUPPORTED_HOSTS.has(url.hostname)) return undefined;
+  return url.pathname === '/playlist' ? parsePlaylistId(url.href) : undefined;
 }
 
 export function parseYouTubeVideoUrl(input: string): string {
@@ -226,11 +309,25 @@ function selectArtwork(thumbnails: readonly Thumbnail[]): string | undefined {
     )?.url;
 }
 
+/** A video of a playlist as a track, until it is looked up before it plays. */
+function summaryTrack(summary: VideoSummary, requestedBy: string): Track {
+  const { durationMs, title, url } = toAlternative(summary);
+  return createTrack({
+    artist: toArtist(summary.author),
+    artworkUrl: selectArtwork(summary.thumbnails),
+    chapters: [],
+    durationMs,
+    id: summary.id,
+    requestedBy,
+    title,
+    url,
+  });
+}
+
 function toAlternative(summary: VideoSummary): TrackAlternative {
   const seconds = summary.lengthSeconds ?? 0;
-  const artist = summary.author.name?.replace(/ - Topic$/u, '').trim() ?? '';
   return {
-    artist: artist.length > 0 ? artist : undefined,
+    artist: toArtist(summary.author)?.name,
     durationMs:
       summary.isLive || !Number.isFinite(seconds) ? 0 : Math.max(0, Math.round(seconds * 1000)),
     title: summary.title.trim() || `YouTube video ${summary.id}`,
@@ -239,10 +336,13 @@ function toAlternative(summary: VideoSummary): TrackAlternative {
 }
 
 /** The channel as an artist, without the " - Topic" of YouTube's generated music channels. */
-function toArtist(author: Author): TrackArtist | undefined {
-  const name = author.name.replace(/ - Topic$/u, '').trim();
+function toArtist(author: {
+  readonly name: string | undefined;
+  readonly url: string | undefined;
+}): TrackArtist | undefined {
+  const name = author.name?.replace(/ - Topic$/u, '').trim() ?? '';
   if (name.length === 0) return undefined;
-  const url = URL.parse(author.url);
+  const url = author.url === undefined ? null : URL.parse(author.url);
   if (url?.protocol === 'http:') url.protocol = 'https:';
   return { name, url: url?.protocol === 'https:' ? url.href : undefined };
 }
@@ -251,8 +351,8 @@ function toResolutionError(error: unknown): Error {
   if (!YtdlError.is(error)) return new TrackResolutionError('request failed', { cause: error });
   if (error.attempts.some(({ code }) => code === YtdlErrorCode.AUTH_FAILED))
     return new TrackResolutionError(YtdlErrorCode.AUTH_FAILED, { cause: error });
-  if (UNAVAILABLE_CODES.has(error.code))
-    return new TrackUnavailableError(error.code, { cause: error });
+  const unavailable = UNAVAILABLE_REASONS.get(error.code);
+  if (unavailable !== undefined) return new TrackUnavailableError(unavailable, { cause: error });
   if (error.code === YtdlErrorCode.NO_FORMAT) return new NoAudioFormatError({ cause: error });
   if (error.code === YtdlErrorCode.INVALID_URL) return new InvalidTrackUrlError({ cause: error });
   return new TrackResolutionError(error.code, { cause: error });

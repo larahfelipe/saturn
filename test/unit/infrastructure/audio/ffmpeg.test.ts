@@ -17,7 +17,7 @@ describe(opusBitrateKbps, () => {
 
 describe(ffmpegArguments, () => {
   it('encodes stdin to 48 kHz stereo Ogg/Opus on stdout at the given bitrate, a packet per page', () => {
-    expect(ffmpegArguments(96)).toEqual([
+    expect(ffmpegArguments({ bitrateKbps: 96 })).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -38,5 +38,23 @@ describe(ffmpegArguments, () => {
       'ogg',
       'pipe:1',
     ]);
+  });
+
+  it('copies Opus input into Ogg pages without encoding it again', () => {
+    expect(ffmpegArguments({ bitrateKbps: 96, copy: true }).join(' ')).toBe(
+      '-hide_banner -loglevel error -i pipe:0 -vn -c:a copy -page_duration 20000 -f ogg pipe:1',
+    );
+  });
+
+  it('drops the audio before the start position, measured in input timestamps', () => {
+    expect(ffmpegArguments({ bitrateKbps: 64, copy: true, startMs: 83_250 }).join(' ')).toBe(
+      '-hide_banner -loglevel error -copyts -i pipe:0 -vn -ss 83.250 -c:a copy -page_duration 20000 -f ogg pipe:1',
+    );
+  });
+
+  it('starts at the beginning without seek arguments', () => {
+    expect(ffmpegArguments({ bitrateKbps: 64, startMs: 0 })).toEqual(
+      ffmpegArguments({ bitrateKbps: 64 }),
+    );
   });
 });

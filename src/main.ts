@@ -2,8 +2,10 @@ import type { Ytdl } from '@distube/ytdl-core';
 
 import { PlaybackService } from './application/music/PlaybackService.ts';
 import { PlayerRegistry } from './application/music/PlayerRegistry.ts';
+import { SearchCompletions } from './application/music/SearchCompletions.ts';
 import { ConfigurationError, loadConfig } from './config/environment.ts';
 import type { Config } from './config/environment.ts';
+import { prepareAudioResources } from './infrastructure/audio/DiscordAudioSession.ts';
 import { verifyFfmpeg } from './infrastructure/audio/ffmpeg.ts';
 import { VoiceConnectionManager } from './infrastructure/audio/VoiceConnectionManager.ts';
 import { COMMAND_DEFINITIONS } from './infrastructure/discord/commandDefinitions.ts';
@@ -19,6 +21,7 @@ import {
   createYouTubeClient,
   YouTubeCookieError,
 } from './infrastructure/youtube/createYouTubeClient.ts';
+import { measureYouTubeClient } from './infrastructure/youtube/measureYouTubeClient.ts';
 import { YouTubeTrackResolver } from './infrastructure/youtube/YouTubeTrackResolver.ts';
 import { GracefulShutdown } from './lifecycle/GracefulShutdown.ts';
 
@@ -55,6 +58,14 @@ async function main(): Promise<void> {
     logger,
     token: config.botToken,
   });
+  const metrics = new Metrics({
+    activePlayers: (): number => registry.activeCount(),
+    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+    gateway: discord,
+  });
+  discord.onGatewayReconnecting(() => {
+    metrics.gatewayReconnecting();
+  });
   const cards = new PlayerCardPresenter({
     channels: (channelId) => discord.textChannel(channelId),
     logger,
@@ -63,15 +74,18 @@ async function main(): Promise<void> {
       upcoming: (guildId) => playback.upcoming(guildId),
     },
   });
-  const tracks = new YouTubeTrackResolver(youtube);
+  const tracks = new YouTubeTrackResolver(measureYouTubeClient(youtube, metrics));
   const registry = new PlayerRegistry({
     logger,
-    observer: cards,
+    observers: [cards, metrics],
     resolver: tracks,
+    suggester: tracks,
     voice: new VoiceConnectionManager({
       channels: (target) => discord.voiceChannel(target),
       ffmpegPath: config.ffmpegPath,
       logger,
+      metrics,
+      passthrough: config.opusPassthrough,
     }),
   });
   // Annotated to break a type inference cycle with the card presenter's closures above.
@@ -82,16 +96,17 @@ async function main(): Promise<void> {
     createCommandHandlers({
       bot,
       cards,
+      completions: new SearchCompletions({ completer: tracks, logger }),
       definitions: COMMAND_DEFINITIONS,
       heartbeatLatency: () => discord.heartbeatLatency,
       playback,
     }),
   );
-  const metrics = new Metrics({
-    activePlayers: () => registry.activeCount(),
-    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+  const metricsServer = new MetricsServer({
+    healthy: () => discord.isConnected,
+    logger,
+    source: metrics,
   });
-  const metricsServer = new MetricsServer({ logger, source: metrics });
   const interactions = new InteractionHandler({
     bot,
     cards,
@@ -128,6 +143,7 @@ async function main(): Promise<void> {
 
   try {
     await verifyFfmpeg(config.ffmpegPath);
+    prepareAudioResources();
     await metricsServer.listen(METRICS_PORT);
     await discord.start(commands);
   } catch (error) {

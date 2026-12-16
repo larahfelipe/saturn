@@ -1,8 +1,9 @@
 import { ComponentType, MessageFlags } from 'discord.js';
 import type { APISelectMenuOption } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  EmptyPlaylistError,
   InvalidTrackUrlError,
   NoAudioFormatError,
   NoPreviousTrackError,
@@ -15,14 +16,18 @@ import {
   QueuePositionError,
   RateLimitedError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
   VoiceChannelUnusableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.ts';
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
+import { SearchCompletions } from '../../../../src/application/music/SearchCompletions.ts';
 import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
@@ -42,6 +47,7 @@ import {
   trackUrl,
 } from '../../../fixtures/fakes.ts';
 import {
+  FakeAutocompleteInteraction,
   FakeButtonInteraction,
   FakeCardChannel,
   FakeCardMessage,
@@ -136,13 +142,20 @@ describe(InteractionHandler, () => {
       },
       updateDelayMs: 0,
     });
-    registry = new PlayerRegistry({ logger, observer: cards, resolver, voice });
+    registry = new PlayerRegistry({
+      logger,
+      observers: [cards],
+      resolver,
+      suggester: resolver,
+      voice,
+    });
     const playback = new PlaybackService(registry, resolver);
     recorded = [];
     handlers = {
       ...createCommandHandlers({
         bot: () => BOT,
         cards,
+        completions: new SearchCompletions({ completer: resolver, logger }),
         definitions: COMMAND_DEFINITIONS,
         heartbeatLatency: () => 37,
         playback,
@@ -398,7 +411,7 @@ describe(InteractionHandler, () => {
     });
 
     it('presents a failure after deferring as the edited reply', async () => {
-      resolver.failWith = new TrackUnavailableError('private video');
+      resolver.failWith = new TrackResolutionError('timed out');
       const interaction = playInteraction();
 
       await handler.handle(interaction.asInteraction());
@@ -419,6 +432,28 @@ describe(InteractionHandler, () => {
       ]);
       expect(logger.at('warn')).toContainEqual(
         expect.objectContaining({ message: 'command failed' }),
+      );
+    });
+
+    it('says why a video cannot be played, as a rejected request', async () => {
+      resolver.failWith = new TrackUnavailableError('age-restricted');
+      const interaction = playInteraction();
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses.at(-1)).toEqual({
+        method: 'editReply',
+        options: {
+          embeds: [
+            expect.objectContaining({
+              description: 'I cannot play that video: it is age-restricted',
+            }),
+          ],
+        },
+      });
+      expect(logger.at('warn')).toEqual([]);
+      expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
+        TrackUnavailableError,
       );
     });
 
@@ -580,6 +615,107 @@ describe(InteractionHandler, () => {
     });
   });
 
+  describe('autocomplete', () => {
+    it.each(['play', 'playnext'])(
+      'offers the text as typed, then YouTube completions, for /%s',
+      async (command) => {
+        resolver.completions = ['never gonna give you up', 'NEVER GONNA', 'rick roll'];
+        const interaction = new FakeAutocompleteInteraction(command, {
+          name: 'query',
+          value: ' Never Gonna ',
+        });
+
+        await handler.handle(interaction.asInteraction());
+
+        expect(interaction.responses).toEqual([
+          [
+            { name: 'Never Gonna', value: 'Never Gonna' },
+            { name: 'never gonna give you up', value: 'never gonna give you up' },
+            { name: 'rick roll', value: 'rick roll' },
+          ],
+        ]);
+        expect(resolver.completed).toEqual(['never gonna']);
+        expect(recorded).toEqual([]);
+      },
+    );
+
+    it('offers the chapters of the current song for /seek', async () => {
+      resolver.chapters = [
+        { startMs: 0, title: 'Intro' },
+        { startMs: 40_000, title: 'Harbor Lights' },
+      ];
+      await handler.handle(playInteraction().asInteraction());
+      await flush();
+      const interaction = new FakeAutocompleteInteraction('seek', {
+        name: 'position',
+        value: 'harb',
+      });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[{ name: '0:40 · Harbor Lights', value: '0:40' }]]);
+    });
+
+    it('offers no choices for a command without suggestions', async () => {
+      const interaction = new FakeAutocompleteInteraction('loop', { name: 'mode', value: 'tr' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+    });
+
+    it('offers no choices outside a server', async () => {
+      const interaction = new FakeAutocompleteInteraction(
+        'play',
+        { name: 'query', value: 'queen' },
+        { cached: false, guildId: null },
+      );
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+      expect(resolver.completed).toEqual([]);
+    });
+
+    it('offers no choices when finding them fails', async () => {
+      const cause = new Error('boom');
+      handler = new InteractionHandler({
+        bot: () => BOT,
+        cards,
+        commands: new CommandRegistry(COMMAND_DEFINITIONS, {
+          ...handlers,
+          play: { ...handlers.play, autocomplete: () => Promise.reject(cause) },
+        }),
+        logger,
+        metrics: { recordCommand: () => undefined },
+        playback: new PlaybackService(registry, resolver),
+      });
+      const interaction = new FakeAutocompleteInteraction('play', { name: 'query', value: 'q' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([[]]);
+      expect(logger.contextOf('error', 'autocomplete failed')).toEqual({
+        command: 'play',
+        err: cause,
+        guildId: GUILD_ID,
+        interactionId: interaction.id,
+      });
+    });
+
+    it('logs instead of rejecting when Discord refuses the choices', async () => {
+      const interaction = new FakeAutocompleteInteraction('play', { name: 'query', value: 'q' });
+      interaction.failResponsesWith = new Error('Unknown interaction');
+
+      await expect(handler.handle(interaction.asInteraction())).resolves.toBeUndefined();
+
+      expect(logger.at('warn').map(({ message }) => message)).toEqual([
+        'failed to respond to autocomplete',
+      ]);
+      expect(logger.at('error')).toEqual([]);
+    });
+  });
+
   describe('buttons on replies sent before the player card', () => {
     beforeEach(async () => {
       await handler.handle(playInteraction('aaaaaaaaaaa').asInteraction());
@@ -696,6 +832,39 @@ describe(InteractionHandler, () => {
       expect(interaction.responses).toHaveLength(1);
       expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
     });
+
+    it('answers privately when a control fails unexpectedly', async () => {
+      const boom = new Error('boom');
+      vi.spyOn(cards, 'isLive').mockImplementation(() => {
+        throw boom;
+      });
+      const interaction = new FakeButtonInteraction(`pause_${GUILD_ID}`);
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'Something went wrong. Please, try again later', flags: EPHEMERAL },
+        },
+      ]);
+      expect(logger.contextOf('error', 'interaction failed')?.err).toBe(boom);
+    });
+
+    it('logs instead of rejecting when the apology cannot be sent either', async () => {
+      vi.spyOn(cards, 'isLive').mockImplementation(() => {
+        throw new Error('boom');
+      });
+      const interaction = new FakeButtonInteraction(`pause_${GUILD_ID}`);
+      interaction.failResponsesWith = new Error('Unknown interaction');
+
+      await expect(handler.handle(interaction.asInteraction())).resolves.toBeUndefined();
+
+      expect(interaction.responses).toEqual([]);
+      expect(logger.contextOf('error', 'failed to respond to interaction')?.err).toBe(
+        interaction.failResponsesWith,
+      );
+    });
   });
 
   describe('player card buttons', () => {
@@ -722,6 +891,7 @@ describe(InteractionHandler, () => {
     it.each([
       ['pause', ['Resume', `paused by <@${USER_ID}>`]],
       ['loop', ['Loop: Queue', `<@${USER_ID}> set the loop to queue`]],
+      ['autoplay', ['Autoplay: On', `<@${USER_ID}> turned autoplay on`]],
       ['shuffle', [`shuffled by <@${USER_ID}>`]],
     ])('updates the card in place for %s', async (action, shown) => {
       const interaction = press(action);
@@ -754,6 +924,16 @@ describe(InteractionHandler, () => {
 
       await handler.handle(press('loop').asInteraction());
       expect(registry.get(GUILD_ID)?.nowPlaying?.loop).toBe('off');
+    });
+
+    it('turns autoplay on and off from the card', async () => {
+      await handler.handle(press('autoplay').asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.autoplay).toBe(true);
+
+      const interaction = press('autoplay');
+      await handler.handle(interaction.asInteraction());
+      expect(registry.get(GUILD_ID)?.nowPlaying?.autoplay).toBe(false);
+      expect(optionsOf(interaction.responses[0])).toContain('Autoplay: Off');
     });
 
     it('acknowledges a skip and replaces the card with the next track', async () => {
@@ -871,9 +1051,9 @@ describe(InteractionHandler, () => {
       ]);
     });
 
-    it('refuses a loop when nothing plays', async () => {
+    it.each(['loop', 'autoplay'])('refuses %s when nothing plays', async (action) => {
       const idleGuildId = '111111111111111111';
-      const interaction = new FakeButtonInteraction(`player:loop:${idleGuildId}`, {
+      const interaction = new FakeButtonInteraction(`player:${action}:${idleGuildId}`, {
         guildId: idleGuildId,
       });
 
@@ -1009,7 +1189,7 @@ describe(InteractionHandler, () => {
     });
 
     it('reports privately a swap it could not make', async () => {
-      resolver.failWith = new TrackUnavailableError('PRIVATE');
+      resolver.failWith = new TrackUnavailableError('private');
       const failed = pick(queued.responses[1], trackUrl('zzzzzzzzzzz'));
       await handler.handle(failed.asInteraction());
       resolver.failWith = undefined;
@@ -1027,8 +1207,7 @@ describe(InteractionHandler, () => {
           options: {
             embeds: [
               expect.objectContaining({
-                description:
-                  'Something went wrong while searching your song. Please, try again later',
+                description: 'I cannot play that video: it is private',
               }),
             ],
             flags: EPHEMERAL,
@@ -1189,6 +1368,7 @@ describe(InteractionHandler, () => {
       });
       expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
       expect(resolver.calls.at(-1)?.request).toEqual({
+        playlistLimit: MAX_QUEUE_LENGTH,
         query: trackUrl('ddddddddddd'),
         requestedBy: USER_ID,
       });
@@ -1301,7 +1481,7 @@ describe(InteractionHandler, () => {
     it('reports privately a pick it could not queue and keeps the picker', async () => {
       const press = pressSimilar();
       await handler.handle(press.asInteraction());
-      resolver.failWith = new TrackUnavailableError('PRIVATE');
+      resolver.failWith = new TrackUnavailableError('private');
 
       const picked = pick(press.responses[1], trackUrl('ccccccccccc'), true);
       await handler.handle(picked.asInteraction());
@@ -1313,8 +1493,7 @@ describe(InteractionHandler, () => {
           options: {
             embeds: [
               expect.objectContaining({
-                description:
-                  'Something went wrong while searching your song. Please, try again later',
+                description: 'I cannot play that video: it is private',
               }),
             ],
             flags: EPHEMERAL,
@@ -1444,9 +1623,10 @@ describe(userErrorMessage, () => {
     [new InvalidTrackUrlError(), 'Invalid YouTube URL. Please provide a valid YouTube link'],
     [new TrackNotFoundError(), 'No YouTube video matches your search. Please, try other words'],
     [new NoAudioFormatError(), 'No suitable audio track was found for this video'],
+    [new TrackUnavailableError('private'), 'I cannot play that video: it is private'],
     [
-      new TrackUnavailableError('private'),
-      'Something went wrong while searching your song. Please, try again later',
+      new TrackUnavailableError('region-blocked'),
+      'I cannot play that video: it is blocked where I am',
     ],
     [
       new TrackResolutionError('timeout'),
@@ -1487,6 +1667,9 @@ describe(userErrorMessage, () => {
     [new PlayerUnavailableError(), 'Saturn is shutting down. Please, try again later'],
     [new RequestNotFoundError(), 'That song is no longer in the queue'],
     [new NotRequesterError(), 'Only the member who added this song can change it'],
+    [new SeekPositionError(213_000), 'That is past the end of the song, which lasts 3:33'],
+    [new SeekUnavailableError(), 'A live stream cannot jump to a time'],
+    [new EmptyPlaylistError(), 'That playlist has no videos I can play'],
     [new Error('boom'), undefined],
     ['not an error', undefined],
   ])('maps %o', (error, message) => {

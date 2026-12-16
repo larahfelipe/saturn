@@ -1,5 +1,6 @@
 import { escapeMarkdown, MessageFlags } from 'discord.js';
 import type {
+  AutocompleteInteraction,
   ButtonInteraction,
   ChatInputCommandInteraction,
   Interaction,
@@ -7,6 +8,7 @@ import type {
 } from 'discord.js';
 
 import {
+  EmptyPlaylistError,
   ExternalServiceError,
   InvalidTrackUrlError,
   NoAudioFormatError,
@@ -20,6 +22,8 @@ import {
   QueuePositionError,
   RateLimitedError,
   RequestNotFoundError,
+  SeekPositionError,
+  SeekUnavailableError,
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
@@ -39,7 +43,7 @@ import type { Logger } from '../../application/ports/Logger.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import { controlMessage, queueReply, runControl, withdrawRequest } from './commands.ts';
-import type { Control, Reply } from './commands.ts';
+import type { AutocompleteChoice, Control, Reply } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -49,10 +53,12 @@ import {
   CONTROL_FAILED_MESSAGE,
   EMPTY_QUEUE_MESSAGE,
   errorEmbed,
+  formatDuration,
   IDLE_MESSAGE,
   nowPlayingEmbed,
   queuedEmbed,
   startText,
+  TRACK_FAILURE_REASONS,
   trackLink,
   withdrawnEmbed,
 } from './replies.ts';
@@ -110,11 +116,26 @@ export class InteractionHandler {
 
   async handle(interaction: Interaction): Promise<void> {
     try {
-      if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
+      if (interaction.isAutocomplete()) await this.#handleAutocomplete(interaction);
+      else if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
       else if (interaction.isButton()) await this.#handleButton(interaction);
       else if (interaction.isStringSelectMenu()) await this.#handleSelect(interaction);
     } catch (error) {
       this.#logger.error({ err: error, interactionId: interaction.id }, 'interaction failed');
+      await this.#apologize(interaction);
+    }
+  }
+
+  /** Answers privately an interaction that failed before anything answered it. */
+  async #apologize(interaction: Interaction): Promise<void> {
+    if (!interaction.isRepliable() || interaction.deferred || interaction.replied) return;
+    try {
+      await interaction.reply({ content: UNEXPECTED_ERROR_MESSAGE, flags: MessageFlags.Ephemeral });
+    } catch (error) {
+      this.#logger.error(
+        { err: error, interactionId: interaction.id },
+        'failed to respond to interaction',
+      );
     }
   }
 
@@ -164,6 +185,34 @@ export class InteractionHandler {
       await interaction.followUp({ ...message, ...flags });
     } catch (error) {
       logger.error({ err: error }, 'failed to respond to interaction');
+    }
+  }
+
+  /** Offers no choices when the command has none, or fails to find any. */
+  async #handleAutocomplete(interaction: AutocompleteInteraction): Promise<void> {
+    const logger = this.#logger.child({
+      command: interaction.commandName,
+      guildId: interaction.guildId,
+      interactionId: interaction.id,
+    });
+    const command = this.#commands.get(interaction.commandName);
+    let choices: readonly AutocompleteChoice[] = [];
+    if (command?.autocomplete !== undefined && interaction.inCachedGuild()) {
+      const { name, value } = interaction.options.getFocused(true);
+      try {
+        choices = await command.autocomplete({
+          guildId: interaction.guildId,
+          option: { name, value },
+          userId: interaction.user.id,
+        });
+      } catch (error) {
+        logger.error({ err: error }, 'autocomplete failed');
+      }
+    }
+    try {
+      await interaction.respond(choices);
+    } catch (error) {
+      logger.warn({ err: error }, 'failed to respond to autocomplete');
     }
   }
 
@@ -539,7 +588,11 @@ export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof NoAudioFormatError) {
     return 'No suitable audio track was found for this video';
   }
-  if (error instanceof TrackUnavailableError || error instanceof TrackResolutionError) {
+  if (error instanceof EmptyPlaylistError) return 'That playlist has no videos I can play';
+  if (error instanceof TrackUnavailableError) {
+    return `I cannot play that video: ${TRACK_FAILURE_REASONS[error.reason]}`;
+  }
+  if (error instanceof TrackResolutionError) {
     return 'Something went wrong while searching your song. Please, try again later';
   }
   if (error instanceof VoiceChannelUnusableError) return VOICE_CHANNEL_MESSAGES[error.problem];
@@ -568,6 +621,10 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'Saturn is shutting down. Please, try again later';
   }
   if (error instanceof RequestNotFoundError) return 'That song is no longer in the queue';
+  if (error instanceof SeekPositionError) {
+    return `That is past the end of the song, which lasts ${formatDuration(error.durationMs)}`;
+  }
+  if (error instanceof SeekUnavailableError) return 'A live stream cannot jump to a time';
   if (error instanceof NotRequesterError) {
     return 'Only the member who added this song can change it';
   }
@@ -621,6 +678,9 @@ function toControl(
   action: Exclude<PlayerAction, 'queue' | 'similar'>,
   current: NowPlaying | undefined,
 ): Control | undefined {
+  if (action === 'autoplay') {
+    return current === undefined ? undefined : { enabled: !current.autoplay, kind: 'autoplay' };
+  }
   if (action !== 'loop') return { kind: action };
   return current === undefined ? undefined : { kind: 'loop', mode: nextLoopMode(current.loop) };
 }

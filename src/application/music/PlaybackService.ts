@@ -65,6 +65,25 @@ export class PlaybackService {
     this.#playLimiter = options.playLimiter ?? new RateLimiter(PLAY_RATE_LIMIT);
   }
 
+  /**
+   * Turns autoplay on or off for a listener; false when nothing plays.
+   * Turning it on counts as a play request for the rate limit, since autoplay
+   * asks YouTube for songs.
+   */
+  autoplay(
+    guildId: string,
+    voiceChannelId: string | undefined,
+    enabled: boolean,
+    userId: string,
+  ): boolean {
+    return (
+      this.#control(guildId, voiceChannelId, (player) => {
+        if (enabled && player.nowPlaying !== undefined) this.#limitPlay(userId);
+        return player.setAutoplay(enabled, userId);
+      }) ?? false
+    );
+  }
+
   clear(guildId: string, voiceChannelId: string | undefined): number {
     return this.#control(guildId, voiceChannelId, (player) => player.clear()) ?? 0;
   }
@@ -106,6 +125,11 @@ export class PlaybackService {
 
   resume(guildId: string, voiceChannelId: string | undefined): boolean {
     return this.#control(guildId, voiceChannelId, (player) => player.resume()) ?? false;
+  }
+
+  /** Plays the current track from `positionMs`; false when none plays. */
+  seek(guildId: string, voiceChannelId: string | undefined, positionMs: number): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.seek(positionMs)) ?? false;
   }
 
   shuffle(guildId: string, voiceChannelId: string | undefined): number {
