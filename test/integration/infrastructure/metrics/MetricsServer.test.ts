@@ -22,11 +22,13 @@ describe(MetricsServer, () => {
   let source: StaticSource;
   let server: MetricsServer;
   let base: string;
+  let healthy: boolean;
 
   async function start(): Promise<void> {
     logger = new RecordingLogger();
     source = new StaticSource();
-    server = new MetricsServer({ logger, source });
+    healthy = true;
+    server = new MetricsServer({ healthy: () => healthy, logger, source });
     const { port } = await server.listen(0);
     base = `http://127.0.0.1:${port}`;
   }
@@ -65,9 +67,28 @@ describe(MetricsServer, () => {
 
     await expect(fetch(`${base}/`)).resolves.toHaveProperty('status', 404);
     await expect(fetch(`${base}/metrics/extra`)).resolves.toHaveProperty('status', 404);
-    const post = await fetch(`${base}/metrics`, { method: 'POST' });
-    expect(post.status).toBe(405);
-    expect(post.headers.get('allow')).toBe('GET, HEAD');
+    await expect(fetch(`${base}/health`)).resolves.toHaveProperty('status', 404);
+    for (const path of ['/metrics', '/healthz']) {
+      const post = await fetch(`${base}${path}`, { method: 'POST' });
+      expect(post.status).toBe(405);
+      expect(post.headers.get('allow')).toBe('GET, HEAD');
+    }
+  });
+
+  it('says whether the bot is healthy, as it is at each request', async () => {
+    await start();
+
+    const up = await fetch(`${base}/healthz`);
+    healthy = false;
+    const down = await fetch(`${base}/healthz`);
+    const head = await fetch(`${base}/healthz`, { method: 'HEAD' });
+
+    expect(up.status).toBe(200);
+    await expect(up.text()).resolves.toBe('OK\n');
+    expect(down.status).toBe(503);
+    await expect(down.text()).resolves.toBe('Service Unavailable\n');
+    expect(head.status).toBe(503);
+    expect(logger.entries).toHaveLength(1);
   });
 
   it('reports collection failures', async () => {
@@ -101,7 +122,7 @@ describe(MetricsServer, () => {
 
   it('fails to listen on a port that is in use', async () => {
     await start();
-    const other = new MetricsServer({ logger, source });
+    const other = new MetricsServer({ healthy: () => true, logger, source });
 
     await expect(other.listen(Number(new URL(base).port))).rejects.toMatchObject({
       code: 'EADDRINUSE',
@@ -111,7 +132,7 @@ describe(MetricsServer, () => {
 
   it('can be closed before it listens', async () => {
     logger = new RecordingLogger();
-    server = new MetricsServer({ logger, source: new StaticSource() });
+    server = new MetricsServer({ healthy: () => true, logger, source: new StaticSource() });
 
     await expect(server.close()).resolves.toBeUndefined();
   });

@@ -23,6 +23,7 @@ import type { Logger } from '../../application/ports/Logger.ts';
 import type { AudioSource } from '../../application/ports/TrackResolver.ts';
 import type { AudioSession } from '../../application/ports/Voice.ts';
 import { encodeOggOpus } from './ffmpeg.ts';
+import type { VoiceMetrics } from './VoiceMetrics.ts';
 import { waitForStatus } from './waitForStatus.ts';
 
 export interface DiscordAudioSessionOptions {
@@ -30,6 +31,7 @@ export interface DiscordAudioSessionOptions {
   readonly connection: VoiceConnection;
   readonly ffmpegPath: string;
   readonly logger: Logger;
+  readonly metrics?: VoiceMetrics | undefined;
   readonly onLost: (error: Error) => void;
   /** Plays Opus sources without encoding them again. */
   readonly passthrough: boolean;
@@ -83,6 +85,7 @@ export class DiscordAudioSession implements AudioSession {
   readonly #ffmpegPath: string;
   readonly #lifetime = new AbortController();
   readonly #logger: Logger;
+  readonly #metrics: VoiceMetrics | undefined;
   readonly #onLost: (error: Error) => void;
   readonly #passthrough: boolean;
   #paused = false;
@@ -101,6 +104,7 @@ export class DiscordAudioSession implements AudioSession {
     this.#ffmpegPath = options.ffmpegPath;
     this.#bitrateKbps = options.bitrateKbps;
     this.#logger = options.logger;
+    this.#metrics = options.metrics;
     this.#onLost = options.onLost;
     this.#passthrough = options.passthrough;
     this.#reconnectTimeoutMs = options.reconnectTimeoutMs;
@@ -179,15 +183,12 @@ export class DiscordAudioSession implements AudioSession {
           if (started) return;
           started = true;
           clearTimeout(startTimer);
+          const startedInMs = Math.round(performance.now() - requestedAt);
           this.#logger.info(
-            {
-              passthrough,
-              positionMs: startMs,
-              preloaded,
-              startMs: Math.round(performance.now() - requestedAt),
-            },
+            { passthrough, positionMs: startMs, preloaded, startMs: startedInMs },
             'audio started',
           );
+          this.#metrics?.audioStarted(startedInMs, preloaded);
         },
         startMs,
       };
@@ -362,6 +363,7 @@ export class DiscordAudioSession implements AudioSession {
           await sleep(attempts * this.#rejoinDelayMs, undefined, { signal: lifetime });
           if (this.#connection.state.status === VoiceConnectionStatus.Disconnected) {
             this.#logger.warn({ attempt: attempts }, 'voice connection rejoining');
+            this.#metrics?.voiceRejoining();
             this.#connection.rejoin();
           }
         }

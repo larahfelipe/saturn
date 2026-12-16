@@ -6,6 +6,7 @@ import { VoiceConnectionDisconnectReason, VoiceConnectionStatus } from '@discord
 import type { AudioPlayer, VoiceConnection } from '@discordjs/voice';
 
 import type { AudioSource } from '../../src/application/ports/TrackResolver.ts';
+import type { VoiceMetrics } from '../../src/infrastructure/audio/VoiceMetrics.ts';
 
 export interface FakeDisconnect {
   readonly closeCode?: number;
@@ -71,6 +72,24 @@ export class FakeVoiceConnection extends EventEmitter {
     };
     this.subscriptions.push(subscription);
     return subscription;
+  }
+}
+
+export class RecordingVoiceMetrics implements VoiceMetrics {
+  readonly audioStarts: { ms: number; preloaded: boolean }[] = [];
+  readonly joins: { ms: number; ready: boolean }[] = [];
+  rejoins = 0;
+
+  audioStarted(ms: number, preloaded: boolean): void {
+    this.audioStarts.push({ ms, preloaded });
+  }
+
+  voiceJoined(ready: boolean, ms: number): void {
+    this.joins.push({ ms, ready });
+  }
+
+  voiceRejoining(): void {
+    this.rejoins++;
   }
 }
 

@@ -123,7 +123,8 @@ export interface GuildPlayerOptions {
   readonly guildId: string;
   readonly logger: Logger;
   readonly maxQueueLength?: number;
-  readonly observer?: PlaybackObserver | undefined;
+  /** Hear what the player does, each in turn; one that throws does not keep the others from hearing it. */
+  readonly observers?: readonly PlaybackObserver[];
   readonly onIdle?: () => void;
   readonly preloadLeadMs?: number;
   readonly requestIds?: () => string;
@@ -169,7 +170,7 @@ export interface GuildPlayerOptions {
  * one that plays again at once.
  *
  * Seeking plays the current track again from a position, as the same play of
- * it: the observer hears no new start, and the track goes back to the queue or
+ * it: observers hear no new start, and the track goes back to the queue or
  * the history only once, when it ends.
  */
 export class GuildPlayer {
@@ -209,7 +210,7 @@ export class GuildPlayer {
     return this.#queue.snapshot().map(({ track }) => track);
   }
 
-  /** Whether the observer heard a track start since playback last ended. */
+  /** Whether observers heard a track start since playback last ended. */
   #announced = false;
   /** The member who turned autoplay on, while it is on. */
   #autoplay: string | undefined;
@@ -228,7 +229,7 @@ export class GuildPlayer {
   readonly #lookups = new WeakMap<QueueEntry, Promise<AudioSource>>();
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
-  readonly #observer: PlaybackObserver | undefined;
+  readonly #observers: readonly PlaybackObserver[];
   readonly #onIdle: (() => void) | undefined;
   #pending = 0;
   /** The song autoplay queued, until it starts. */
@@ -261,7 +262,7 @@ export class GuildPlayer {
     this.#logger = options.logger;
     this.#maxQueueLength = options.maxQueueLength ?? MAX_QUEUE_LENGTH;
     this.#emptyChannelTimeoutMs = options.emptyChannelTimeoutMs ?? EMPTY_CHANNEL_TIMEOUT_MS;
-    this.#observer = options.observer;
+    this.#observers = options.observers ?? [];
     this.#onIdle = options.onIdle;
     this.#preloadLeadMs = options.preloadLeadMs ?? PRELOAD_LEAD_MS;
     this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
@@ -759,11 +760,13 @@ export class GuildPlayer {
   }
 
   #notify(event: (observer: PlaybackObserver) => void): void {
-    if (this.#disposed || this.#observer === undefined) return;
-    try {
-      event(this.#observer);
-    } catch (error) {
-      this.#logger.error({ err: error }, 'playback observer failed');
+    if (this.#disposed) return;
+    for (const observer of this.#observers) {
+      try {
+        event(observer);
+      } catch (error) {
+        this.#logger.error({ err: error }, 'playback observer failed');
+      }
     }
   }
 

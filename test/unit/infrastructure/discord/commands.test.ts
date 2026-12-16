@@ -104,7 +104,7 @@ describe('command handlers', () => {
     voice = new FakeVoiceConnector();
     registry = new PlayerRegistry({
       logger: new RecordingLogger(),
-      observer: cards,
+      observers: [cards],
       resolver,
       suggester: resolver,
       voice,
@@ -854,7 +854,7 @@ describe(runControl, () => {
     const resolver = new FakeResolver();
     const registry = new PlayerRegistry({
       logger: new RecordingLogger(),
-      observer: cards,
+      observers: [cards],
       resolver,
       suggester: resolver,
       voice: new FakeVoiceConnector(),
@@ -969,7 +969,7 @@ describe(withdrawRequest, () => {
     playback = new PlaybackService(
       new PlayerRegistry({
         logger: new RecordingLogger(),
-        observer: cards,
+        observers: [cards],
         resolver,
         suggester: resolver,
         voice: new FakeVoiceConnector(),

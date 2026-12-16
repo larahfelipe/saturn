@@ -36,9 +36,11 @@ docker run -d --name saturn \
 - `--stop-timeout 20` leaves room for the shutdown steps (up to 5 s each)
   before Docker sends `SIGKILL`. The default is 10 s.
 - The process exits on fatal errors, and the restart policy brings it back.
-  There is no health endpoint. A running process with a reachable
-  `/metrics` has passed configuration and FFmpeg checks, but it may not have
-  connected to Discord yet.
+- The image's `HEALTHCHECK` asks `GET /healthz` every 30 s, after a 60 s
+  start period, and `docker ps` shows the container `unhealthy` after three
+  failures in a row. It fails while the Discord gateway is not connected.
+  Docker does not restart an unhealthy container by itself; an orchestrator
+  or an autoheal tool can.
 
 The image runs `node dist/main.js` as the unprivileged `node` user from
 `/app`. It contains production dependencies only and FFmpeg from Debian.
@@ -172,7 +174,7 @@ Messages worth alerting or searching on:
 | `player card unavailable`                           | warn         | Posting or editing the card failed; playback goes on without one   |
 | `player card reply failed`                          | warn         | Discord rejected the card as a reply; a plain reply was sent       |
 | `old player card not deleted`                       | debug        | The previous card could not be deleted, e.g. already deleted       |
-| `playback observer failed`                          | error        | The player card threw on a playback event; playback goes on        |
+| `playback observer failed`                          | error        | The card or metrics threw on a playback event; playback goes on    |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
 | `shutting down`, `shutdown complete`                | info         | Shutdown reason and exit code                                      |
@@ -181,13 +183,45 @@ Messages worth alerting or searching on:
 ## Metrics
 
 `GET /metrics` (or `HEAD`) on port 8080, all interfaces, in the Prometheus text
-format. Other paths return 404, other methods 405.
+format. `GET /healthz` answers `200 OK` while the Discord gateway is
+connected and `503` otherwise. Other paths return 404, other methods 405.
 
-| Metric                                     | Type    | Description                                                                      |
-| ------------------------------------------ | ------- | -------------------------------------------------------------------------------- |
-| `saturn_commands_processed_total{command}` | counter | Slash commands received, per command. Starts at 0 for each. Buttons not counted. |
-| `saturn_active_players`                    | gauge   | Guilds holding playback resources (connecting, playing, paused or waiting).      |
-| `process_*`, `nodejs_*`                    | various | Node.js runtime and process metrics.                                             |
+| Metric                                               | Type      | Description                                                                                                               |
+| ---------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `saturn_commands_processed_total{command}`           | counter   | Slash commands received, per command. Starts at 0 for each. Buttons not counted.                                          |
+| `saturn_active_players`                              | gauge     | Guilds holding playback resources (connecting, playing, paused or waiting).                                               |
+| `saturn_tracks_started_total`                        | counter   | Tracks that started playing, including repeats and autoplay picks.                                                        |
+| `saturn_track_failures_total{failure}`               | counter   | Tracks skipped because they could not be played: `playback`, `lookup`, `no-audio`, or why YouTube refused (`private`, …). |
+| `saturn_playback_sessions_ended_total{reason}`       | counter   | Sessions ended: `finished`, `stopped`, `channel-empty` or `connection-lost`.                                              |
+| `saturn_youtube_requests_total{operation,outcome}`   | counter   | Requests to YouTube. `operation`: `info`, `playlist`, `related`, `search`, `suggestions`. `outcome`: see below.           |
+| `saturn_youtube_request_duration_seconds{operation}` | histogram | How long requests to YouTube took, whatever their outcome.                                                                |
+| `saturn_voice_joins_total{outcome}`                  | counter   | Voice channel joins that became `ready` or `failed`. Cancelled joins are not counted.                                     |
+| `saturn_voice_join_duration_seconds`                 | histogram | How long ready joins took.                                                                                                |
+| `saturn_voice_rejoins_total`                         | counter   | Rejoin attempts after a voice disconnect.                                                                                 |
+| `saturn_audio_start_duration_seconds{preloaded}`     | histogram | From asking a track to play to its first audio. `preloaded="true"` when it was already streaming.                         |
+| `saturn_discord_guilds`                              | gauge     | Guilds the bot is in.                                                                                                     |
+| `saturn_discord_gateway_latency_seconds`             | gauge     | Last gateway heartbeat round trip. `NaN` before the first one.                                                            |
+| `saturn_discord_gateway_reconnects_total`            | counter   | Gateway reconnects. discord.js resumes most of them on its own.                                                           |
+| `process_*`, `nodejs_*`                              | various   | Node.js runtime and process metrics, including `nodejs_eventloop_lag_seconds` and GC.                                     |
+
+YouTube outcomes are `ok`, `timeout`, `cancelled` (the member's request was
+withdrawn or the player stopped), ytdl-core's error code in lower case
+(`bot_check`, `rate_limited`, `private`, …) or `error`. A rise in
+`bot_check` or `rate_limited` means YouTube is refusing Saturn; see
+[YouTube sign-in](#youtube-sign-in).
+
+Useful queries:
+
+```promql
+# Share of tracks that could not be played, over the last hour
+sum(increase(saturn_track_failures_total[1h])) / sum(increase(saturn_tracks_started_total[1h]))
+
+# 95th percentile time from request to first audio, cold starts only
+histogram_quantile(0.95, sum by (le) (rate(saturn_audio_start_duration_seconds_bucket{preloaded="false"}[15m])))
+
+# YouTube requests that did not succeed, by outcome
+sum by (outcome) (rate(saturn_youtube_requests_total{outcome!="ok"}[15m]))
+```
 
 ```yaml
 scrape_configs:
@@ -230,6 +264,7 @@ process is needed.
 | `startup failed` with `TokenInvalid` or HTTP 401              | Wrong or reset token. Copy a fresh one from the Developer Portal.                                                                                                                                                                                |
 | `startup failed` with `EAI_AGAIN`, `ENOTFOUND` or `ETIMEDOUT` | No DNS or outbound access to Discord.                                                                                                                                                                                                            |
 | `startup failed` with `EADDRINUSE`                            | Port 8080 is taken.                                                                                                                                                                                                                              |
+| `docker ps` shows `unhealthy`                                 | The gateway has not been connected for three checks in a row. Look for `discord gateway reconnecting` without `resumed`, and check the host's network. While starting, it can take up to the 60 s start period.                                  |
 | Commands missing in Discord                                   | Bot invited without `applications.commands`, or synchronization failed (see `startup failed`). Reload the Discord client to refresh its command list.                                                                                            |
 | `Something went wrong while searching your song`              | YouTube refused or did not answer. `command failed` shows the code, e.g. `BOT_CHECK` ([sign in](#youtube-sign-in)), `AUTH_FAILED` (export a fresh cookie), or `timed out` after 20 s.                                                            |
 | `I cannot play that video: …`                                 | YouTube will not play that video to the bot: the reply says why (private, removed, age-restricted, members-only, Premium, not started, blocked in its region).                                                                                   |

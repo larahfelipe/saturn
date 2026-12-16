@@ -6,6 +6,8 @@ import type { AddressInfo } from 'node:net';
 import type { Logger } from '../../application/ports/Logger.ts';
 
 export interface MetricsServerOptions {
+  /** Whether the bot can serve members; `GET /healthz` answers 200 if so, else 503. */
+  readonly healthy: () => boolean;
   readonly logger: Logger;
   readonly source: MetricsSource;
 }
@@ -16,11 +18,13 @@ export interface MetricsSource {
 }
 
 export class MetricsServer {
+  readonly #healthy: () => boolean;
   readonly #logger: Logger;
   readonly #server: Server;
   readonly #source: MetricsSource;
 
   constructor(options: MetricsServerOptions) {
+    this.#healthy = options.healthy;
     this.#source = options.source;
     this.#logger = options.logger;
     this.#server = createServer((request, response) => {
@@ -46,7 +50,7 @@ export class MetricsServer {
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (path !== '/metrics') {
+    if (path !== '/metrics' && path !== '/healthz') {
       response.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not Found\n');
       return;
     }
@@ -54,6 +58,13 @@ export class MetricsServer {
       response
         .writeHead(405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain' })
         .end('Method Not Allowed\n');
+      return;
+    }
+    if (path === '/healthz') {
+      const healthy = this.#healthy();
+      response
+        .writeHead(healthy ? 200 : 503, { 'Content-Type': 'text/plain' })
+        .end(healthy ? 'OK\n' : 'Service Unavailable\n');
       return;
     }
     try {

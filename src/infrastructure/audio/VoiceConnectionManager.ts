@@ -16,6 +16,7 @@ import type {
 } from '../../application/ports/Voice.ts';
 import { DiscordAudioSession } from './DiscordAudioSession.ts';
 import { opusBitrateKbps } from './ffmpeg.ts';
+import type { VoiceMetrics } from './VoiceMetrics.ts';
 import { waitForStatus } from './waitForStatus.ts';
 
 const MAX_MISSED_FRAMES = 250;
@@ -37,6 +38,7 @@ export interface VoiceConnectionManagerOptions {
   readonly join?: JoinVoiceChannel;
   readonly joinTimeoutMs?: number;
   readonly logger: Logger;
+  readonly metrics?: VoiceMetrics | undefined;
   /**
    * Plays Opus sources without encoding them again.
    * @defaultValue `true`
@@ -53,6 +55,7 @@ export class VoiceConnectionManager implements VoiceConnector {
   readonly #join: JoinVoiceChannel;
   readonly #joinTimeoutMs: number;
   readonly #logger: Logger;
+  readonly #metrics: VoiceMetrics | undefined;
   readonly #passthrough: boolean;
   readonly #reconnectTimeoutMs: number;
   readonly #rejoinDelayMs: number;
@@ -62,6 +65,7 @@ export class VoiceConnectionManager implements VoiceConnector {
     this.#channels = options.channels;
     this.#ffmpegPath = options.ffmpegPath;
     this.#logger = options.logger;
+    this.#metrics = options.metrics;
     this.#passthrough = options.passthrough ?? true;
     this.#joinTimeoutMs = options.joinTimeoutMs ?? 15_000;
     this.#reconnectTimeoutMs = options.reconnectTimeoutMs ?? 5000;
@@ -77,6 +81,7 @@ export class VoiceConnectionManager implements VoiceConnector {
     if (channel === undefined) throw new VoiceConnectionError('Voice channel is not available');
 
     const logger = this.#logger.child({ channelId: target.channelId, guildId: target.guildId });
+    const startedAt = performance.now();
     const connection = this.#join({
       adapterCreator: channel.adapterCreator,
       channelId: target.channelId,
@@ -94,11 +99,12 @@ export class VoiceConnectionManager implements VoiceConnector {
         [VoiceConnectionStatus.Ready],
         AbortSignal.any([signal, AbortSignal.timeout(this.#joinTimeoutMs)]),
       );
-      return new DiscordAudioSession({
+      const session = new DiscordAudioSession({
         bitrateKbps: opusBitrateKbps(channel.bitrate),
         connection,
         ffmpegPath: this.#ffmpegPath,
         logger,
+        metrics: this.#metrics,
         onLost,
         passthrough: this.#passthrough,
         player: createAudioPlayer({ behaviors: { maxMissedFrames: MAX_MISSED_FRAMES } }),
@@ -107,9 +113,12 @@ export class VoiceConnectionManager implements VoiceConnector {
         rejoinDelayMs: this.#rejoinDelayMs,
         startTimeoutMs: this.#trackStartTimeoutMs,
       });
+      this.#metrics?.voiceJoined(true, performance.now() - startedAt);
+      return session;
     } catch (error) {
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       signal.throwIfAborted();
+      this.#metrics?.voiceJoined(false, performance.now() - startedAt);
       throw new VoiceConnectionError('Could not join the voice channel', { cause: error });
     }
   }

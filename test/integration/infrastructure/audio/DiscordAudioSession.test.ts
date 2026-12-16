@@ -19,7 +19,11 @@ import {
 import { fakeFfmpeg, FRAME_MS, oggOpus, oggOpusHeaders } from '../../../fixtures/audio.ts';
 import type { FakeFfmpeg } from '../../../fixtures/audio.ts';
 import { RecordingLogger } from '../../../fixtures/fakes.ts';
-import { FakeVoiceConnection, StreamSource } from '../../../fixtures/voice.ts';
+import {
+  FakeVoiceConnection,
+  RecordingVoiceMetrics,
+  StreamSource,
+} from '../../../fixtures/voice.ts';
 
 const RECONNECT_TIMEOUT_MS = 50;
 const READY_TIMEOUT_MS = 100;
@@ -39,6 +43,7 @@ describe(DiscordAudioSession, () => {
   let lost: Error[];
   let sessions: DiscordAudioSession[];
   let logger: RecordingLogger;
+  let metrics: RecordingVoiceMetrics;
 
   function createSession(ffmpeg: FakeFfmpeg = 'passthrough', passthrough = false) {
     const session = new DiscordAudioSession({
@@ -46,6 +51,7 @@ describe(DiscordAudioSession, () => {
       connection: connection.asConnection(),
       ffmpegPath: fakeFfmpeg(ffmpeg),
       logger,
+      metrics,
       onLost: (error) => {
         lost.push(error);
       },
@@ -91,6 +97,7 @@ describe(DiscordAudioSession, () => {
     lost = [];
     sessions = [];
     logger = new RecordingLogger();
+    metrics = new RecordingVoiceMetrics();
   });
 
   afterEach(() => {
@@ -152,6 +159,7 @@ describe(DiscordAudioSession, () => {
       const logged = logger.at('info');
       expect(logged).toMatchObject([{ message: 'audio started' }]);
       expect(logged[0]?.context.startMs).toBeTypeOf('number');
+      expect(metrics.audioStarts).toEqual([{ ms: logged[0]?.context.startMs, preloaded: false }]);
     });
 
     it('applies a pause requested before the track starts playing', async () => {
@@ -286,6 +294,7 @@ describe(DiscordAudioSession, () => {
       expect(source.starts).toEqual([0, 5000]);
       expect(source.signals[0]?.aborted).toBe(true);
       expect(logger.contextOf('info', 'audio started')?.preloaded).toBe(false);
+      expect(metrics.audioStarts).toMatchObject([{ preloaded: false }]);
     });
   });
 
@@ -313,6 +322,7 @@ describe(DiscordAudioSession, () => {
       expect(next.streams).toHaveLength(1);
       expect(next.signals[0]?.aborted).toBe(true);
       expect(logger.at('info').map(({ context }) => context.preloaded)).toEqual([false, true]);
+      expect(metrics.audioStarts.map(({ preloaded }) => preloaded)).toEqual([false, true]);
     });
 
     it('keeps a preload that play takes over when its signal aborts', async () => {
@@ -613,6 +623,7 @@ describe(DiscordAudioSession, () => {
       expect(logger.at('warn').map(({ context, message }) => [message, context])).toEqual(
         [1, 2, 3, 4].map((attempt) => ['voice connection rejoining', { attempt }]),
       );
+      expect(metrics.rejoins).toBe(4);
     });
 
     it('reports the session lost after five failed rejoins', async () => {

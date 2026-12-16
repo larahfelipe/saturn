@@ -8,7 +8,7 @@ import { GuildPlayer, MAX_QUEUE_LENGTH } from './GuildPlayer.ts';
 export interface PlayerRegistryOptions {
   readonly logger: Logger;
   readonly maxQueueLength?: number;
-  readonly observer?: PlaybackObserver;
+  readonly observers?: readonly PlaybackObserver[];
   readonly resolver: TrackResolver;
   readonly suggester: TrackSuggester;
   readonly voice: VoiceConnector;
@@ -39,7 +39,7 @@ export class PlayerRegistry {
       guildId,
       logger: this.#options.logger.child({ guildId }),
       maxQueueLength: this.#options.maxQueueLength ?? MAX_QUEUE_LENGTH,
-      observer: this.#options.observer,
+      observers: this.#options.observers ?? [],
       onIdle: () => {
         this.#release(guildId, player);
       },

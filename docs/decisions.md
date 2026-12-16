@@ -31,10 +31,11 @@ accepted. Behavior differences from the Go implementation are listed in
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
   file-system discovery.
-- **Playback is observed, not polled.** `GuildPlayer` reports to a
-  `PlaybackObserver` port, synchronously, and logs anything the observer
-  throws, so the player card never changes or breaks playback. The
-  application layer stays free of discord.js.
+- **Playback is observed, not polled.** `GuildPlayer` reports to its
+  `PlaybackObserver`s, synchronously and in turn, and logs anything one of
+  them throws without skipping the rest, so neither the player card nor the
+  metrics can change or break playback. The application layer stays free of
+  discord.js and Prometheus.
 - **Typed error hierarchy** rooted at `SaturnError`. `UserInputError` and
   `ExternalServiceError` are mapped to replies in one place
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
@@ -346,6 +347,19 @@ structurally:
   Command counters start at zero for every command, so `rate()` and absence
   alerts work from the first scrape. The active-player gauge is read from the
   registry at scrape time, so it cannot drift.
+- **Measured at the edges.** Playback, YouTube, voice and gateway metrics are
+  taken where Saturn meets each outside system, not inside the playback
+  logic: the player's observer events, a wrapper around the YouTube client,
+  and the voice adapters. Labels have fixed, small value sets (operations,
+  outcomes, failure and end reasons), never guild, user or video IDs, so the
+  series count does not grow with usage. Event loop lag, CPU, memory and GC
+  come from the default Node.js collectors.
+- **Health is the gateway.** `/healthz` reports whether the gateway connection
+  is ready, since nothing works without it. It does not check YouTube or
+  voice: an outage there is not fixed by restarting, and the metrics show it.
+  The process already exits when discord.js gives up on the gateway, so the
+  health check is for visibility and orchestrators that act on it. Docker
+  alone only marks the container unhealthy.
 
 ## Configuration
 

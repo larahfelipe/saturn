@@ -144,7 +144,7 @@ describe(InteractionHandler, () => {
     });
     registry = new PlayerRegistry({
       logger,
-      observer: cards,
+      observers: [cards],
       resolver,
       suggester: resolver,
       voice,

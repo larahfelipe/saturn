@@ -44,7 +44,7 @@ describe('graceful shutdown', () => {
       activePlayers: () => registry.activeCount(),
       commands: ['play'],
     });
-    metricsServer = new MetricsServer({ logger, source: metrics });
+    metricsServer = new MetricsServer({ healthy: () => true, logger, source: metrics });
     const { port } = await metricsServer.listen(0);
     metricsUrl = `http://127.0.0.1:${port}/metrics`;
   });

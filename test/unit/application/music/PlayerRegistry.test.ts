@@ -109,9 +109,15 @@ describe(PlayerRegistry, () => {
     expect(registry.activeCount()).toBe(0);
   });
 
-  it('lets the observer hear every player', async () => {
+  it('lets the observers hear every player', async () => {
     const observer = new RecordingObserver();
-    registry = new PlayerRegistry({ logger, observer, resolver, suggester: resolver, voice });
+    registry = new PlayerRegistry({
+      logger,
+      observers: [observer],
+      resolver,
+      suggester: resolver,
+      voice,
+    });
 
     await registry.acquire('guild-1').play(REQUEST);
     registry.get('guild-1')?.stop();

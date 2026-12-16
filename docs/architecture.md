@@ -16,12 +16,12 @@ src/
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver and TrackSuggester over @distube/ytdl-core),
-│   │                    description chapters, cookie sign-in
-│   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding
+│   │                    description chapters, cookie sign-in, request metrics
+│   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding, VoiceMetrics
 │   ├── discord/         DiscordClient, InteractionHandler, commands, replies, player card,
 │   │                    request, similar songs and queue panels
 │   ├── logging/         pino logger factory
-│   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP)
+│   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP, /metrics and /healthz)
 ├── config/              Environment loading and validation
 ├── lifecycle/           GracefulShutdown
 ├── shared/              SaturnError, the root of every error class
@@ -48,8 +48,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
 
 - **`GuildPlayer`** owns one guild's queue, playback state, voice session and
   in-flight work. See [concurrency](decisions.md#concurrency-per-guild-serialization-and-epochs).
-  It tells a `PlaybackObserver` when a track starts, when what the player
-  shows changes, and when playback ends and why.
+  It tells its `PlaybackObserver`s (the player card and the metrics) when a
+  track starts or could not be played, when what the player shows changes,
+  and when playback ends and why.
 - **`PlayerRegistry`** creates a player on first use, drops it once it is idle,
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
@@ -87,15 +88,17 @@ module-level mutable state. The ports are where the tests substitute fakes.
   request, the similar songs picker) to handlers, acknowledges each
   interaction exactly once, maps errors to replies and counts commands.
   Deferred commands of a guild run in arrival order.
-- **`PlayerCardPresenter`** is the `PlaybackObserver`. It keeps one live player
+- **`PlayerCardPresenter`** is a `PlaybackObserver`. It keeps one live player
   card per guild (rendered by `playerCard`) and posts, edits, replaces and
   ends it. See [player card](#player-card).
 - **`CommandRegistry`** pairs the command definitions (data sent to Discord)
   with their handlers (execution) and synchronizes the definitions.
 - **`DiscordClient`** wraps the discord.js `Client`: login, command
-  synchronization, presence, voice channel lookup, listener counts, shutdown.
+  synchronization, presence, voice channel lookup, listener counts, gateway
+  state, shutdown.
 - **`Metrics` / `MetricsServer`** hold the Prometheus registry and serve it on
-  `GET /metrics`.
+  `GET /metrics`, with `GET /healthz` for container health checks. See
+  [metrics](#metrics).
 - **`GracefulShutdown`** runs the shutdown steps once, in order, each with a
   time limit, then flushes logs and exits.
 
@@ -390,6 +393,21 @@ gateway client → close the metrics server → flush logs → exit. See
 
 ### Metrics
 
-`InteractionHandler` increments `saturn_commands_processed_total` before
-running each recognized command. `saturn_active_players` is computed from
-`PlayerRegistry` at scrape time.
+Each layer reports to `Metrics` through an interface it defines, so none of
+them depends on Prometheus:
+
+- `InteractionHandler` (`CommandMetrics`) counts each recognized command
+  before running it.
+- `GuildPlayer` (`PlaybackObserver`, next to the player card) reports tracks
+  started, tracks that could not be played and why, and sessions ended and
+  why.
+- `measureYouTubeClient` wraps the YouTube client in `main.ts`
+  (`YouTubeMetrics`): every lookup, playlist, radio, search and completion
+  request is counted by outcome and timed. Audio streams are left alone.
+- `VoiceConnectionManager` and `DiscordAudioSession` (`VoiceMetrics`) time
+  voice joins and the start of each track's audio, and count rejoins.
+- `DiscordClient` reports gateway reconnects.
+
+`saturn_active_players`, the guild count and the gateway latency are read at
+scrape time. `GET /healthz` answers 200 while the gateway connection is ready
+and 503 otherwise; the image's `HEALTHCHECK` polls it.

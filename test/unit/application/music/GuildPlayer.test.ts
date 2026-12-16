@@ -1078,7 +1078,7 @@ describe(GuildPlayer, () => {
       player = new GuildPlayer({
         guildId: 'guild-1',
         logger,
-        observer,
+        observers: [observer],
         onIdle,
         resolver,
         suggester: resolver,
@@ -2207,7 +2207,7 @@ describe(GuildPlayer, () => {
         player = new GuildPlayer({
           guildId: 'guild-1',
           logger,
-          observer,
+          observers: [observer],
           resolver,
           suggester: resolver,
           voice,
@@ -2362,7 +2362,7 @@ describe(GuildPlayer, () => {
       player = new GuildPlayer({
         guildId: 'guild-1',
         logger,
-        observer,
+        observers: [observer],
         resolver,
         suggester: resolver,
         voice,
@@ -2609,7 +2609,7 @@ describe(GuildPlayer, () => {
       player = new GuildPlayer({
         guildId: 'guild-1',
         logger,
-        observer,
+        observers: [observer],
         onIdle,
         resolver,
         suggester: resolver,
@@ -2742,14 +2742,24 @@ describe(GuildPlayer, () => {
       expect(observer.events).toEqual(['started:aaaaaaaaaaa']);
     });
 
-    it('keeps playing when the observer throws', async () => {
-      observer.trackStarted = () => {
+    it('keeps playing and telling the other observers when one throws', async () => {
+      const broken = new RecordingObserver();
+      broken.trackStarted = () => {
         throw new Error('broken observer');
       };
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        observers: [broken, observer],
+        resolver,
+        suggester: resolver,
+        voice,
+      });
 
       await playAll('aaaaaaaaaaa');
 
       expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(observer.events).toEqual(['started:aaaaaaaaaaa']);
       expect(logger.at('error')).toMatchObject([{ message: 'playback observer failed' }]);
     });
   });

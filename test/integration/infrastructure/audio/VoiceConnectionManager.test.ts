@@ -12,7 +12,7 @@ import { VoiceConnectionManager } from '../../../../src/infrastructure/audio/Voi
 import type { JoinVoiceChannel } from '../../../../src/infrastructure/audio/VoiceConnectionManager.ts';
 import { fakeFfmpeg } from '../../../fixtures/audio.ts';
 import { flush, RecordingLogger } from '../../../fixtures/fakes.ts';
-import { FakeVoiceConnection } from '../../../fixtures/voice.ts';
+import { FakeVoiceConnection, RecordingVoiceMetrics } from '../../../fixtures/voice.ts';
 
 const TARGET: VoiceTarget = { channelId: 'voice-1', guildId: 'guild-1' };
 const adapterCreator: DiscordGatewayAdapterCreator = () => ({
@@ -29,11 +29,13 @@ describe(VoiceConnectionManager, () => {
   let joins: Parameters<JoinVoiceChannel>[0][];
   let logger: RecordingLogger;
   let manager: VoiceConnectionManager;
+  let metrics: RecordingVoiceMetrics;
 
   beforeEach(() => {
     connections = [];
     joins = [];
     logger = new RecordingLogger();
+    metrics = new RecordingVoiceMetrics();
     manager = new VoiceConnectionManager({
       channels: (target) => {
         if (target.channelId === 'stage-1') throw new VoiceChannelUnusableError('stage');
@@ -50,6 +52,7 @@ describe(VoiceConnectionManager, () => {
       },
       joinTimeoutMs: 100,
       logger,
+      metrics,
     });
   });
 
@@ -63,6 +66,7 @@ describe(VoiceConnectionManager, () => {
     expect(session).toBeInstanceOf(DiscordAudioSession);
     expect(joins).toEqual([{ ...TARGET, adapterCreator, selfDeaf: true, selfMute: false }]);
     expect(connections[0]?.subscriptions).toHaveLength(1);
+    expect(metrics.joins).toMatchObject([{ ready: true }]);
     session.destroy();
     expect(connections[0]?.destroyCount).toBe(1);
   });
@@ -72,6 +76,7 @@ describe(VoiceConnectionManager, () => {
       new VoiceConnectionError('Voice channel is not available'),
     );
     expect(joins).toHaveLength(0);
+    expect(metrics.joins).toEqual([]);
   });
 
   it('rejects a channel the bot cannot play in without joining', async () => {
@@ -86,6 +91,9 @@ describe(VoiceConnectionManager, () => {
       new VoiceConnectionError('Could not join the voice channel'),
     );
     expect(connections[0]?.destroyCount).toBe(1);
+    expect(metrics.joins).toHaveLength(1);
+    expect(metrics.joins[0]?.ready).toBe(false);
+    expect(metrics.joins[0]?.ms).toBeGreaterThanOrEqual(90);
   });
 
   it('fails as soon as the connection is destroyed while joining', async () => {
@@ -108,6 +116,7 @@ describe(VoiceConnectionManager, () => {
 
     await expect(pending).rejects.toBe(reason);
     expect(connections[0]?.destroyCount).toBe(1);
+    expect(metrics.joins).toEqual([]);
   });
 
   it('does not join when already cancelled', async () => {

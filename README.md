@@ -66,7 +66,7 @@
 - **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
-- **Observability**: Prometheus metrics on `:8080/metrics` and structured JSON logs.
+- **Observability**: Prometheus metrics on `:8080/metrics` (commands, playback, failures, YouTube, voice and gateway), a `/healthz` check used by the image's `HEALTHCHECK`, and structured JSON logs.
 - **Graceful Shutdown**: Voice connections, streams and FFmpeg processes are released on `SIGTERM`/`SIGINT`.
 - **Hardened Container**: Multi-stage Docker build running as a non-root user with production dependencies only.
 

@@ -21,6 +21,7 @@ import {
   createYouTubeClient,
   YouTubeCookieError,
 } from './infrastructure/youtube/createYouTubeClient.ts';
+import { measureYouTubeClient } from './infrastructure/youtube/measureYouTubeClient.ts';
 import { YouTubeTrackResolver } from './infrastructure/youtube/YouTubeTrackResolver.ts';
 import { GracefulShutdown } from './lifecycle/GracefulShutdown.ts';
 
@@ -57,6 +58,14 @@ async function main(): Promise<void> {
     logger,
     token: config.botToken,
   });
+  const metrics = new Metrics({
+    activePlayers: (): number => registry.activeCount(),
+    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+    gateway: discord,
+  });
+  discord.onGatewayReconnecting(() => {
+    metrics.gatewayReconnecting();
+  });
   const cards = new PlayerCardPresenter({
     channels: (channelId) => discord.textChannel(channelId),
     logger,
@@ -65,16 +74,17 @@ async function main(): Promise<void> {
       upcoming: (guildId) => playback.upcoming(guildId),
     },
   });
-  const tracks = new YouTubeTrackResolver(youtube);
+  const tracks = new YouTubeTrackResolver(measureYouTubeClient(youtube, metrics));
   const registry = new PlayerRegistry({
     logger,
-    observer: cards,
+    observers: [cards, metrics],
     resolver: tracks,
     suggester: tracks,
     voice: new VoiceConnectionManager({
       channels: (target) => discord.voiceChannel(target),
       ffmpegPath: config.ffmpegPath,
       logger,
+      metrics,
       passthrough: config.opusPassthrough,
     }),
   });
@@ -92,11 +102,11 @@ async function main(): Promise<void> {
       playback,
     }),
   );
-  const metrics = new Metrics({
-    activePlayers: () => registry.activeCount(),
-    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+  const metricsServer = new MetricsServer({
+    healthy: () => discord.isConnected,
+    logger,
+    source: metrics,
   });
-  const metricsServer = new MetricsServer({ logger, source: metrics });
   const interactions = new InteractionHandler({
     bot,
     cards,
