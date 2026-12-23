@@ -786,7 +786,7 @@ describe(InteractionHandler, () => {
     });
 
     it.each([
-      ['pause', 'The song is already paused. Use /unpause to continue'],
+      ['pause', 'The song is already paused. Use /resume to continue'],
       ['unpause', 'The song is already playing'],
     ])('says privately that %s has nothing to do', async (control, message) => {
       if (control === 'pause') registry.get(GUILD_ID)?.pause();

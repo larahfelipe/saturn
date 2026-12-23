@@ -47,7 +47,7 @@ const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
   queue: '🔁 Looping the queue',
   track: '🔂 Looping this song',
 };
-export const ALREADY_PAUSED_MESSAGE = 'The song is already paused. Use /unpause to continue';
+export const ALREADY_PAUSED_MESSAGE = 'The song is already paused. Use /resume to continue';
 export const NOT_PAUSED_MESSAGE = 'The song is already playing';
 export const NOT_IN_VOICE_CHANNEL_MESSAGE = 'Join a voice channel first, then try again';
 export const CONTROL_FAILED_MESSAGE = 'That cannot be done right now. Please try again in a moment';

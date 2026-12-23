@@ -84,7 +84,8 @@ Errors, and replies that change nothing, are shown only to the member who used t
 | `play`       | `query:<link-or-search>`     | Play a YouTube video or playlist, or queue it                |
 | `playnext`   | `query:<link-or-search>`     | Queue a YouTube video or playlist ahead of the others        |
 | `pause`      | None                         | Pause playback                                               |
-| `unpause`    | None                         | Resume playback                                              |
+| `resume`     | None                         | Resume playback                                              |
+| `unpause`    | None                         | Same as `resume`                                             |
 | `previous`   | None                         | Play the previous song again, then the current one           |
 | `skip`       | None                         | Skip the current track                                       |
 | `skipto`     | `position:<n>`               | Skip to a queued track, dropping the ones before it          |

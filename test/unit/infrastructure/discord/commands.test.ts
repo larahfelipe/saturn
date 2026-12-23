@@ -643,42 +643,48 @@ describe('command handlers', () => {
     });
   });
 
-  describe.each(['pause', 'unpause', 'previous', 'skip', 'stop'] as const)('%s', (name) => {
-    it('reports an idle player privately', async () => {
-      expect(await handlers[name].execute(context())).toEqual({
-        content: 'Nothing is playing right now. Use /play to start a song',
-        ephemeral: true,
+  describe.each(['pause', 'resume', 'unpause', 'previous', 'skip', 'stop'] as const)(
+    '%s',
+    (name) => {
+      it('reports an idle player privately', async () => {
+        expect(await handlers[name].execute(context())).toEqual({
+          content: 'Nothing is playing right now. Use /play to start a song',
+          ephemeral: true,
+        });
       });
-    });
 
-    it("refuses members outside the bot's voice channel", async () => {
+      it("refuses members outside the bot's voice channel", async () => {
+        await playAndReply();
+
+        expect(() => handlers[name].execute(context({ voiceChannelId: 'voice-other' }))).toThrow(
+          NotListeningError,
+        );
+        expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
+      });
+    },
+  );
+
+  it.each(['resume', 'unpause'] as const)(
+    'says privately that /%s has nothing to do while a song plays',
+    async (name) => {
       await playAndReply();
 
-      expect(() => handlers[name].execute(context({ voiceChannelId: 'voice-other' }))).toThrow(
-        NotListeningError,
-      );
-      expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
-    });
-  });
-
-  it('says privately that /unpause has nothing to do while a song plays', async () => {
-    await playAndReply();
-
-    expect(await handlers.unpause.execute(context())).toEqual({
-      content: 'The song is already playing',
-      ephemeral: true,
-    });
-  });
+      expect(await handlers[name].execute(context())).toEqual({
+        content: 'The song is already playing',
+        ephemeral: true,
+      });
+    },
+  );
 
   it('says privately that the song is already paused', async () => {
     await playAndReply();
     await handlers.pause.execute(context());
 
     expect(await handlers.pause.execute(context())).toEqual({
-      content: 'The song is already paused. Use /unpause to continue',
+      content: 'The song is already paused. Use /resume to continue',
       ephemeral: true,
     });
-    expect(await handlers.unpause.execute(context())).toEqual({ content: 'Playback resumed ▶️' });
+    expect(await handlers.resume.execute(context())).toEqual({ content: 'Playback resumed ▶️' });
   });
 
   it('refuses to go back before a song ended', async () => {
@@ -817,7 +823,8 @@ describe('command handlers', () => {
         '`/play` - Play a YouTube video or playlist, or queue it',
         '`/playnext` - Queue a YouTube video or playlist ahead of the others',
         '`/pause` - Pause the currently playing song',
-        '`/unpause` - Resume song playback',
+        '`/resume` - Resume the paused song',
+        '`/unpause` - Resume the paused song (same as /resume)',
         '`/previous` - Play the previous song again',
         '`/skip` - Skip the currently playing song',
         '`/skipto` - Skip to a song in the queue',
@@ -856,7 +863,7 @@ describe(redundantMessage, () => {
   const paused = { paused: true } as Parameters<typeof redundantMessage>[1];
 
   it.each([
-    [{ kind: 'pause' }, paused, 'The song is already paused. Use /unpause to continue'],
+    [{ kind: 'pause' }, paused, 'The song is already paused. Use /resume to continue'],
     [{ kind: 'resume' }, playing, 'The song is already playing'],
     [{ kind: 'pause' }, playing, undefined],
     [{ kind: 'resume' }, paused, undefined],

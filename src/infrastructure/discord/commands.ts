@@ -307,6 +307,7 @@ export function createCommandHandlers(
         return queueChanged(`Removed ${trackLink(track)} from the queue`);
       },
     },
+    resume: control({ kind: 'resume' }),
     seek: {
       autocomplete: ({ guildId, option }) =>
         chapterChoices(playback.nowPlaying(guildId)?.track.chapters ?? [], option.value),

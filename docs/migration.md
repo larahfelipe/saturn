@@ -176,8 +176,9 @@ in my voice channel to do that`. Go accepted them from anyone.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
   and IDs naming another guild reply privately
   `This control is out of date. Use the latest player card or a slash command`.
-- New commands: `playnext`, `previous`, `skipto`, `seek`, `nowplaying`,
-  `queue`, `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
+- New commands: `playnext`, `resume` (the same as `unpause`), `previous`,
+  `skipto`, `seek`, `nowplaying`, `queue`, `remove`, `move`, `shuffle`,
+  `clear` and `loop`. Go only had the eight
   commands above.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.

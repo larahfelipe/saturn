@@ -26,6 +26,7 @@ export type CommandName =
   | 'previous'
   | 'queue'
   | 'remove'
+  | 'resume'
   | 'seek'
   | 'shuffle'
   | 'skip'
@@ -93,7 +94,8 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   define('play', 'Play a YouTube video or playlist, or queue it', queryOption),
   define('playnext', 'Queue a YouTube video or playlist ahead of the others', queryOption),
   define('pause', 'Pause the currently playing song'),
-  define('unpause', 'Resume song playback'),
+  define('resume', 'Resume the paused song'),
+  define('unpause', 'Resume the paused song (same as /resume)'),
   define('previous', 'Play the previous song again'),
   define('skip', 'Skip the currently playing song'),
   define('skipto', 'Skip to a song in the queue', (builder) =>
