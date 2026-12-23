@@ -59,12 +59,19 @@ test/
   `src/infrastructure/audio/ffmpeg.ts` is tested in
   `test/unit/infrastructure/audio/ffmpeg.test.ts`,
   `test/integration/infrastructure/audio/ffmpeg.test.ts` and
-  `test/ffmpeg/infrastructure/audio/ffmpeg.test.ts`.
+  `test/ffmpeg/infrastructure/audio/ffmpeg.test.ts`. A module with too many
+  tests for one file gets a folder of that name instead, one file per
+  concern: `InteractionHandler.ts` is tested in
+  `test/integration/infrastructure/discord/interactions/InteractionHandler/`.
 - Fakes implement the ports (`FakeResolver`, `FakeVoiceConnector`,
   `FakeAudioSession`, `RecordingLogger`, `RecordingObserver`). Set
   `manual = true` to settle calls yourself and reproduce interleavings.
   `flush()` lets pending continuations run, and `flushTimers()` the
   zero-delay timers scheduled so far.
+- `commandWorld()` (`fixtures/commands.ts`) and `handlerWorld()`
+  (`fixtures/handlerWorld.ts`) wire a real `PlaybackService` and player card
+  to those fakes. The first adds the command handlers, the second the whole
+  `InteractionHandler`.
 - `test/fixtures/ffmpeg/*.sh` are executable POSIX shell stand-ins for FFmpeg,
   passed as `ffmpegPath`, so process handling is tested without FFmpeg
   installed. They are shell scripts because they start in about a millisecond,
@@ -119,8 +126,9 @@ in the `Dockerfile` together.
    the command and the button share one path and the same note on the card.
 5. **Test and document it.** `CommandRegistry.test.ts` pins the definitions,
    `createCommandHandlers.test.ts` the handler against a real
-   `PlaybackService` with fake ports, and `InteractionHandler.test.ts` how
-   it is acknowledged. Add a row to the README's command table.
+   `PlaybackService` with fake ports, and the `InteractionHandler`
+   integration tests, one file per kind of interaction, how it is
+   acknowledged. Add a row to the README's command table.
 
 A command in a message's Apps menu is a `MessageCommandName` with an entry
 in `MESSAGE_COMMAND_DEFINITIONS`, handled in `createMessageCommandHandlers`.
