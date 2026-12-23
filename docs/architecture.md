@@ -232,7 +232,9 @@ These are synchronous state changes, so they never wait behind a slow `play`.
 which also cancels in-flight resolution and connection attempts. Button custom
 IDs are `player:<action>:<guildId>`, and the handler acts only when the guild
 matches the interaction's. The `pause_`, `unpause_`, `skip_` and `stop_<guildId>`
-IDs of replies sent before the player card still work.
+IDs of replies sent before the player card still work. Each kind of custom ID
+is written and read in one module under `discord/customIds/`, so a panel and
+the handler cannot disagree on its format.
 
 `queue` shows 10 songs per page. When there are more, its reply has
 Previous page and Next page buttons, `queue:<page>:<guildId>`, which anyone

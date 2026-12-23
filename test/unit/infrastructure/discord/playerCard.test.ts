@@ -3,12 +3,7 @@ import type { APIButtonComponent } from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
 import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
-import {
-  endedCard,
-  nextLoopMode,
-  parsePlayerAction,
-  playerCard,
-} from '../../../../src/infrastructure/discord/playerCard.ts';
+import { endedCard, playerCard } from '../../../../src/infrastructure/discord/playerCard.ts';
 import type {
   CardPayload,
   PlayerCardView,
@@ -427,49 +422,6 @@ describe(endedCard, () => {
         style: ButtonStyle.Secondary,
         type: ComponentType.Button,
       },
-    ]);
-  });
-});
-
-describe(parsePlayerAction, () => {
-  it.each(['shuffle', 'previous', 'similar', 'autoplay', 'replay', 'radio'] as const)(
-    'reads the %s action of a player button',
-    (action) => {
-      expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });
-    },
-  );
-
-  it.each([
-    ['pause', 'pause'],
-    ['skip', 'skip'],
-    ['stop', 'stop'],
-    ['unpause', 'resume'],
-  ] as const)('reads the %s button of replies sent before the card', (control, action) => {
-    expect(parsePlayerAction(`${control}_${GUILD}`)).toEqual({ action, guildId: GUILD });
-  });
-
-  it.each([
-    `player:dance:${GUILD}`,
-    `volume_${GUILD}`,
-    `resume_${GUILD}`,
-    'stop',
-    'pause_',
-    `pause_${GUILD}_extra`,
-    'pause_not-a-guild',
-    `_${GUILD}`,
-    'player:pause:42',
-    `player:pause:${GUILD}:x`,
-  ])('rejects %s', (customId) => {
-    expect(parsePlayerAction(customId)).toBeUndefined();
-  });
-});
-
-describe(nextLoopMode, () => {
-  it('cycles from off to the queue, the song and back', () => {
-    expect([nextLoopMode('off'), nextLoopMode('queue'), nextLoopMode('track')]).toEqual([
-      'queue',
-      'track',
-      'off',
     ]);
   });
 });

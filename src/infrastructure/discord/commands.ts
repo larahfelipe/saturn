@@ -29,11 +29,11 @@ import {
   SWAP_PROMPT,
 } from './copy/messages.ts';
 import { movedMessage, removedMessage, skippedToMessage } from './copy/trackMessages.ts';
+import type { SessionAction } from './customIds/playerCustomId.ts';
 import { truncate } from './format/text.ts';
 import { formatDuration, parsePosition } from './format/time.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
-import type { SessionAction } from './playerCard.ts';
 import type { CardClaim, EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {

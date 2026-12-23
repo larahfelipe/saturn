@@ -1,18 +1,7 @@
 import { ButtonStyle, ComponentType } from 'discord.js';
 import type { APIActionRowComponent, APIButtonComponent } from 'discord.js';
 
-export interface QueuePageTarget {
-  readonly guildId: string;
-  readonly page: number;
-}
-
-const CUSTOM_ID_PATTERN = /^queue:(\d{1,5}):(\d{17,20})$/u;
-
-export function parseQueuePage(customId: string): QueuePageTarget | undefined {
-  const [, page, guildId] = CUSTOM_ID_PATTERN.exec(customId) ?? [];
-  if (page === undefined || guildId === undefined) return undefined;
-  return { guildId, page: Number(page) };
-}
+import { queuePageCustomId } from './customIds/queuePageCustomId.ts';
 
 export function queuePageRows(
   guildId: string,
@@ -39,7 +28,7 @@ function pageButton(
   disabled: boolean,
 ): APIButtonComponent {
   return {
-    custom_id: `queue:${page}:${guildId}`,
+    custom_id: queuePageCustomId(guildId, page),
     ...(disabled && { disabled }),
     emoji: { name: emoji },
     label,

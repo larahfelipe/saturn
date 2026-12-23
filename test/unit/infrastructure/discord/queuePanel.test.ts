@@ -1,10 +1,7 @@
 import { ButtonStyle, ComponentType } from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
-import {
-  parseQueuePage,
-  queuePageRows,
-} from '../../../../src/infrastructure/discord/queuePanel.ts';
+import { queuePageRows } from '../../../../src/infrastructure/discord/queuePanel.ts';
 
 const GUILD = '123456789012345678';
 
@@ -42,29 +39,5 @@ describe(queuePageRows, () => {
 
   it('leaves the buttons out for a single page', () => {
     expect(queuePageRows(GUILD, 1, 1)).toEqual([]);
-  });
-});
-
-describe(parseQueuePage, () => {
-  it('reads the page and guild of a button it built', () => {
-    const [previous, next] = buttonsOf(2);
-    const ids = [previous, next].map((button) =>
-      button !== undefined && 'custom_id' in button ? button.custom_id : '',
-    );
-
-    expect(ids.map((id) => parseQueuePage(id))).toEqual([
-      { guildId: GUILD, page: 1 },
-      { guildId: GUILD, page: 3 },
-    ]);
-  });
-
-  it.each([
-    'queue:2:42',
-    `queue::${GUILD}`,
-    `queue:123456:${GUILD}`,
-    `queue:2:${GUILD}:extra`,
-    `player:queue:${GUILD}`,
-  ])('ignores %s', (customId) => {
-    expect(parseQueuePage(customId)).toBeUndefined();
   });
 });

@@ -21,6 +21,8 @@ import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import { LOOP_LABELS, LOOP_NAMES } from './copy/loopText.ts';
 import { TRACK_FAILURE_REASONS } from './copy/trackFailureReasons.ts';
+import { playerCustomId } from './customIds/playerCustomId.ts';
+import type { PlayerAction } from './customIds/playerCustomId.ts';
 import { excerpt, markdownLink, trackLink } from './format/markdown.ts';
 import { plural, truncate } from './format/text.ts';
 import { formatDuration, formatProgress, formatSpan } from './format/time.ts';
@@ -59,20 +61,6 @@ export interface EndedCardView {
   readonly recap: SessionRecap | undefined;
 }
 
-export type PlayerAction =
-  | 'autoplay'
-  | 'loop'
-  | 'pause'
-  | 'previous'
-  | 'queue'
-  | 'radio'
-  | 'replay'
-  | 'resume'
-  | 'shuffle'
-  | 'similar'
-  | 'skip'
-  | 'stop';
-
 export interface PlayerCardView {
   readonly current: NowPlaying;
   readonly guildId: string;
@@ -83,8 +71,6 @@ export interface PlayerCardView {
   readonly upcoming: readonly Track[];
 }
 
-export type SessionAction = Extract<PlayerAction, 'radio' | 'replay'>;
-
 export interface SessionRecap {
   readonly durationMs: number;
   readonly requesters: number;
@@ -92,34 +78,6 @@ export interface SessionRecap {
 }
 
 const AUTOPLAY_SUMMARY = '📻 Autoplay on';
-const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
-  'autoplay',
-  'loop',
-  'pause',
-  'previous',
-  'queue',
-  'radio',
-  'replay',
-  'resume',
-  'shuffle',
-  'similar',
-  'skip',
-  'stop',
-]);
-const CUSTOM_ID_PATTERN = /^player:([a-z]+):(\d{17,20})$/;
-/** Buttons on replies sent before the player card existed, which members may still press. */
-const LEGACY_ID_PATTERN = /^([a-z]+)_(\d{17,20})$/;
-const LEGACY_ACTIONS: ReadonlyMap<string, PlayerAction> = new Map([
-  ['pause', 'pause'],
-  ['skip', 'skip'],
-  ['stop', 'stop'],
-  ['unpause', 'resume'],
-]);
-const NEXT_LOOP_MODE: Readonly<Record<LoopMode, LoopMode>> = {
-  off: 'queue',
-  queue: 'track',
-  track: 'off',
-};
 const MAX_CHAPTER_TITLE = 100;
 const MAX_QUOTED_TITLE = 60;
 const MAX_THUMBNAIL_DESCRIPTION = 1024;
@@ -140,23 +98,6 @@ export function endedCard(view: EndedCardView): CardPayload {
         ]
       : []),
   ]);
-}
-
-export function nextLoopMode(mode: LoopMode): LoopMode {
-  return NEXT_LOOP_MODE[mode];
-}
-
-export function parsePlayerAction(
-  customId: string,
-): { readonly action: PlayerAction; readonly guildId: string } | undefined {
-  const [, legacyName = '', legacyGuildId] = LEGACY_ID_PATTERN.exec(customId) ?? [];
-  const legacyAction = LEGACY_ACTIONS.get(legacyName);
-  if (legacyAction !== undefined && legacyGuildId !== undefined) {
-    return { action: legacyAction, guildId: legacyGuildId };
-  }
-  const [, action, guildId] = CUSTOM_ID_PATTERN.exec(customId) ?? [];
-  if (action === undefined || guildId === undefined || !isPlayerAction(action)) return undefined;
-  return { action, guildId };
 }
 
 export function playerCard(view: PlayerCardView): CardPayload {
@@ -217,10 +158,6 @@ export function playerCard(view: PlayerCardView): CardPayload {
       button(guildId, 'similar', '✨', 'Similar', ButtonStyle.Secondary),
     ]),
   ]);
-}
-
-export function playerCustomId(action: PlayerAction, guildId: string): string {
-  return `player:${action}:${guildId}`;
 }
 
 function button(
@@ -284,10 +221,6 @@ function endReason({ channelId, note, reason }: EndedCardView): string {
       return note?.kind === 'stop' ? `Stopped by <@${note.userId}>.` : 'Playback was stopped.';
     }
   }
-}
-
-function isPlayerAction(value: string): value is PlayerAction {
-  return PLAYER_ACTIONS.has(value);
 }
 
 function noteText(note: CardNote): string {

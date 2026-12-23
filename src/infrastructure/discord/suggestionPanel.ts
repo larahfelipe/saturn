@@ -5,11 +5,7 @@ import type {
   APIStringSelectComponent,
 } from 'discord.js';
 
-const CUSTOM_ID_PATTERN = /^similar:(\d{17,20})$/u;
-
-export function parseSuggestionGuild(customId: string): string | undefined {
-  return CUSTOM_ID_PATTERN.exec(customId)?.[1];
-}
+import { suggestionCustomId } from './customIds/suggestionCustomId.ts';
 
 /** A picker that queues one of `options`; no row without options, as Discord requires one. */
 export function suggestionRows(
@@ -21,7 +17,7 @@ export function suggestionRows(
     {
       components: [
         {
-          custom_id: `similar:${guildId}`,
+          custom_id: suggestionCustomId(guildId),
           options: [...options],
           placeholder: 'Add one of these songs to the queue',
           type: ComponentType.StringSelect,

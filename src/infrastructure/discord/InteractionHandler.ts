@@ -19,6 +19,7 @@ import type {
 } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService, Suggestions } from '../../application/music/PlaybackService.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
+import { nextLoopMode } from '../../domain/music/LoopMode.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import {
   controlMessage,
@@ -50,16 +51,18 @@ import {
   UNKNOWN_COMMAND_MESSAGE,
 } from './copy/messages.ts';
 import { pickedMessage, suggestionsMessage, swappedMessage } from './copy/trackMessages.ts';
-import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
-import type { PlayerAction, SessionAction } from './playerCard.ts';
+import { parsePlayerAction } from './customIds/playerCustomId.ts';
+import type { PlayerAction, SessionAction } from './customIds/playerCustomId.ts';
+import { parseQueuePage } from './customIds/queuePageCustomId.ts';
+import type { QueuePageTarget } from './customIds/queuePageCustomId.ts';
+import { parseRequestAction } from './customIds/requestCustomId.ts';
+import type { RequestTarget } from './customIds/requestCustomId.ts';
+import { parseSuggestionGuild } from './customIds/suggestionCustomId.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
-import { parseQueuePage } from './queuePanel.ts';
-import type { QueuePageTarget } from './queuePanel.ts';
 import { nowPlayingEmbed, queuedEmbed, withdrawnEmbed } from './replies.ts';
 import type { BotProfile } from './replies.ts';
-import { alternativeOption, parseRequestAction, requestRows, trackOption } from './requestPanel.ts';
-import type { RequestTarget } from './requestPanel.ts';
-import { parseSuggestionGuild, suggestionRows } from './suggestionPanel.ts';
+import { alternativeOption, requestRows, trackOption } from './requestPanel.ts';
+import { suggestionRows } from './suggestionPanel.ts';
 
 export interface CommandMetrics {
   recordCommand(name: string): void;

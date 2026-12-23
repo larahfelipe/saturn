@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   alternativeOption,
-  parseRequestAction,
   requestRows,
   trackOption,
 } from '../../../../src/infrastructure/discord/requestPanel.ts';
@@ -116,26 +115,5 @@ describe(trackOption, () => {
       label: 'Neon Harbor',
       value: track.url,
     });
-  });
-});
-
-describe(parseRequestAction, () => {
-  it.each(['swap', 'undo'] as const)('reads the %s action', (action) => {
-    expect(parseRequestAction(`request:${action}:${GUILD}:${REQUEST}`)).toEqual({
-      action,
-      guildId: GUILD,
-      requestId: REQUEST,
-    });
-  });
-
-  it.each([
-    `request:skip:${GUILD}:${REQUEST}`,
-    `request:undo:42:${REQUEST}`,
-    `request:undo:${GUILD}:not-a-request`,
-    `request:undo:${GUILD}:${REQUEST}:x`,
-    `request:undo:${GUILD}:${REQUEST.toUpperCase()}`,
-    `player:pause:${GUILD}`,
-  ])('rejects %s', (customId) => {
-    expect(parseRequestAction(customId)).toBeUndefined();
   });
 });
