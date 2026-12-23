@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
 import {
-  errorEmbed,
   formatDuration,
   formatPosition,
   formatProgress,
@@ -40,12 +39,12 @@ describe('embeds', () => {
     });
   });
 
-  it('builds the error embed', () => {
-    expect(errorEmbed({ avatarUrl: undefined, username: 'Saturn' }, 'Nope', NOW)).toEqual({
-      author: { name: '❌ Oops, a wild error appeared! 😱' },
-      color: 0xfb_36_40,
-      description: 'Nope',
-      footer: { text: 'Please try again later' },
+  it('leaves the avatar out of the standard embed when the bot has none', () => {
+    expect(standardEmbed({ avatarUrl: undefined, username: 'Saturn' }, 'Hello', NOW)).toEqual({
+      author: { name: 'Saturn' },
+      color: 0x6e_76_e5,
+      description: 'Hello',
+      footer: { text: 'From space' },
       timestamp: '2026-11-14T12:00:00.000Z',
     });
   });

@@ -42,8 +42,8 @@ import type { PlaybackService, Suggestions } from '../../application/music/Playb
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
-import { controlMessage, queueReply, runControl, withdrawRequest } from './commands.ts';
-import type { AutocompleteChoice, Control, Reply } from './commands.ts';
+import { controlMessage, privately, queueReply, runControl, withdrawRequest } from './commands.ts';
+import type { AutocompleteChoice, CommandContext, Control, Reply } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -52,7 +52,6 @@ import type { QueuePageTarget } from './queuePanel.ts';
 import {
   CONTROL_FAILED_MESSAGE,
   EMPTY_QUEUE_MESSAGE,
-  errorEmbed,
   formatDuration,
   IDLE_MESSAGE,
   NOT_IN_VOICE_CHANNEL_MESSAGE,
@@ -146,7 +145,7 @@ export class InteractionHandler {
     else if (error instanceof UserInputError) logger.info({ err: error }, 'command rejected');
     else if (error instanceof ExternalServiceError) logger.warn({ err: error }, 'command failed');
     else logger.info({ err: error }, 'command cancelled');
-    return { embeds: [errorEmbed(this.#bot(), message ?? UNEXPECTED_ERROR_MESSAGE)] };
+    return privately(message ?? UNEXPECTED_ERROR_MESSAGE);
   }
 
   /**
@@ -302,15 +301,21 @@ export class InteractionHandler {
     }
 
     this.#metrics.recordCommand(command.definition.name);
-    const execute = (): Promise<Reply> | Reply =>
-      command.execute({
-        channelId: interaction.channelId,
-        guildId: interaction.guildId,
-        integerOption: (name) => interaction.options.getInteger(name) ?? undefined,
-        option: (name) => interaction.options.getString(name) ?? undefined,
-        userId: interaction.user.id,
-        voiceChannelId: interaction.member.voice.channelId ?? undefined,
-      });
+    const context: CommandContext = {
+      channelId: interaction.channelId,
+      guildId: interaction.guildId,
+      integerOption: (name) => interaction.options.getInteger(name) ?? undefined,
+      option: (name) => interaction.options.getString(name) ?? undefined,
+      userId: interaction.user.id,
+      voiceChannelId: interaction.member.voice.channelId ?? undefined,
+    };
+    const refusal = command.refuse?.(context);
+    if (refusal !== undefined) {
+      logger.info({ reason: refusal.content }, 'command refused');
+      await this.#respond(interaction, refusal, logger);
+      return;
+    }
+    const execute = (): Promise<Reply> | Reply => command.execute(context);
     let reply: Reply;
     try {
       reply = await (command.defer === true
@@ -646,10 +651,6 @@ function pickedText(result: PlayResult): string {
 function pickedValue(interaction: StringSelectMenuInteraction): string | undefined {
   const [picked] = interaction.values;
   return interaction.component.options.find(({ value }) => value === picked)?.value;
-}
-
-function privately(content: string): Reply {
-  return { content, ephemeral: true };
 }
 
 function suggestionsReply(guildId: string, found: Suggestions | undefined): Reply {

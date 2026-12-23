@@ -77,6 +77,7 @@
 Commands are registered as native Discord slash commands and work in servers only.
 While the bot is in a voice channel, only members in that channel can add songs, control playback or change the queue.
 Anyone can view the queue and the current song.
+Errors, and replies that change nothing, are shown only to the member who used the command.
 
 | Command      | Arguments                    | Description                                                  |
 | :----------- | :--------------------------- | :----------------------------------------------------------- |

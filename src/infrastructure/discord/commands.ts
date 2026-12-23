@@ -14,10 +14,10 @@ import {
   AUTOPLAY_MESSAGES,
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
-  errorEmbed,
   formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
+  NOT_IN_VOICE_CHANNEL_MESSAGE,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   parsePosition,
@@ -70,6 +70,8 @@ export interface CommandHandler {
   ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
   readonly defer?: boolean;
   execute(context: CommandContext): Promise<Reply> | Reply;
+  /** Refuses the command before it is deferred, so the reply can be private. Must not do I/O. */
+  refuse?(context: CommandContext): Reply | undefined;
 }
 
 /** A playback change a member can make with a command or a player card button. */
@@ -156,15 +158,10 @@ export function createCommandHandlers(
   const { bot, cards, completions, definitions, heartbeatLatency, playback } = dependencies;
 
   const control = (value: Control, unchanged = IDLE_MESSAGE): CommandHandler => ({
-    execute: ({ guildId, userId, voiceChannelId }) => ({
-      content: runControl(dependencies, value, { guildId, userId, voiceChannelId })
-        ? controlMessage(value)
-        : unchanged,
-    }),
-  });
-
-  const missingOption = (name: string): Reply => ({
-    embeds: [errorEmbed(bot(), `Missing ${name} option`)],
+    execute: ({ guildId, userId, voiceChannelId }) =>
+      runControl(dependencies, value, { guildId, userId, voiceChannelId })
+        ? { content: controlMessage(value) }
+        : privately(unchanged),
   });
 
   const queueChanged = (description: string): Reply => ({
@@ -186,11 +183,7 @@ export function createCommandHandlers(
       const query = option('query');
       if (query === undefined) return missingOption('song query');
       if (query.length > MAX_QUERY_LENGTH) {
-        return {
-          embeds: [
-            errorEmbed(bot(), `The song query can have at most ${MAX_QUERY_LENGTH} characters`),
-          ],
-        };
+        return privately(`The song query can have at most ${MAX_QUERY_LENGTH} characters`);
       }
 
       const result = await playback.play({
@@ -232,6 +225,8 @@ export function createCommandHandlers(
         ...(options.length > 0 && { followUp }),
       };
     },
+    refuse: ({ voiceChannelId }) =>
+      voiceChannelId === undefined ? privately(NOT_IN_VOICE_CHANNEL_MESSAGE) : undefined,
   });
 
   return {
@@ -243,10 +238,10 @@ export function createCommandHandlers(
       },
     },
     clear: {
-      execute: ({ guildId, voiceChannelId }) => ({
-        content:
-          playback.clear(guildId, voiceChannelId) > 0 ? QUEUE_CLEARED_MESSAGE : EMPTY_QUEUE_MESSAGE,
-      }),
+      execute: ({ guildId, voiceChannelId }) =>
+        playback.clear(guildId, voiceChannelId) > 0
+          ? { content: QUEUE_CLEARED_MESSAGE }
+          : privately(EMPTY_QUEUE_MESSAGE),
     },
     health: {
       execute: () => ({
@@ -280,7 +275,7 @@ export function createCommandHandlers(
     nowplaying: {
       execute: ({ guildId }) => {
         const current = playback.nowPlaying(guildId);
-        if (current === undefined) return { content: IDLE_MESSAGE };
+        if (current === undefined) return privately(IDLE_MESSAGE);
         const embeds = [nowPlayingProgressEmbed(current)];
         const card = cards.claim(guildId, { progress: true, replace: true });
         return card === undefined ? { embeds } : { card, embeds };
@@ -293,7 +288,9 @@ export function createCommandHandlers(
     previous: control({ kind: 'previous' }),
     queue: {
       execute: ({ guildId, integerOption }) =>
-        queueReply(bot(), playback, guildId, integerOption('page')),
+        playback.nowPlaying(guildId) === undefined
+          ? privately(EMPTY_QUEUE_MESSAGE)
+          : queueReply(bot(), playback, guildId, integerOption('page')),
     },
     remove: {
       execute: ({ guildId, integerOption, voiceChannelId }) => {
@@ -311,7 +308,7 @@ export function createCommandHandlers(
         if (text === undefined) return missingOption('position');
         const chapters = playback.nowPlaying(context.guildId)?.track.chapters ?? [];
         const positionMs = parsePosition(text) ?? chaptersMatching(chapters, text)[0]?.startMs;
-        if (positionMs === undefined) return { embeds: [errorEmbed(bot(), POSITION_HINT)] };
+        if (positionMs === undefined) return privately(POSITION_HINT);
         return control({ kind: 'seek', positionMs }).execute(context);
       },
     },
@@ -328,6 +325,10 @@ export function createCommandHandlers(
     stop: control({ kind: 'stop' }),
     unpause: control({ kind: 'resume' }),
   };
+}
+
+export function privately(content: string): Reply {
+  return { content, ephemeral: true };
 }
 
 /**
@@ -443,4 +444,8 @@ function chaptersMatching(chapters: readonly TrackChapter[], text: string): Trac
     ({ startMs, title }) =>
       title.toLowerCase().includes(needle) || formatDuration(startMs).startsWith(needle),
   );
+}
+
+function missingOption(name: string): Reply {
+  return privately(`Missing ${name} option`);
 }

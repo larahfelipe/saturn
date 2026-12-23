@@ -308,11 +308,20 @@ describe('command handlers', () => {
     it('rejects a missing URL without touching playback', async () => {
       const reply = await handlers.play.execute({ ...context(), option: () => undefined });
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing song query option' }),
-      ]);
+      expect(reply).toEqual({ content: 'Missing song query option', ephemeral: true });
       expect(registry.size).toBe(0);
     });
+
+    it.each(['play', 'playnext'] as const)(
+      'refuses /%s privately, before it is deferred, outside a voice channel',
+      (name) => {
+        expect(handlers[name].refuse?.(context({ voiceChannelId: undefined }))).toEqual({
+          content: 'Join a voice channel first, then try again',
+          ephemeral: true,
+        });
+        expect(handlers[name].refuse?.(context())).toBeUndefined();
+      },
+    );
 
     it('propagates playback errors to the interaction handler', async () => {
       await expect(handlers.play.execute(context({ voiceChannelId: undefined }))).rejects.toThrow(
@@ -327,11 +336,10 @@ describe('command handlers', () => {
 
         const reply = await handlers[name].execute(context({ query: `${longest}b` }));
 
-        expect(reply.embeds).toEqual([
-          expect.objectContaining({
-            description: `The song query can have at most ${MAX_QUERY_LENGTH} characters`,
-          }),
-        ]);
+        expect(reply).toEqual({
+          content: `The song query can have at most ${MAX_QUERY_LENGTH} characters`,
+          ephemeral: true,
+        });
         expect(registry.size).toBe(0);
       },
     );
@@ -402,9 +410,7 @@ describe('command handlers', () => {
     it('rejects a missing URL without touching playback', async () => {
       const reply = await handlers.playnext.execute({ ...context(), option: () => undefined });
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing song query option' }),
-      ]);
+      expect(reply).toEqual({ content: 'Missing song query option', ephemeral: true });
       expect(registry.size).toBe(0);
     });
   });
@@ -413,6 +419,7 @@ describe('command handlers', () => {
     it('reports an idle player', async () => {
       expect(await handlers.nowplaying.execute(context())).toEqual({
         content: 'There is no song playing right now',
+        ephemeral: true,
       });
     });
 
@@ -453,7 +460,10 @@ describe('command handlers', () => {
 
   describe('queue', () => {
     it('reports an empty queue while idle', async () => {
-      expect(await handlers.queue.execute(context())).toEqual({ content: 'The queue is empty' });
+      expect(await handlers.queue.execute(context())).toEqual({
+        content: 'The queue is empty',
+        ephemeral: true,
+      });
     });
 
     it('shows the requested page to anyone', async () => {
@@ -563,9 +573,7 @@ describe('command handlers', () => {
     it('rejects an unknown loop mode', async () => {
       const reply = await handlers.loop.execute(context({ option: () => 'forever' }));
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing loop mode option' }),
-      ]);
+      expect(reply).toEqual({ content: 'Missing loop mode option', ephemeral: true });
       expect(playback.nowPlaying(GUILD_ID)?.loop).toBe('off');
     });
 
@@ -590,9 +598,7 @@ describe('command handlers', () => {
     it('rejects an unknown autoplay mode', async () => {
       const reply = await handlers.autoplay.execute(context({ option: () => 'maybe' }));
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({ description: 'Missing autoplay mode option' }),
-      ]);
+      expect(reply).toEqual({ content: 'Missing autoplay mode option', ephemeral: true });
       expect(playback.nowPlaying(GUILD_ID)?.autoplay).toBe(false);
     });
 
@@ -600,8 +606,9 @@ describe('command handlers', () => {
       expect(await handlers.clear.execute(context())).toEqual({ content: 'Queue cleared 🧹' });
       expect(upcomingIds()).toEqual([]);
 
-      expect(await handlers.clear.execute(context())).toEqual({ content: 'The queue is empty' });
-      expect(await handlers.shuffle.execute(context())).toEqual({ content: 'The queue is empty' });
+      const empty = { content: 'The queue is empty', ephemeral: true };
+      expect(await handlers.clear.execute(context())).toEqual(empty);
+      expect(await handlers.shuffle.execute(context())).toEqual(empty);
     });
 
     it.each(['remove', 'move', 'skipto'] as const)(
@@ -609,9 +616,7 @@ describe('command handlers', () => {
       async (name) => {
         const reply = await handlers[name].execute(context());
 
-        expect(reply.embeds).toEqual([
-          expect.objectContaining({ description: 'Missing position option' }),
-        ]);
+        expect(reply).toEqual({ content: 'Missing position option', ephemeral: true });
         expect(upcomingIds()).toHaveLength(3);
       },
     );
@@ -637,9 +642,10 @@ describe('command handlers', () => {
   });
 
   describe.each(['pause', 'unpause', 'previous', 'skip', 'stop'] as const)('%s', (name) => {
-    it('reports an idle player', async () => {
+    it('reports an idle player privately', async () => {
       expect(await handlers[name].execute(context())).toEqual({
         content: 'There is no song playing right now',
+        ephemeral: true,
       });
     });
 
@@ -688,9 +694,10 @@ describe('command handlers', () => {
 
       const reply = await seekTo('chorus');
 
-      expect(reply.embeds?.[0]?.description).toBe(
-        'Use a time like 1:23 or 83, or pick one of the chapters',
-      );
+      expect(reply).toEqual({
+        content: 'Use a time like 1:23 or 83, or pick one of the chapters',
+        ephemeral: true,
+      });
       expect(startsOf()).toEqual([0]);
     });
 
@@ -701,7 +708,10 @@ describe('command handlers', () => {
     });
 
     it('reports an idle player', async () => {
-      expect(await seekTo('1:00')).toEqual({ content: 'There is no song playing right now' });
+      expect(await seekTo('1:00')).toEqual({
+        content: 'There is no song playing right now',
+        ephemeral: true,
+      });
     });
 
     it("refuses members outside the bot's voice channel", async () => {
@@ -726,12 +736,14 @@ describe('command handlers', () => {
   it('reports an idle player for autoplay', async () => {
     expect(await handlers.autoplay.execute(context({ option: () => 'on' }))).toEqual({
       content: 'There is no song playing right now',
+      ephemeral: true,
     });
   });
 
   it('reports an idle player for a loop', async () => {
     expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
       content: 'There is no song playing right now',
+      ephemeral: true,
     });
   });
 

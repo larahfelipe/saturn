@@ -385,28 +385,82 @@ describe(InteractionHandler, () => {
       expect(recorded).toEqual(['ping']);
     });
 
+    it.each(['play', 'playnext'] as const)(
+      'refuses /%s privately, without deferring, outside a voice channel',
+      async (name) => {
+        const interaction = new FakeCommandInteraction(name, {
+          options: { query: trackUrl('aaaaaaaaaaa') },
+          voiceChannelId: null,
+        });
+
+        await handler.handle(interaction.asInteraction());
+
+        expect(resolver.calls).toHaveLength(0);
+        expect(interaction.responses).toEqual([
+          {
+            method: 'reply',
+            options: { content: 'Join a voice channel first, then try again', flags: EPHEMERAL },
+          },
+        ]);
+        expect(logger.contextOf('info', 'command refused')).toMatchObject({
+          command: name,
+          guildId: GUILD_ID,
+          reason: 'Join a voice channel first, then try again',
+        });
+        expect(recorded).toEqual([name]);
+      },
+    );
+
     it('passes the requester and voice channel to the command', async () => {
+      const seen: (string | undefined)[] = [];
+      handlers.ping = {
+        execute: ({ userId, voiceChannelId }) => {
+          seen.push(userId, voiceChannelId);
+          return { content: 'Pong! 🏓' };
+        },
+      };
+      handler = new InteractionHandler({
+        bot: () => BOT,
+        cards,
+        commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
+        logger,
+        metrics: { recordCommand: () => undefined },
+        playback: new PlaybackService(registry, resolver),
+      });
+
+      await handler.handle(new FakeCommandInteraction('ping').asInteraction());
+
+      expect(seen).toEqual([USER_ID, VOICE_CHANNEL_ID]);
+    });
+
+    it('presents a voice channel lost after deferring as the edited reply', async () => {
       const interaction = new FakeCommandInteraction('play', {
         options: { query: trackUrl('aaaaaaaaaaa') },
-        voiceChannelId: null,
+      });
+      handlers.play = {
+        defer: true,
+        execute: () => {
+          throw new NotInVoiceChannelError();
+        },
+      };
+      handler = new InteractionHandler({
+        bot: () => BOT,
+        cards,
+        commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
+        logger,
+        metrics: { recordCommand: () => undefined },
+        playback: new PlaybackService(registry, resolver),
       });
 
       await handler.handle(interaction.asInteraction());
 
-      expect(resolver.calls).toHaveLength(0);
-      expect(interaction.responses.at(-1)).toEqual({
-        method: 'editReply',
-        options: {
-          embeds: [
-            expect.objectContaining({
-              description: 'Join a voice channel first, then try again',
-            }),
-          ],
-        },
-      });
-      const rejected = logger.contextOf('info', 'command rejected');
-      expect(rejected).toMatchObject({ command: 'play', guildId: GUILD_ID });
-      expect(rejected?.err).toBeInstanceOf(NotInVoiceChannelError);
+      expect(interaction.responses).toEqual([
+        { method: 'deferReply' },
+        { method: 'editReply', options: { content: 'Join a voice channel first, then try again' } },
+      ]);
+      expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
+        NotInVoiceChannelError,
+      );
     });
 
     it('presents a failure after deferring as the edited reply', async () => {
@@ -420,12 +474,7 @@ describe(InteractionHandler, () => {
         {
           method: 'editReply',
           options: {
-            embeds: [
-              expect.objectContaining({
-                description:
-                  'Something went wrong while searching for your song. Please try again later',
-              }),
-            ],
+            content: 'Something went wrong while searching for your song. Please try again later',
           },
         },
       ]);
@@ -442,13 +491,7 @@ describe(InteractionHandler, () => {
 
       expect(interaction.responses.at(-1)).toEqual({
         method: 'editReply',
-        options: {
-          embeds: [
-            expect.objectContaining({
-              description: 'I cannot play that video: it is age-restricted',
-            }),
-          ],
-        },
+        options: { content: 'I cannot play that video: it is age-restricted' },
       });
       expect(logger.at('warn')).toEqual([]);
       expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
@@ -478,13 +521,7 @@ describe(InteractionHandler, () => {
       expect(interaction.responses).toEqual([
         {
           method: 'reply',
-          options: {
-            embeds: [
-              expect.objectContaining({
-                description: 'Something went wrong. Please try again later',
-              }),
-            ],
-          },
+          options: { content: 'Something went wrong. Please try again later', flags: EPHEMERAL },
         },
       ]);
       expect(logger.at('error')).toHaveLength(1);
@@ -505,11 +542,8 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            embeds: [
-              expect.objectContaining({
-                description: 'There is no song at that position. The queue has 1 song',
-              }),
-            ],
+            content: 'There is no song at that position. The queue has 1 song',
+            flags: EPHEMERAL,
           },
         },
       ]);
@@ -536,7 +570,10 @@ describe(InteractionHandler, () => {
       await handler.handle(interaction.asInteraction());
 
       expect(interaction.responses).toEqual([
-        { method: 'reply', options: { content: 'There is no song playing right now' } },
+        {
+          method: 'reply',
+          options: { content: 'There is no song playing right now', flags: EPHEMERAL },
+        },
       ]);
     });
 
@@ -1203,14 +1240,7 @@ describe(InteractionHandler, () => {
         { method: 'deferUpdate' },
         {
           method: 'followUp',
-          options: {
-            embeds: [
-              expect.objectContaining({
-                description: 'I cannot play that video: it is private',
-              }),
-            ],
-            flags: EPHEMERAL,
-          },
+          options: { content: 'I cannot play that video: it is private', flags: EPHEMERAL },
         },
       ]);
       expect(optionsOf(outsider.responses[1])).toContain(
@@ -1489,14 +1519,7 @@ describe(InteractionHandler, () => {
         { method: 'deferUpdate' },
         {
           method: 'followUp',
-          options: {
-            embeds: [
-              expect.objectContaining({
-                description: 'I cannot play that video: it is private',
-              }),
-            ],
-            flags: EPHEMERAL,
-          },
+          options: { content: 'I cannot play that video: it is private', flags: EPHEMERAL },
         },
       ]);
       expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);

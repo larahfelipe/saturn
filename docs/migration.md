@@ -115,11 +115,16 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
 - The Opus bitrate is the channel bitrate clamped to 8–128 kbit/s. Go fell back to
   64 kbit/s on channels above 128 kbit/s when the source was below 128 kbit/s.
 - `play` defers before validating the URL, so an invalid URL edits the deferred
-  reply instead of replying directly.
+  reply instead of replying directly. A member in no voice channel is refused
+  before the deferral, so only they see the reply.
 - A member in no voice channel gets
   `Join a voice channel first, then try again`, and a voice connection that
   fails `I could not join your voice channel. Please try again later`. Go
   answered both with `Something went wrong while trying to join the party`.
+- Errors are plain text instead of the red error embed. Errors answered before
+  a deferral, idle and empty-queue replies, and controls that change nothing
+  are shown only to the member who used the command. Go sent all of them
+  publicly.
 - Concurrent `play` requests of a guild are enqueued in the order they
   arrived. Go enqueued each one when its lookup finished.
 - A YouTube lookup is abandoned after 20 s with the search failure reply. Go's

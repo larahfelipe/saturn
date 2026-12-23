@@ -62,7 +62,6 @@ export const CONTROL_MESSAGES: Readonly<
 const POSITION_PATTERN = /^\d+(?::[0-5]?\d){0,2}$/u;
 
 const COLORS = {
-  error: 0xfb_36_40,
   playing: 0x1e_d7_60,
   queued: 0xff_b3_19,
   standard: 0x6e_76_e5,
@@ -72,16 +71,6 @@ const PROGRESS_SEGMENTS = 20;
 
 const NOW_PLAYING_ICON =
   'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true';
-
-export function errorEmbed(bot: BotProfile, description: string, now = new Date()): APIEmbed {
-  return {
-    author: { name: '❌ Oops, a wild error appeared! 😱', ...avatar(bot) },
-    color: COLORS.error,
-    description,
-    footer: { text: 'Please try again later' },
-    timestamp: now.toISOString(),
-  };
-}
 
 export function formatDuration(durationMs: number): string {
   const totalSeconds = Math.floor(durationMs / 1000);

@@ -109,6 +109,7 @@ module-level mutable state. The ports are where the tests substitute fakes.
 
 ```text
 Discord ─interaction→ DiscordClient ─→ InteractionHandler
+  refuse privately, without deferring, if the member is in no voice channel
   defer reply (before any I/O, inside Discord's 3 s window)
   ── wait for earlier play interactions of the guild (arrival order) ──
   → play handler → PlaybackService.play(guild, query, user, voice channel)
