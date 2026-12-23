@@ -47,6 +47,7 @@ const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
   queue: '🔁 Looping the queue',
   track: '🔂 Looping this song',
 };
+export const NOT_IN_VOICE_CHANNEL_MESSAGE = 'Join a voice channel first, then try again';
 export const CONTROL_FAILED_MESSAGE = 'Command could not be completed (player might be idle)';
 export const CONTROL_MESSAGES: Readonly<
   Record<'pause' | 'previous' | 'resume' | 'skip' | 'stop', string>

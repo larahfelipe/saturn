@@ -55,6 +55,7 @@ import {
   errorEmbed,
   formatDuration,
   IDLE_MESSAGE,
+  NOT_IN_VOICE_CHANNEL_MESSAGE,
   nowPlayingEmbed,
   queuedEmbed,
   startText,
@@ -84,16 +85,16 @@ type ComponentInteraction = ButtonInteraction | StringSelectMenuInteraction;
 
 type RepliableInteraction = ChatInputCommandInteraction | ComponentInteraction;
 
-const UNEXPECTED_ERROR_MESSAGE = 'Something went wrong. Please, try again later';
+const UNEXPECTED_ERROR_MESSAGE = 'Something went wrong. Please try again later';
 const NO_SUGGESTIONS_MESSAGE = 'YouTube Music has no new songs like this one right now';
 const SUGGESTIONS_FAILED_MESSAGE =
-  'Something went wrong while looking for similar songs. Please, try again later';
+  'Something went wrong while looking for similar songs. Please try again later';
 
 const VOICE_CHANNEL_MESSAGES: Readonly<Record<VoiceChannelProblem, string>> = {
-  afk: 'I cannot play in the AFK channel. Please, join another voice channel',
+  afk: 'I cannot play in the AFK channel. Join another voice channel, then try again',
   full: 'Your voice channel is full',
   'missing-permissions': 'I need permission to connect and speak in your voice channel',
-  stage: 'I cannot play in stage channels. Please, join a voice channel',
+  stage: 'I cannot play in stage channels. Join a voice channel, then try again',
 };
 
 export class InteractionHandler {
@@ -580,10 +581,10 @@ export class InteractionHandler {
 
 export function userErrorMessage(error: unknown): string | undefined {
   if (error instanceof InvalidTrackUrlError) {
-    return 'Invalid YouTube URL. Please provide a valid YouTube link';
+    return 'That is not a YouTube video or playlist link. Check the link, or search by name';
   }
   if (error instanceof TrackNotFoundError) {
-    return 'No YouTube video matches your search. Please, try other words';
+    return 'No YouTube video matches your search. Try other words, or paste a link';
   }
   if (error instanceof NoAudioFormatError) {
     return 'No suitable audio track was found for this video';
@@ -593,11 +594,12 @@ export function userErrorMessage(error: unknown): string | undefined {
     return `I cannot play that video: ${TRACK_FAILURE_REASONS[error.reason]}`;
   }
   if (error instanceof TrackResolutionError) {
-    return 'Something went wrong while searching your song. Please, try again later';
+    return 'Something went wrong while searching for your song. Please try again later';
   }
   if (error instanceof VoiceChannelUnusableError) return VOICE_CHANNEL_MESSAGES[error.problem];
-  if (error instanceof NotInVoiceChannelError || error instanceof VoiceConnectionError) {
-    return 'Something went wrong while trying to join the party. Please, try again later';
+  if (error instanceof NotInVoiceChannelError) return NOT_IN_VOICE_CHANNEL_MESSAGE;
+  if (error instanceof VoiceConnectionError) {
+    return 'I could not join your voice channel. Please try again later';
   }
   if (error instanceof NoPreviousTrackError) return 'There is no previous song to go back to';
   if (error instanceof NotListeningError) {
@@ -605,10 +607,10 @@ export function userErrorMessage(error: unknown): string | undefined {
   }
   if (error instanceof RateLimitedError) {
     const seconds = Math.ceil(error.retryAfterMs / 1000);
-    return `You are adding songs too quickly. Please, try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+    return `You are adding songs too quickly. Please try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
   }
   if (error instanceof QueueFullError) {
-    return `The queue is full (${error.limit} songs). Please, try again later`;
+    return `The queue is full (${error.limit} songs). Remove a song, or wait for one to finish`;
   }
   if (error instanceof QueuePositionError) {
     if (error.size === 0) return EMPTY_QUEUE_MESSAGE;
@@ -618,7 +620,7 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'Playback was stopped before your song could be added';
   }
   if (error instanceof PlayerUnavailableError) {
-    return 'Saturn is shutting down. Please, try again later';
+    return 'Saturn is shutting down. Please try again later';
   }
   if (error instanceof RequestNotFoundError) return 'That song is no longer in the queue';
   if (error instanceof SeekPositionError) {
