@@ -19,15 +19,11 @@ import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { truncate } from './format/text.ts';
-import {
-  formatDuration,
-  formatProgress,
-  formatSpan,
-  markdownLink,
-  TRACK_FAILURE_REASONS,
-  trackLink,
-} from './replies.ts';
+import { excerpt, markdownLink, trackLink } from './format/markdown.ts';
+import { plural, truncate } from './format/text.ts';
+import { formatDuration, formatProgress, formatSpan } from './format/time.ts';
+import { TRACK_FAILURE_REASONS } from './replies.ts';
+import { COLORS } from './views/theme.ts';
 
 /** Who last changed playback, or which song could not be played, shown on the card. */
 export type CardNote =
@@ -95,7 +91,6 @@ export interface SessionRecap {
 }
 
 const AUTOPLAY_SUMMARY = '📻 Autoplay on';
-const ACCENTS = { ended: 0x80_84_8e, paused: 0xff_b3_19, playing: 0x1e_d7_60 } as const;
 const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
   'autoplay',
   'loop',
@@ -141,7 +136,7 @@ const MAX_THUMBNAIL_DESCRIPTION = 1024;
 export function endedCard(view: EndedCardView): CardPayload {
   const lines = [endReason(view)];
   if (view.note !== undefined && view.note.kind !== 'stop') lines.push(`-# ${noteText(view.note)}`);
-  return card(ACCENTS.ended, [
+  return card(COLORS.ended, [
     text('### ⏹️ Playback ended'),
     text(lines.join('\n')),
     ...(view.recap === undefined ? [] : [text(`-# ${recapText(view.recap)}`)]),
@@ -198,7 +193,7 @@ export function playerCard(view: PlayerCardView): CardPayload {
   const requested = current.autoplayed
     ? `Picked by autoplay, turned on by <@${track.requestedBy}>`
     : `Requested by <@${track.requestedBy}>`;
-  return card(paused ? ACCENTS.paused : ACCENTS.playing, [
+  return card(paused ? COLORS.paused : COLORS.playing, [
     ...summary,
     { divider: true, spacing: SeparatorSpacingSize.Small, type: ComponentType.Separator },
     text(queueText(view.upcoming, current)),
@@ -300,10 +295,6 @@ function endReason({ channelId, note, reason }: EndedCardView): string {
   }
 }
 
-function excerpt(text: string, max: number): string {
-  return escapeMarkdown(truncate(text, max));
-}
-
 function isPlayerAction(value: string): value is PlayerAction {
   return PLAYER_ACTIONS.has(value);
 }
@@ -346,10 +337,6 @@ function noteText(note: CardNote): string {
   }
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${count === 1 ? noun : `${noun}s`}`;
-}
-
 function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): string {
   const [next] = upcoming;
   const loopSummary = LOOP_SUMMARIES[loop];
@@ -371,8 +358,7 @@ function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): 
 }
 
 function recapText({ durationMs, requesters, songs }: SessionRecap): string {
-  const people = requesters === 1 ? '1 person' : `${requesters} people`;
-  return `${plural(songs, 'song')} · ${formatSpan(durationMs)} · from ${people}`;
+  return `${plural(songs, 'song')} · ${formatSpan(durationMs)} · from ${plural(requesters, 'person', 'people')}`;
 }
 
 function row(components: APIButtonComponent[]): APIActionRowComponent<APIButtonComponent> {

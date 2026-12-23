@@ -1,5 +1,6 @@
 import type { APIEmbed, APIEmbedField } from 'discord.js';
 
+import { plural } from './format/text.ts';
 import { standardEmbed } from './replies.ts';
 import type { BotProfile } from './replies.ts';
 import type { StatusChannel } from './VoiceStatusPresenter.ts';
@@ -55,5 +56,5 @@ function onOff(on: boolean): string {
 
 function serverCount(count: number): string {
   if (count === 0) return 'No servers';
-  return count === 1 ? '1 server' : `${count} servers`;
+  return plural(count, 'server');
 }

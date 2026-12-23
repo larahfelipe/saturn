@@ -9,7 +9,9 @@ import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track, TrackChapter } from '../../domain/music/Track.ts';
 import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
+import { trackLink } from './format/markdown.ts';
 import { truncate } from './format/text.ts';
+import { formatDuration, parsePosition } from './format/time.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
 import type { SessionAction } from './playerCard.ts';
@@ -21,7 +23,6 @@ import {
   CONTROL_FAILED_MESSAGE,
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
-  formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
   NO_LINK_MESSAGE,
@@ -29,7 +30,6 @@ import {
   NOT_PAUSED_MESSAGE,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
-  parsePosition,
   playlistEmbed,
   QUEUE_CLEARED_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
@@ -37,7 +37,6 @@ import {
   queueEmbed,
   queuePages,
   standardEmbed,
-  trackLink,
 } from './replies.ts';
 import type { BotProfile } from './replies.ts';
 import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';

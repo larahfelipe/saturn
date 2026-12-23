@@ -1,4 +1,3 @@
-import { escapeMarkdown } from 'discord.js';
 import type { APIEmbed } from 'discord.js';
 
 import type { TrackFailure } from '../../application/errors.ts';
@@ -9,6 +8,10 @@ import type {
 } from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
+import { markdownLink, trackLink } from './format/markdown.ts';
+import { plural } from './format/text.ts';
+import { formatDuration, formatPosition, formatProgress, startText } from './format/time.ts';
+import { COLORS } from './views/theme.ts';
 
 export interface BotProfile {
   readonly avatarUrl: string | undefined;
@@ -64,59 +67,8 @@ export const CONTROL_MESSAGES: Readonly<
   stop: 'Playback stopped 🛑',
 };
 
-const POSITION_PATTERN = /^\d+(?::[0-5]?\d){0,2}$/u;
-
-const COLORS = {
-  playing: 0x1e_d7_60,
-  queued: 0xff_b3_19,
-  standard: 0x6e_76_e5,
-} as const;
-
-const PROGRESS_SEGMENTS = 20;
-
 const NOW_PLAYING_ICON =
   'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true';
-
-export function formatDuration(durationMs: number): string {
-  const totalSeconds = Math.floor(durationMs / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = String(totalSeconds % 60).padStart(2, '0');
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
-    : `${minutes}:${seconds}`;
-}
-
-export function formatPosition(elapsedMs: number, durationMs: number): string {
-  if (durationMs <= 0) return formatDuration(elapsedMs);
-  return `${formatDuration(Math.min(elapsedMs, durationMs))} / ${formatDuration(durationMs)}`;
-}
-
-export function formatProgress(elapsedMs: number, durationMs: number): string {
-  if (durationMs <= 0) return formatPosition(elapsedMs, durationMs);
-  const played = Math.min(
-    Math.floor((elapsedMs / durationMs) * PROGRESS_SEGMENTS),
-    PROGRESS_SEGMENTS - 1,
-  );
-  const bar = `${'━'.repeat(played)}●${'─'.repeat(PROGRESS_SEGMENTS - 1 - played)}`;
-  return `${bar} ${formatPosition(elapsedMs, durationMs)}`;
-}
-
-/** A rough span such as “1 hour 5 minutes”, at least a minute. */
-export function formatSpan(durationMs: number): string {
-  const minutes = Math.max(1, Math.round(durationMs / 60_000));
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const minuteText = `${rest} ${rest === 1 ? 'minute' : 'minutes'}`;
-  if (hours === 0) return minuteText;
-  const hourText = `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
-  return rest === 0 ? hourText : `${hourText} ${minuteText}`;
-}
-
-export function markdownLink(text: string, url: string): string {
-  const label = escapeMarkdown(text).replaceAll(/[[\]]/g, String.raw`\$&`);
-  return `[${label}](${url.replaceAll(')', '%29')})`;
-}
 
 export function nowPlayingEmbed(track: Track): APIEmbed {
   return {
@@ -139,17 +91,6 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
 }
 
 /**
- * Milliseconds from a time a member typed, as seconds (`83`), minutes and
- * seconds (`1:23`) or hours too (`1:02:03`).
- */
-export function parsePosition(text: string): number | undefined {
-  const time = text.trim();
-  if (!POSITION_PATTERN.test(time)) return undefined;
-  const positionMs = time.split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000;
-  return Number.isSafeInteger(positionMs) ? positionMs : undefined;
-}
-
-/**
  * The reply to a playlist link: how many of its songs were queued and, when
  * something already plays, where the first of them is.
  */
@@ -159,7 +100,7 @@ export function playlistEmbed(
   queued?: { readonly position: number; readonly startsInMs: number | undefined },
   now = new Date(),
 ): APIEmbed {
-  const songs = `${count} ${count === 1 ? 'song' : 'songs'}`;
+  const songs = plural(count, 'song');
   const link = markdownLink(title, url);
   const lines = [
     complete
@@ -219,7 +160,7 @@ export function queueEmbed(
     ...(entries.length > 0 ? entries : ['Nothing queued']),
   ].join('\n');
   const totalMs = upcoming.reduce((sum, { durationMs }) => sum + durationMs, 0);
-  const songs = upcoming.length === 1 ? '1 song' : `${upcoming.length} songs`;
+  const songs = plural(upcoming.length, 'song');
   return {
     ...standardEmbed(bot, description, now),
     footer: {
@@ -247,16 +188,6 @@ export function standardEmbed(bot: BotProfile, description: string, now = new Da
     footer: { text: 'From space' },
     timestamp: now.toISOString(),
   };
-}
-
-export function startText(startsInMs: number): string {
-  return startsInMs < 60_000
-    ? 'Starts in less than a minute'
-    : `Starts in about ${formatSpan(startsInMs)}`;
-}
-
-export function trackLink(track: Track): string {
-  return markdownLink(track.title, track.url);
 }
 
 export function withdrawnEmbed(

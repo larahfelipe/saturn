@@ -9,7 +9,7 @@ import type {
 import type { TrackAlternative } from '../../application/ports/TrackResolver.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import { truncate } from './format/text.ts';
-import { formatDuration } from './replies.ts';
+import { formatDuration } from './format/time.ts';
 
 /** What the member who asked for a song can do with it from the reply. */
 export type RequestAction = 'swap' | 'undo';

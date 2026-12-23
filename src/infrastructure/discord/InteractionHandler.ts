@@ -1,4 +1,4 @@
-import { escapeMarkdown, MessageFlags } from 'discord.js';
+import { MessageFlags } from 'discord.js';
 import type {
   AutocompleteInteraction,
   ButtonInteraction,
@@ -45,7 +45,6 @@ import type {
 } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService, Suggestions } from '../../application/music/PlaybackService.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
-import type { Track } from '../../domain/music/Track.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import {
   controlMessage,
@@ -64,6 +63,9 @@ import type {
   Control,
   Reply,
 } from './commands.ts';
+import { boldTitle, trackLink } from './format/markdown.ts';
+import { plural } from './format/text.ts';
+import { formatDuration, startText } from './format/time.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction, SessionAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -72,15 +74,12 @@ import type { QueuePageTarget } from './queuePanel.ts';
 import {
   CONTROL_FAILED_MESSAGE,
   EMPTY_QUEUE_MESSAGE,
-  formatDuration,
   IDLE_MESSAGE,
   NOT_IN_VOICE_CHANNEL_MESSAGE,
   nowPlayingEmbed,
   queuedEmbed,
   STALE_CONTROL_MESSAGE,
-  startText,
   TRACK_FAILURE_REASONS,
-  trackLink,
   withdrawnEmbed,
 } from './replies.ts';
 import type { BotProfile } from './replies.ts';
@@ -719,14 +718,14 @@ export function userErrorMessage(error: unknown): string | undefined {
   }
   if (error instanceof RateLimitedError) {
     const seconds = Math.ceil(error.retryAfterMs / 1000);
-    return `You are adding songs too quickly. Please try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
+    return `You are adding songs too quickly. Please try again in ${plural(seconds, 'second')}`;
   }
   if (error instanceof QueueFullError) {
     return `The queue is full (${error.limit} songs). Remove a song, or wait for one to finish`;
   }
   if (error instanceof QueuePositionError) {
     if (error.size === 0) return EMPTY_QUEUE_MESSAGE;
-    return `There is no song at that position. The queue has ${error.size} ${error.size === 1 ? 'song' : 'songs'}`;
+    return `There is no song at that position. The queue has ${plural(error.size, 'song')}`;
   }
   if (error instanceof PlaybackCancelledError) {
     return 'Playback was stopped before your song could be added';
@@ -743,10 +742,6 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'Only the member who added this song can change it';
   }
   return undefined;
-}
-
-function boldTitle(track: Track): string {
-  return `**${escapeMarkdown(track.title)}**`;
 }
 
 function commandOrigin(interaction: CommandInteraction<'cached'>): CommandOrigin {
