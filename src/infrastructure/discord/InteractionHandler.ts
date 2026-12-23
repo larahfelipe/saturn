@@ -21,16 +21,17 @@ import type { PlaybackService, Suggestions } from '../../application/music/Playb
 import type { Logger } from '../../application/ports/Logger.ts';
 import { nextLoopMode } from '../../domain/music/LoopMode.ts';
 import type { BotProfile } from './BotProfile.ts';
-import type { CommandRegistry } from './CommandRegistry.ts';
-import {
-  controlMessage,
-  redundantMessage,
-  restartSession,
-  runControl,
-  unchangedMessage,
-  withdrawRequest,
-} from './commands.ts';
-import type { AutocompleteChoice, CommandOrigin, CommandRunner, Control } from './commands.ts';
+import type {
+  AutocompleteChoice,
+  CommandOrigin,
+  CommandRunner,
+} from './commands/CommandHandler.ts';
+import type { CommandRegistry } from './commands/CommandRegistry.ts';
+import type { Control } from './controls/Control.ts';
+import { restartSession } from './controls/restartSession.ts';
+import { runControl } from './controls/runControl.ts';
+import { withdrawRequest } from './controls/withdrawRequest.ts';
+import { controlMessage, redundantMessage, unchangedMessage } from './copy/controlMessages.ts';
 import { userErrorMessage } from './copy/errorMessages.ts';
 import {
   CONTROL_FAILED_MESSAGE,

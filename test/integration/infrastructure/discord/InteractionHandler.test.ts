@@ -17,14 +17,12 @@ import {
   COMMAND_DEFINITIONS,
   MESSAGE_COMMAND_DEFINITIONS,
   PLAY_MESSAGE_COMMAND,
-} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import {
-  createCommandHandlers,
-  createMessageCommandHandlers,
-} from '../../../../src/infrastructure/discord/commands.ts';
-import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
+} from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandName } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandHandler } from '../../../../src/infrastructure/discord/commands/CommandHandler.ts';
+import { CommandRegistry } from '../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
+import { createCommandHandlers } from '../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
+import { createMessageCommandHandlers } from '../../../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { InteractionHandler } from '../../../../src/infrastructure/discord/InteractionHandler.ts';
 import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
 import {

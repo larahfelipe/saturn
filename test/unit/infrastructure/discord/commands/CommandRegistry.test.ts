@@ -9,14 +9,14 @@ import {
   COMMAND_DEFINITIONS,
   MESSAGE_COMMAND_DEFINITIONS,
   PLAY_MESSAGE_COMMAND,
-} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+} from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import type {
   CommandDefinition,
   CommandName,
-} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import type { MessageCommands } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
+} from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandHandler } from '../../../../../src/infrastructure/discord/commands/CommandHandler.ts';
+import { CommandRegistry } from '../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
+import type { MessageCommands } from '../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 
 function handlers(): Record<CommandName, CommandHandler> {
   const reply = (content: string): CommandHandler => ({ execute: () => ({ content }) });

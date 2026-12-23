@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { COMMAND_DEFINITIONS } from '../../../../../src/infrastructure/discord/commandDefinitions.ts';
+import { COMMAND_DEFINITIONS } from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { helpEmbed } from '../../../../../src/infrastructure/discord/views/helpEmbed.ts';
 
 const BOT = { avatarUrl: undefined, username: 'Saturn' };

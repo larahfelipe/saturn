@@ -18,8 +18,9 @@ src/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver and TrackSuggester over @distube/ytdl-core),
 │   │                    description chapters, cookie sign-in, request metrics
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding, VoiceMetrics
-│   ├── discord/         DiscordClient, InteractionHandler, commands, replies, player card,
-│   │                    request, similar songs and queue panels
+│   ├── discord/         DiscordClient, InteractionHandler, PlayerCardPresenter, VoiceStatusPresenter;
+│   │                    commands/, controls/, views/ (embeds, cards, pickers), copy/ (what Saturn
+│   │                    says), customIds/, format/
 │   ├── logging/         pino logger factory
 │   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP, /metrics and /healthz)
 ├── config/              Environment loading and validation

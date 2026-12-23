@@ -11,12 +11,10 @@ import { VoiceConnectionManager } from './infrastructure/audio/VoiceConnectionMa
 import {
   COMMAND_DEFINITIONS,
   MESSAGE_COMMAND_DEFINITIONS,
-} from './infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from './infrastructure/discord/CommandRegistry.ts';
-import {
-  createCommandHandlers,
-  createMessageCommandHandlers,
-} from './infrastructure/discord/commands.ts';
+} from './infrastructure/discord/commands/commandDefinitions.ts';
+import { CommandRegistry } from './infrastructure/discord/commands/CommandRegistry.ts';
+import { createCommandHandlers } from './infrastructure/discord/commands/createCommandHandlers.ts';
+import { createMessageCommandHandlers } from './infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
 import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
 import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';

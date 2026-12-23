@@ -11,10 +11,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VoiceChannelUnusableError } from '../../../../src/application/errors.ts';
 import type { ListenerUpdate } from '../../../../src/application/music/PlaybackService.ts';
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
+import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandName } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandHandler } from '../../../../src/infrastructure/discord/commands/CommandHandler.ts';
+import { CommandRegistry } from '../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { DiscordClient } from '../../../../src/infrastructure/discord/DiscordClient.ts';
 import { RecordingLogger } from '../../../fixtures/fakes.ts';
 import { GUILD_ID, VOICE_CHANNEL_ID } from '../../../fixtures/interactions.ts';

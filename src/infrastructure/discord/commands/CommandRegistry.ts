@@ -5,7 +5,7 @@ import type {
   MessageCommandDefinition,
   MessageCommandName,
 } from './commandDefinitions.ts';
-import type { CommandHandler, MessageCommandHandler } from './commands.ts';
+import type { CommandHandler, MessageCommandHandler } from './CommandHandler.ts';
 
 export interface ApplicationCommandSink {
   set(commands: readonly ApplicationCommandDefinition[]): Promise<unknown>;

@@ -5,52 +5,35 @@ import {
   NoPreviousTrackError,
   NotInVoiceChannelError,
   NotListeningError,
-  NotRequesterError,
   QueuePositionError,
   SeekPositionError,
-} from '../../../../src/application/errors.ts';
-import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
-import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
+} from '../../../../../src/application/errors.ts';
+import type { PlaybackService } from '../../../../../src/application/music/PlaybackService.ts';
+import type { PlayerRegistry } from '../../../../../src/application/music/PlayerRegistry.ts';
 import {
   COMMAND_DEFINITIONS,
   MAX_QUERY_LENGTH,
-  PLAY_MESSAGE_COMMAND,
-} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+} from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
+import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { HEALTH_INTRO } from '../../../../../src/infrastructure/discord/views/healthEmbed.ts';
 import {
-  chapterChoices,
-  createCommandHandlers,
-  createMessageCommandHandlers,
-  queryChoices,
-  redundantMessage,
-  runControl,
-  unchangedMessage,
-  withdrawRequest,
-} from '../../../../src/infrastructure/discord/commands.ts';
-import type {
-  CommandContext,
-  MessageCommandContext,
-} from '../../../../src/infrastructure/discord/commands.ts';
-import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
-import type { Reply } from '../../../../src/infrastructure/discord/Reply.ts';
-import { HEALTH_INTRO } from '../../../../src/infrastructure/discord/views/healthEmbed.ts';
-import {
-  FakeResolver,
-  FakeVoiceConnector,
-  flush,
-  flushTimers,
-  RecordingLogger,
-  trackUrl,
-} from '../../../fixtures/fakes.ts';
-import { FakeCardChannel, FakeCardMessage, HEALTH } from '../../../fixtures/interactions.ts';
+  anyRequestId,
+  BOT,
+  commandWorld,
+  COMPLETIONS,
+  contents,
+  context,
+  playAndReply,
+  PLAYLIST_URL,
+  upcomingIds,
+} from '../../../../fixtures/commands.ts';
+import type { ContextOverrides } from '../../../../fixtures/commands.ts';
+import type { FakeResolver, FakeVoiceConnector } from '../../../../fixtures/fakes.ts';
+import { flush, flushTimers, trackUrl } from '../../../../fixtures/fakes.ts';
+import type { FakeCardChannel } from '../../../../fixtures/interactions.ts';
+import { FakeCardMessage, GUILD_ID, HEALTH } from '../../../../fixtures/interactions.ts';
 
-const GUILD_ID = '123456789012345678';
-const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
-const TEXT_CHANNEL_ID = '400000000000000001';
-const BOT = { avatarUrl: undefined, username: 'Saturn' };
-const COMPLETIONS = {
-  complete: (query: string): Promise<readonly string[]> =>
-    Promise.resolve([`${query} lyrics`, query.toUpperCase(), `${query} live`]),
-};
 const CHAPTERS = [
   { startMs: 0, title: 'Intro' },
   { startMs: 40_000, title: 'Harbor Lights' },
@@ -60,48 +43,6 @@ const ALTERNATIVES = [
   { artist: 'Rick Astley', durationMs: 61_000, title: 'Other', url: trackUrl('zzzzzzzzzzz') },
   { artist: undefined, durationMs: 0, title: 'Live one', url: trackUrl('yyyyyyyyyyy') },
 ];
-
-interface ContextOverrides extends Partial<CommandContext> {
-  readonly integers?: Readonly<Record<string, number>>;
-  readonly query?: string;
-}
-
-function anyRequestId(action: 'swap' | 'undo'): string {
-  const pattern = new RegExp(String.raw`^request:${action}:${GUILD_ID}:[\da-f-]{36}$`);
-  return expect.stringMatching(pattern) as string;
-}
-
-function choice(value: string): { name: string; value: string } {
-  return { name: value, value };
-}
-
-function contents(reply: Reply): string {
-  return JSON.stringify(reply.card?.payload);
-}
-
-function context(overrides: ContextOverrides = {}): CommandContext {
-  const { integers = {}, query = trackUrl('aaaaaaaaaaa'), ...rest } = overrides;
-  return {
-    channelId: TEXT_CHANNEL_ID,
-    guildId: GUILD_ID,
-    integerOption: (name) => integers[name],
-    option: (name) => (name === 'query' ? query : undefined),
-    userId: '42',
-    voiceChannelId: 'voice-1',
-    ...rest,
-  };
-}
-
-function messageContext(overrides: Partial<MessageCommandContext> = {}): MessageCommandContext {
-  return {
-    channelId: TEXT_CHANNEL_ID,
-    guildId: GUILD_ID,
-    text: `listen to this ${trackUrl('aaaaaaaaaaa')} so good`,
-    userId: '42',
-    voiceChannelId: 'voice-1',
-    ...overrides,
-  };
-}
 
 describe('command handlers', () => {
   let channel: FakeCardChannel;
@@ -113,43 +54,14 @@ describe('command handlers', () => {
   let handlers: ReturnType<typeof createCommandHandlers>;
 
   beforeEach(() => {
-    channel = new FakeCardChannel();
-    cards = new PlayerCardPresenter({
-      channels: (id) => (id === TEXT_CHANNEL_ID ? channel : undefined),
-      logger: new RecordingLogger(),
-      playback: {
-        nowPlaying: (guildId) => playback.nowPlaying(guildId),
-        upcoming: (guildId) => playback.upcoming(guildId),
-      },
-      updateDelayMs: 0,
-    });
-    resolver = new FakeResolver();
-    voice = new FakeVoiceConnector();
-    registry = new PlayerRegistry({
-      logger: new RecordingLogger(),
-      observers: [cards],
-      resolver,
-      suggester: resolver,
-      voice,
-    });
-    playback = new PlaybackService(registry, resolver);
-    handlers = createCommandHandlers({
-      bot: () => BOT,
-      cards,
-      completions: COMPLETIONS,
-      definitions: COMMAND_DEFINITIONS,
-      health: HEALTH,
-      playback,
-    });
+    const world = commandWorld();
+    ({ cards, channel, playback, registry, resolver, voice } = world);
+    handlers = createCommandHandlers(world.dependencies);
   });
 
   afterEach(() => {
     cards.dispose();
   });
-
-  function upcomingIds(): string[] {
-    return playback.upcoming(GUILD_ID).map(({ id }) => id);
-  }
 
   function seekTo(position: string, overrides: ContextOverrides = {}) {
     return handlers.seek.execute(
@@ -168,13 +80,6 @@ describe('command handlers', () => {
   /** Where each playback of the voice session started in its track. */
   function startsOf(): number[] {
     return voice.lastSession?.playbacks.map(({ startMs }) => startMs) ?? [];
-  }
-
-  async function playAndReply(): Promise<FakeCardMessage> {
-    const reply = await handlers.play.execute(context());
-    const message = new FakeCardMessage('reply', reply.card?.payload);
-    reply.card?.settle(message);
-    return message;
   }
 
   describe('play', () => {
@@ -199,7 +104,7 @@ describe('command handlers', () => {
     });
 
     it('makes the reply the live card instead of posting another one', async () => {
-      const reply = await playAndReply();
+      const reply = await playAndReply(handlers);
       await flushTimers();
 
       expect(cards.isLive(GUILD_ID, reply.id)).toBe(true);
@@ -216,7 +121,7 @@ describe('command handlers', () => {
     });
 
     it('reports the queue position, when the song starts and Undo while a track plays', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       const reply = await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
@@ -244,7 +149,7 @@ describe('command handlers', () => {
     });
 
     it('offers the other results of a search on the queued reply', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
       resolver.alternatives = ALTERNATIVES;
 
       const reply = await handlers.play.execute(context({ query: 'never gonna' }));
@@ -297,11 +202,11 @@ describe('command handlers', () => {
           }),
         ],
       });
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb']);
     });
 
     it('reports where a queued playlist starts, without request buttons', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
       resolver.playlist = { ids: ['bbbbbbbbbbb', 'ccccccccccc'], title: 'Road trip' };
 
       const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
@@ -315,7 +220,7 @@ describe('command handlers', () => {
           description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})\nThe first one is at position 1\nStarts in about 4 minutes`,
         }),
       ]);
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
     });
 
     it('follows a link that started without anything else', async () => {
@@ -396,7 +301,7 @@ describe('command handlers', () => {
   describe('playnext', () => {
     it('defers, then queues the track ahead of the others', async () => {
       expect(handlers.playnext.defer).toBe(true);
-      await playAndReply();
+      await playAndReply(handlers);
       await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
 
       const reply = await handlers.playnext.execute(context({ query: trackUrl('ccccccccccc') }));
@@ -409,11 +314,11 @@ describe('command handlers', () => {
           }),
         ],
       });
-      expect(upcomingIds()).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
+      expect(upcomingIds(playback)).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
     });
 
     it('queues a playlist ahead of the others', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
       await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
       resolver.playlist = { ids: ['ccccccccccc', 'ddddddddddd'] };
 
@@ -424,95 +329,13 @@ describe('command handlers', () => {
           description: expect.stringContaining('The first one is at position 1') as string,
         }),
       ]);
-      expect(upcomingIds()).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
+      expect(upcomingIds(playback)).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
     });
 
     it('rejects a missing URL without touching playback', async () => {
       const reply = await handlers.playnext.execute({ ...context(), option: () => undefined });
 
       expect(reply).toEqual({ content: 'Missing song query option', ephemeral: true });
-      expect(registry.size).toBe(0);
-    });
-  });
-
-  describe(PLAY_MESSAGE_COMMAND, () => {
-    let playMessage: ReturnType<typeof createMessageCommandHandlers>[typeof PLAY_MESSAGE_COMMAND];
-
-    beforeEach(() => {
-      playMessage = createMessageCommandHandlers({ cards, links: resolver, playback })[
-        PLAY_MESSAGE_COMMAND
-      ];
-    });
-
-    it('defers, then plays the link of the message with the player card', async () => {
-      expect(playMessage.defer).toBe(true);
-
-      const reply = await playMessage.execute(messageContext());
-
-      expect(contents(reply)).toContain(`player:pause:${GUILD_ID}`);
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          author: { icon_url: expect.any(String) as string, name: 'Now playing' },
-          description: 'Requested by <@42> Enjoy!',
-          title: 'Track aaaaaaaaaaa',
-        }),
-      ]);
-      expect(voice.calls[0]?.target).toEqual({ channelId: 'voice-1', guildId: GUILD_ID });
-    });
-
-    it('queues the link after the others, with Undo', async () => {
-      await playAndReply();
-      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
-
-      const reply = await playMessage.execute(
-        messageContext({ text: trackUrl('ccccccccccc'), userId: '43' }),
-      );
-
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description: expect.stringContaining(
-            'Added to the queue by <@43> at position 2',
-          ) as string,
-          title: 'Track ccccccccccc',
-        }),
-      ]);
-      expect(reply.components).toEqual([
-        {
-          components: [expect.objectContaining({ custom_id: anyRequestId('undo') })],
-          type: ComponentType.ActionRow,
-        },
-      ]);
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
-    });
-
-    it('queues a playlist link', async () => {
-      resolver.playlist = { ids: ['aaaaaaaaaaa', 'bbbbbbbbbbb'], title: 'Road trip' };
-
-      const reply = await playMessage.execute(messageContext({ text: PLAYLIST_URL }));
-
-      expect(reply.followUp?.embeds).toEqual([
-        expect.objectContaining({ author: { name: 'Queued playlist' } }),
-      ]);
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
-    });
-
-    it('refuses privately, before it is deferred, outside a voice channel', () => {
-      expect(playMessage.refuse?.(messageContext({ voiceChannelId: undefined }))).toEqual({
-        content: 'Join a voice channel first, then try again',
-        ephemeral: true,
-      });
-      expect(playMessage.refuse?.(messageContext())).toBeUndefined();
-    });
-
-    it('refuses privately, before it is deferred, a message without a link', async () => {
-      const unlinked = messageContext({ text: 'never gonna give you up' });
-      const refusal = {
-        content: 'That message has no YouTube video or playlist link',
-        ephemeral: true,
-      };
-
-      expect(playMessage.refuse?.(unlinked)).toEqual(refusal);
-      expect(await playMessage.execute(unlinked)).toEqual(refusal);
       expect(registry.size).toBe(0);
     });
   });
@@ -526,7 +349,7 @@ describe('command handlers', () => {
     });
 
     it('moves the live card to its reply, with the progress, for anyone', async () => {
-      const first = await playAndReply();
+      const first = await playAndReply(handlers);
       await flush();
       const session = voice.lastSession;
       if (session !== undefined) session.elapsedMs = 71_000;
@@ -544,7 +367,7 @@ describe('command handlers', () => {
     });
 
     it('shows the progress without a card when there is none to move', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
       cards.dispose();
 
       const reply = await handlers.nowplaying.execute(context());
@@ -622,7 +445,7 @@ describe('command handlers', () => {
             'Removed [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) from the queue',
         }),
       ]);
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
     });
 
     it('moves a song', async () => {
@@ -634,7 +457,7 @@ describe('command handlers', () => {
             'Moved [Track ddddddddddd](https://www.youtube.com/watch?v=ddddddddddd) to position 1',
         }),
       ]);
-      expect(upcomingIds()).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
+      expect(upcomingIds(playback)).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
     });
 
     it('skips to a song', async () => {
@@ -652,7 +475,7 @@ describe('command handlers', () => {
 
     it('shuffles the queue', async () => {
       expect(await handlers.shuffle.execute(context())).toEqual({ content: 'Queue shuffled 🔀' });
-      expect(upcomingIds().toSorted((a, b) => a.localeCompare(b))).toEqual([
+      expect(upcomingIds(playback).toSorted((a, b) => a.localeCompare(b))).toEqual([
         'bbbbbbbbbbb',
         'ccccccccccc',
         'ddddddddddd',
@@ -706,7 +529,7 @@ describe('command handlers', () => {
 
     it('clears the queue, then reports it empty', async () => {
       expect(await handlers.clear.execute(context())).toEqual({ content: 'Queue cleared 🧹' });
-      expect(upcomingIds()).toEqual([]);
+      expect(upcomingIds(playback)).toEqual([]);
 
       const empty = { content: 'The queue is empty', ephemeral: true };
       expect(await handlers.clear.execute(context())).toEqual(empty);
@@ -719,7 +542,7 @@ describe('command handlers', () => {
         const reply = await handlers[name].execute(context());
 
         expect(reply).toEqual({ content: 'Missing position option', ephemeral: true });
-        expect(upcomingIds()).toHaveLength(3);
+        expect(upcomingIds(playback)).toHaveLength(3);
       },
     );
 
@@ -733,7 +556,7 @@ describe('command handlers', () => {
       expect(() =>
         handlers[name].execute(context({ integers, voiceChannelId: 'voice-other' })),
       ).toThrow(NotListeningError);
-      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
     });
 
     it('propagates positions outside the queue to the interaction handler', () => {
@@ -754,7 +577,7 @@ describe('command handlers', () => {
       });
 
       it("refuses members outside the bot's voice channel", async () => {
-        await playAndReply();
+        await playAndReply(handlers);
 
         expect(() => handlers[name].execute(context({ voiceChannelId: 'voice-other' }))).toThrow(
           NotListeningError,
@@ -767,7 +590,7 @@ describe('command handlers', () => {
   it.each(['resume', 'unpause'] as const)(
     'says privately that /%s has nothing to do while a song plays',
     async (name) => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(await handlers[name].execute(context())).toEqual({
         content: 'The song is already playing',
@@ -777,7 +600,7 @@ describe('command handlers', () => {
   );
 
   it('says privately that the song is already paused', async () => {
-    await playAndReply();
+    await playAndReply(handlers);
     await handlers.pause.execute(context());
 
     expect(await handlers.pause.execute(context())).toEqual({
@@ -788,7 +611,7 @@ describe('command handlers', () => {
   });
 
   it('refuses to go back before a song ended', async () => {
-    await playAndReply();
+    await playAndReply(handlers);
 
     expect(() => handlers.previous.execute(context())).toThrow(NoPreviousTrackError);
     expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'aaaaaaaaaaa' } });
@@ -800,7 +623,7 @@ describe('command handlers', () => {
     });
 
     it('jumps to a time in the current song', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(await seekTo('1:23')).toEqual({ content: 'Jumped to 1:23 ⏩' });
       await flush();
@@ -809,7 +632,7 @@ describe('command handlers', () => {
     });
 
     it('jumps to the first chapter whose title contains the text', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(await seekTo('harbor')).toEqual({ content: 'Jumped to 0:40 ⏩' });
       await flush();
@@ -818,7 +641,7 @@ describe('command handlers', () => {
     });
 
     it('explains how to write a position it cannot read', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       const reply = await seekTo('chorus');
 
@@ -830,7 +653,7 @@ describe('command handlers', () => {
     });
 
     it('refuses a time past the end of the song', async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(() => seekTo('3:33')).toThrow(SeekPositionError);
     });
@@ -843,7 +666,7 @@ describe('command handlers', () => {
     });
 
     it("refuses members outside the bot's voice channel", async () => {
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(() => seekTo('1:00', { voiceChannelId: 'voice-other' })).toThrow(NotListeningError);
       expect(startsOf()).toEqual([0]);
@@ -852,7 +675,7 @@ describe('command handlers', () => {
     it('offers the chapters of the current song', async () => {
       expect(await positionChoices('')).toEqual([]);
 
-      await playAndReply();
+      await playAndReply(handlers);
 
       expect(await positionChoices('tro')).toEqual([
         { name: '0:00 · Intro', value: '0:00' },
@@ -876,7 +699,7 @@ describe('command handlers', () => {
   });
 
   it('controls the guild playback', async () => {
-    await playAndReply();
+    await playAndReply(handlers);
     await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
     await flush();
 
@@ -995,298 +818,5 @@ describe('command handlers', () => {
         ].join('\n'),
       },
     ]);
-  });
-});
-
-describe(unchangedMessage, () => {
-  const playing = { paused: false } as Parameters<typeof unchangedMessage>[1];
-
-  it.each([
-    [{ kind: 'shuffle' }, playing, 'The queue is empty'],
-    [{ kind: 'skip' }, undefined, 'Nothing is playing right now. Use /play to start a song'],
-    [{ kind: 'skip' }, playing, 'That cannot be done right now. Please try again in a moment'],
-  ] as const)('explains why %o was refused', (control, current, message) => {
-    expect(unchangedMessage(control, current)).toBe(message);
-  });
-});
-
-describe(redundantMessage, () => {
-  const playing = { paused: false } as Parameters<typeof redundantMessage>[1];
-  const paused = { paused: true } as Parameters<typeof redundantMessage>[1];
-
-  it.each([
-    [{ kind: 'pause' }, paused, 'The song is already paused. Use /resume to continue'],
-    [{ kind: 'resume' }, playing, 'The song is already playing'],
-    [{ kind: 'pause' }, playing, undefined],
-    [{ kind: 'resume' }, paused, undefined],
-    [{ kind: 'resume' }, undefined, undefined],
-    [{ kind: 'skip' }, playing, undefined],
-  ] as const)('tells whether %o changes nothing', (control, before, message) => {
-    expect(redundantMessage(control, before)).toBe(message);
-  });
-});
-
-describe(queryChoices, () => {
-  it('offers the text as typed first, then each completion once, whatever its case', () => {
-    expect(queryChoices('Queen', ['queen', 'queen bohemian rhapsody', 'QUEEN'])).toEqual([
-      choice('Queen'),
-      choice('queen bohemian rhapsody'),
-    ]);
-  });
-
-  it('offers only completions for blank text', () => {
-    expect(queryChoices('', ['a', 'b'])).toEqual([choice('a'), choice('b')]);
-  });
-
-  it('leaves out text too long for a choice instead of cutting it', () => {
-    const long = 'x'.repeat(101);
-
-    expect(queryChoices(long, ['y'.repeat(100), long])).toEqual([choice('y'.repeat(100))]);
-  });
-
-  it('offers at most 25 choices', () => {
-    const completions = Array.from({ length: 30 }, (_, index) => `song ${index}`);
-
-    expect(queryChoices('song', completions)).toHaveLength(25);
-  });
-});
-
-describe(chapterChoices, () => {
-  it('offers every chapter as its time and title for blank text', () => {
-    const chapters = [
-      { startMs: 0, title: '' },
-      { startMs: 3_723_000, title: 'Finale' },
-    ];
-
-    expect(chapterChoices(chapters, ' ')).toEqual([
-      { name: '0:00', value: '0:00' },
-      { name: '1:02:03 · Finale', value: '1:02:03' },
-    ]);
-  });
-
-  it('matches the title whatever its case, or the start of the time', () => {
-    const chapters = [
-      { startMs: 0, title: 'Intro' },
-      { startMs: 61_000, title: 'Verse' },
-      { startMs: 125_000, title: 'Bridge to the INTRO' },
-    ];
-
-    expect(chapterChoices(chapters, 'intro').map(({ value }) => value)).toEqual(['0:00', '2:05']);
-    expect(chapterChoices(chapters, '1:').map(({ value }) => value)).toEqual(['1:01']);
-  });
-
-  it('cuts a long title and offers at most 25 chapters', () => {
-    const chapters = Array.from({ length: 30 }, (_, index) => ({
-      startMs: index * 60_000,
-      title: 'x'.repeat(120),
-    }));
-
-    const choices = chapterChoices(chapters, '');
-
-    expect(choices).toHaveLength(25);
-    expect(choices[0]?.name).toHaveLength(100);
-    expect(choices[0]?.name.endsWith('x…')).toBe(true);
-  });
-
-  it('cuts a long title without splitting an emoji', () => {
-    const [choice] = chapterChoices([{ startMs: 0, title: `${'x'.repeat(91)}🎵 and more` }], '');
-
-    expect(choice?.name).toBe(`0:00 · ${'x'.repeat(91)}…`);
-    expect(choice?.name.isWellFormed()).toBe(true);
-  });
-});
-
-describe(runControl, () => {
-  const member = { guildId: GUILD_ID, userId: '77', voiceChannelId: 'voice-1' };
-  let cards: PlayerCardPresenter;
-  let playback: PlaybackService;
-  let card: FakeCardMessage;
-
-  beforeEach(async () => {
-    cards = new PlayerCardPresenter({
-      channels: () => new FakeCardChannel(),
-      logger: new RecordingLogger(),
-      playback: {
-        nowPlaying: (guildId) => playback.nowPlaying(guildId),
-        upcoming: (guildId) => playback.upcoming(guildId),
-      },
-      updateDelayMs: 0,
-    });
-    const resolver = new FakeResolver();
-    const registry = new PlayerRegistry({
-      logger: new RecordingLogger(),
-      observers: [cards],
-      resolver,
-      suggester: resolver,
-      voice: new FakeVoiceConnector(),
-    });
-    playback = new PlaybackService(registry, resolver);
-    const handlers = createCommandHandlers({
-      bot: () => BOT,
-      cards,
-      completions: COMPLETIONS,
-      definitions: COMMAND_DEFINITIONS,
-      health: HEALTH,
-      playback,
-    });
-    card = new FakeCardMessage('card');
-    for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
-      const played = await handlers.play.execute(context({ query: trackUrl(id) }));
-      played.card?.settle(card);
-    }
-    await flushTimers();
-    card.edits.length = 0;
-  });
-
-  afterEach(() => {
-    cards.dispose();
-  });
-
-  function lastEdit(message: FakeCardMessage): string {
-    return JSON.stringify(message.edits.at(-1));
-  }
-
-  it.each([
-    [{ kind: 'pause' } as const, 'paused by <@77>', 'paused'],
-    [{ kind: 'loop', mode: 'queue' } as const, '<@77> set the loop to queue', 'playing'],
-    [{ kind: 'shuffle' } as const, 'shuffled by <@77>', 'playing'],
-    [{ kind: 'seek', positionMs: 83_000 } as const, '<@77> jumped to 1:23', 'playing'],
-  ])('applies %o and credits the member on the card', async (control, note, status) => {
-    expect(runControl({ cards, playback }, control, member)).toBe(true);
-    await flushTimers();
-
-    expect(playback.nowPlaying(GUILD_ID)?.paused).toBe(status === 'paused');
-    expect(lastEdit(card)).toContain(note);
-  });
-
-  it('resumes playback', () => {
-    playback.pause(GUILD_ID, 'voice-1');
-
-    expect(runControl({ cards, playback }, { kind: 'resume' }, member)).toBe(true);
-    expect(playback.nowPlaying(GUILD_ID)?.paused).toBe(false);
-  });
-
-  it('credits a skip on the card of the next track', async () => {
-    expect(runControl({ cards, playback }, { kind: 'skip' }, member)).toBe(true);
-    await flushTimers();
-
-    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('bbbbbbbbbbb');
-    expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
-      JSON.stringify(payload).includes('<@77> skipped “Track aaaaaaaaaaa”'),
-    );
-  });
-
-  it('credits going back on the card of the previous track', async () => {
-    runControl({ cards, playback }, { kind: 'skip' }, member);
-    await flushTimers();
-
-    expect(runControl({ cards, playback }, { kind: 'previous' }, member)).toBe(true);
-    await flushTimers();
-
-    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('aaaaaaaaaaa');
-    expect(playback.upcoming(GUILD_ID).map(({ id }) => id)).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
-    expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
-      JSON.stringify(payload).includes('<@77> went back a song'),
-    );
-  });
-
-  it('credits a stop on the card that playback ended', async () => {
-    expect(runControl({ cards, playback }, { kind: 'stop' }, member)).toBe(true);
-    await flushTimers();
-
-    expect(playback.nowPlaying(GUILD_ID)).toBeUndefined();
-    expect(lastEdit(card)).toContain('Stopped by <@77>.');
-  });
-
-  it('credits nobody for a control that changed nothing', async () => {
-    const elsewhere = { ...member, guildId: '111111111111111111' };
-
-    expect(runControl({ cards, playback }, { kind: 'stop' }, elsewhere)).toBe(false);
-    await flushTimers();
-
-    expect(card.edits).toEqual([]);
-    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('aaaaaaaaaaa');
-  });
-});
-
-describe(withdrawRequest, () => {
-  const requester = { guildId: GUILD_ID, userId: '42', voiceChannelId: 'voice-1' };
-  let cards: PlayerCardPresenter;
-  let playback: PlaybackService;
-  let card: FakeCardMessage;
-  let requestIds: string[];
-
-  beforeEach(async () => {
-    cards = new PlayerCardPresenter({
-      channels: () => new FakeCardChannel(),
-      logger: new RecordingLogger(),
-      playback: {
-        nowPlaying: (guildId) => playback.nowPlaying(guildId),
-        upcoming: (guildId) => playback.upcoming(guildId),
-      },
-      updateDelayMs: 0,
-    });
-    const resolver = new FakeResolver();
-    playback = new PlaybackService(
-      new PlayerRegistry({
-        logger: new RecordingLogger(),
-        observers: [cards],
-        resolver,
-        suggester: resolver,
-        voice: new FakeVoiceConnector(),
-      }),
-      resolver,
-    );
-    requestIds = [];
-    for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb']) {
-      const result = await playback.play({
-        guildId: GUILD_ID,
-        query: trackUrl(id),
-        requestedBy: '42',
-        voiceChannelId: 'voice-1',
-      });
-      requestIds.push(result.requestId);
-    }
-    card = new FakeCardMessage('card');
-    cards.claim(GUILD_ID)?.settle(card);
-    await flushTimers();
-    card.edits.length = 0;
-  });
-
-  afterEach(() => {
-    cards.dispose();
-  });
-
-  it('removes a queued request without a note on the card', async () => {
-    const withdrawal = withdrawRequest({ cards, playback }, requestIds[1] ?? '', requester);
-    await flushTimers();
-
-    expect(withdrawal).toMatchObject({ playing: false, track: { id: 'bbbbbbbbbbb' } });
-    expect(playback.upcoming(GUILD_ID)).toEqual([]);
-    expect(card.edits).toHaveLength(1);
-    expect(JSON.stringify(card.edits[0])).not.toContain('skipped');
-  });
-
-  it('credits the requester for skipping a request that was playing', async () => {
-    const withdrawal = withdrawRequest({ cards, playback }, requestIds[0] ?? '', requester);
-    await flushTimers();
-
-    expect(withdrawal).toMatchObject({ playing: true, track: { id: 'aaaaaaaaaaa' } });
-    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('bbbbbbbbbbb');
-    expect(cards.claim(GUILD_ID, { replace: true })?.payload).toSatisfy((payload) =>
-      JSON.stringify(payload).includes('<@42> skipped “Track aaaaaaaaaaa”'),
-    );
-  });
-
-  it('refuses anyone else and changes nothing', async () => {
-    const someone = { ...requester, userId: '77' };
-
-    expect(() => withdrawRequest({ cards, playback }, requestIds[0] ?? '', someone)).toThrow(
-      NotRequesterError,
-    );
-    await flushTimers();
-
-    expect(card.edits).toEqual([]);
-    expect(playback.nowPlaying(GUILD_ID)?.track.id).toBe('aaaaaaaaaaa');
   });
 });

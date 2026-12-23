@@ -1,8 +1,8 @@
 import type { APIEmbed } from 'discord.js';
 
 import type { BotProfile } from '../BotProfile.ts';
-import { PLAY_MESSAGE_COMMAND } from '../commandDefinitions.ts';
-import type { CommandDefinition, CommandName } from '../commandDefinitions.ts';
+import { PLAY_MESSAGE_COMMAND } from '../commands/commandDefinitions.ts';
+import type { CommandDefinition, CommandName } from '../commands/commandDefinitions.ts';
 import { standardEmbed } from './standardEmbed.ts';
 
 interface HelpSection {
