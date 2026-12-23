@@ -182,6 +182,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   `skipto`, `seek`, `nowplaying`, `queue`, `remove`, `move`, `shuffle`,
   `clear` and `loop`. Go only had the eight
   commands above.
+- The bot shows the playing song as its voice channel's status where it has
+  the permissions for it. Go set no status.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.
 - `saturn_commands_processed_total` exports every command at zero from startup,

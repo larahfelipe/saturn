@@ -6,6 +6,13 @@
   **View Channels**, **Send Messages**, **Connect** and **Speak** permissions.
   Send Messages is for the player card, posted in the channel where `play` was
   used; without it, songs still play.
+- Optional: **Set Voice Channel Status** and **Manage Channels** let Saturn show
+  the playing song as the voice channel's status. It needs both: it clears the
+  status after leaving the channel, and Discord asks for Manage Channels then.
+  Grant them on the music channels alone, as a channel override, to keep
+  Manage Channels away from the rest of the server. Without either one, the
+  status is left alone and `voice channel status not permitted` is logged once
+  per channel.
 - Gateway intents: `Guilds` and `GuildVoiceStates`. Neither is privileged, so
   nothing needs enabling in the Developer Portal.
 - Slash commands are global and synchronized on every start with a bulk
@@ -177,7 +184,9 @@ Messages worth alerting or searching on:
 | `player card unavailable`                           | warn         | Posting or editing the card failed; playback goes on without one   |
 | `player card reply failed`                          | warn         | Discord rejected the card as a reply; a plain reply was sent       |
 | `old player card not deleted`                       | debug        | The previous card could not be deleted, e.g. already deleted       |
-| `playback observer failed`                          | error        | The card or metrics threw on a playback event; playback goes on    |
+| `voice channel status not permitted`                | info         | Once per channel: the status permissions are missing there         |
+| `voice channel status update failed`                | warn         | Discord rejected the status change; playback goes on               |
+| `playback observer failed`                          | error        | The card, status or metrics threw on a playback event              |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
 | `voice connection lost`                             | warn         | Voice did not recover; the guild's playback stopped                |
 | `metrics collection failed` / `request failed`      | error        | A scrape or health check got a 500; the endpoint keeps serving     |
@@ -243,9 +252,11 @@ On `SIGTERM` or `SIGINT`:
 
 1. **players**: reject new requests, abort streams, kill FFmpeg, leave voice
    channels.
-2. **discord gateway**: close the gateway connection.
-3. **metrics server**: stop listening and drop open connections.
-4. Flush logs and exit.
+2. **voice channel statuses**: clear the song status Saturn shows in voice
+   channels.
+3. **discord gateway**: close the gateway connection.
+4. **metrics server**: stop listening and drop open connections.
+5. Flush logs and exit.
 
 Each step, and the log flush, has 5 s. A failed or timed-out step is logged,
 and the remaining steps still run. Queues are not persisted: playing and

@@ -14,6 +14,7 @@ import { createCommandHandlers } from './infrastructure/discord/commands.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
 import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
 import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';
+import { VoiceStatusPresenter } from './infrastructure/discord/VoiceStatusPresenter.ts';
 import { createLogger, flushLogger } from './infrastructure/logging/logger.ts';
 import { Metrics } from './infrastructure/metrics/Metrics.ts';
 import { MetricsServer } from './infrastructure/metrics/MetricsServer.ts';
@@ -74,10 +75,15 @@ async function main(): Promise<void> {
       upcoming: (guildId) => playback.upcoming(guildId),
     },
   });
+  const statuses = new VoiceStatusPresenter({
+    channels: (channelId) => discord.statusChannel(channelId),
+    logger,
+    nowPlaying: (guildId) => playback.nowPlaying(guildId),
+  });
   const tracks = new YouTubeTrackResolver(measureYouTubeClient(youtube, metrics));
   const registry = new PlayerRegistry({
     logger,
-    observers: [cards, metrics],
+    observers: [cards, metrics, statuses],
     resolver: tracks,
     suggester: tracks,
     voice: new VoiceConnectionManager({
@@ -88,7 +94,7 @@ async function main(): Promise<void> {
       passthrough: config.opusPassthrough,
     }),
   });
-  // Annotated to break a type inference cycle with the card presenter's closures above.
+  // Annotated to break a type inference cycle with the presenters' closures above.
   const playback: PlaybackService = new PlaybackService(registry, tracks);
   const bot = () => discord.botProfile;
   const commands = new CommandRegistry(
@@ -132,6 +138,7 @@ async function main(): Promise<void> {
           cards.dispose();
         },
       },
+      { name: 'voice channel statuses', run: () => statuses.close() },
       { name: 'discord gateway', run: () => discord.stop() },
       { name: 'metrics server', run: () => metricsServer.close() },
     ],

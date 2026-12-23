@@ -1,6 +1,15 @@
 import { once } from 'node:events';
 
-import { ActivityType, ChannelType, Client, Events, GatewayIntentBits, Status } from 'discord.js';
+import {
+  ActivityType,
+  ChannelType,
+  Client,
+  Events,
+  GatewayIntentBits,
+  PermissionFlagsBits,
+  Routes,
+  Status,
+} from 'discord.js';
 import type { Guild, Interaction, VoiceBasedChannel } from 'discord.js';
 
 import { VoiceChannelUnusableError } from '../../application/errors.ts';
@@ -12,12 +21,19 @@ import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import type { CardChannel } from './PlayerCardPresenter.ts';
 import type { BotProfile } from './replies.ts';
+import type { StatusChannel } from './VoiceStatusPresenter.ts';
 
 export interface DiscordClientOptions {
   readonly activityStatus: string | undefined;
   readonly logger: Logger;
   readonly token: string;
 }
+
+/** Saturn clears the status after leaving the channel, which needs Manage Channels too. */
+const STATUS_PERMISSIONS = [
+  PermissionFlagsBits.SetVoiceChannelStatus,
+  PermissionFlagsBits.ManageChannels,
+];
 
 export class DiscordClient {
   get botProfile(): BotProfile {
@@ -123,6 +139,18 @@ export class DiscordClient {
     if (this.#activityStatus !== undefined) {
       client.user.setActivity({ name: this.#activityStatus, type: ActivityType.Custom });
     }
+  }
+
+  statusChannel(channelId: string): StatusChannel | undefined {
+    const channel = this.#client.channels.cache.get(channelId);
+    if (channel?.type !== ChannelType.GuildVoice) return undefined;
+    const me = channel.guild.members.me;
+    return {
+      canShowStatus: me !== null && channel.permissionsFor(me).has(STATUS_PERMISSIONS),
+      setStatus: async (status) => {
+        await this.#client.rest.put(Routes.channelVoiceStatus(channelId), { body: { status } });
+      },
+    };
   }
 
   async stop(): Promise<void> {

@@ -48,9 +48,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
 
 - **`GuildPlayer`** owns one guild's queue, playback state, voice session and
   in-flight work. See [concurrency](decisions.md#concurrency-per-guild-serialization-and-epochs).
-  It tells its `PlaybackObserver`s (the player card and the metrics) when a
-  track starts or could not be played, when what the player shows changes,
-  and when playback ends and why.
+  It tells its `PlaybackObserver`s (the player card, the voice channel status
+  and the metrics) when a track starts or could not be played, when what the
+  player shows changes, and when playback ends and why.
 - **`PlayerRegistry`** creates a player on first use, drops it once it is idle,
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
@@ -91,11 +91,14 @@ module-level mutable state. The ports are where the tests substitute fakes.
 - **`PlayerCardPresenter`** is a `PlaybackObserver`. It keeps one live player
   card per guild (rendered by `playerCard`) and posts, edits, replaces and
   ends it. See [player card](#player-card).
+- **`VoiceStatusPresenter`** is a `PlaybackObserver`. It shows the playing
+  song as the status of the bot's voice channel and clears it when playback
+  ends. See [voice channel status](#voice-channel-status).
 - **`CommandRegistry`** pairs the command definitions (data sent to Discord)
   with their handlers (execution) and synchronizes the definitions.
 - **`DiscordClient`** wraps the discord.js `Client`: login, command
-  synchronization, presence, voice channel lookup, listener counts, gateway
-  state, shutdown.
+  synchronization, presence, voice channel lookup and status, listener counts,
+  gateway state, shutdown.
 - **`Metrics` / `MetricsServer`** hold the Prometheus registry and serve it on
   `GET /metrics`, with `GET /healthz` for container health checks. See
   [metrics](#metrics).
@@ -369,6 +372,24 @@ playback starts again. If
 Discord rejects the card as a reply, the plain embed is sent instead and the
 card is posted separately.
 
+### Voice channel status
+
+```text
+GuildPlayer ─trackStarted→ VoiceStatusPresenter    show "🎶 <title>", in ~1 s
+GuildPlayer ─playbackChanged→                      "⏸️ <title>" while paused; moved if the bot was moved
+GuildPlayer ─playbackEnded→                        clear it, in ~1 s
+shutdown                                           clear every status at once
+```
+
+Changes within the delay become one update, and a guild has at most one
+request to Discord in flight; an unchanged status is not sent again. The
+status is set only in a voice channel where the bot has Set Voice Channel
+Status and Manage Channels. Playback ends after the bot has left the channel,
+and Discord asks for Manage Channels to change the status of a channel the bot
+is not in. Without them, it logs `voice channel status not permitted` once
+per channel and sends nothing. A failed update is logged, and the next change
+tries again.
+
 ### Empty channel
 
 ```text
@@ -389,9 +410,9 @@ timer is cancelled whenever the player releases its session.
 ### Shutdown
 
 `SIGINT`/`SIGTERM` → `GracefulShutdown`: close the player registry (new
-requests rejected, streams aborted, FFmpeg killed, voice left) → destroy the
-gateway client → close the metrics server → flush logs → exit. See
-[operations](operations.md#graceful-shutdown).
+requests rejected, streams aborted, FFmpeg killed, voice left) → clear the
+voice channel statuses → destroy the gateway client → close the metrics
+server → flush logs → exit. See [operations](operations.md#graceful-shutdown).
 
 ### Metrics
 

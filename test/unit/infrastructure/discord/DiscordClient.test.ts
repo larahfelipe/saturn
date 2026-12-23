@@ -1,5 +1,12 @@
-import { ChannelType, Client, Collection, Events } from 'discord.js';
-import type { ClientUser, Guild, VoiceState } from 'discord.js';
+import {
+  ChannelType,
+  Client,
+  Collection,
+  Events,
+  PermissionFlagsBits,
+  PermissionsBitField,
+} from 'discord.js';
+import type { Channel, ClientUser, Guild, VoiceState } from 'discord.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VoiceChannelUnusableError } from '../../../../src/application/errors.ts';
@@ -128,6 +135,72 @@ describe(DiscordClient, () => {
       expect(withChannel({ joinable: false, memberCached: false }).voiceChannel(target)).toEqual({
         adapterCreator,
         bitrate: 96_000,
+      });
+    });
+  });
+
+  describe('voice channel status', () => {
+    interface StatusChannelSetup {
+      readonly granted?: readonly bigint[];
+      readonly memberCached?: boolean;
+      readonly type?: ChannelType;
+    }
+
+    function withStatusChannel({
+      granted = [PermissionFlagsBits.SetVoiceChannelStatus, PermissionFlagsBits.ManageChannels],
+      memberCached = true,
+      type = ChannelType.GuildVoice,
+    }: StatusChannelSetup = {}): DiscordClient {
+      const discord = create();
+      const me = {};
+      const channel = {
+        guild: { members: { me: memberCached ? me : null } },
+        id: VOICE_CHANNEL_ID,
+        permissionsFor: (member: unknown) => new PermissionsBitField(member === me ? granted : []),
+        type,
+      };
+      client.channels.cache.set(VOICE_CHANNEL_ID, channel as unknown as Channel);
+      return discord;
+    }
+
+    it('may show a status with Set Voice Channel Status and Manage Channels', () => {
+      expect(withStatusChannel().statusChannel(VOICE_CHANNEL_ID)?.canShowStatus).toBe(true);
+    });
+
+    it.each([
+      ['Manage Channels', [PermissionFlagsBits.SetVoiceChannelStatus]],
+      ['Set Voice Channel Status', [PermissionFlagsBits.ManageChannels]],
+    ])('may not show a status without %s', (_, granted) => {
+      expect(withStatusChannel({ granted }).statusChannel(VOICE_CHANNEL_ID)?.canShowStatus).toBe(
+        false,
+      );
+    });
+
+    it('may not show a status while its own member is not cached', () => {
+      expect(
+        withStatusChannel({ memberCached: false }).statusChannel(VOICE_CHANNEL_ID)?.canShowStatus,
+      ).toBe(false);
+    });
+
+    it.each([
+      ['a stage channel', ChannelType.GuildStageVoice],
+      ['a text channel', ChannelType.GuildText],
+    ])('finds no status channel in %s', (_, type) => {
+      expect(withStatusChannel({ type }).statusChannel(VOICE_CHANNEL_ID)).toBeUndefined();
+    });
+
+    it('finds no status channel it has not cached', () => {
+      expect(create().statusChannel(OTHER_CHANNEL_ID)).toBeUndefined();
+    });
+
+    it.each(['🎶 Never Gonna Give You Up', null])('sets the status to %s', async (status) => {
+      const discord = withStatusChannel();
+      const put = vi.spyOn(client.rest, 'put').mockResolvedValue(undefined);
+
+      await discord.statusChannel(VOICE_CHANNEL_ID)?.setStatus(status);
+
+      expect(put).toHaveBeenCalledExactlyOnceWith(`/channels/${VOICE_CHANNEL_ID}/voice-status`, {
+        body: { status },
       });
     });
   });

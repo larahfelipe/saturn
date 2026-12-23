@@ -273,6 +273,12 @@ structurally:
   and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and
   playback goes on. It never retries in a loop.
+- **The voice channel status needs Manage Channels too.** Saturn leaves the
+  channel before playback ends, and clearing a channel's status from outside
+  it needs Manage Channels. With Set Voice Channel Status alone, the last song
+  would stay shown after Saturn left, so the status is set only where both are
+  granted. Shown as the song's title alone, since YouTube titles usually name
+  the artist and the channel list cuts long statuses short.
 
 ## Requests
 
