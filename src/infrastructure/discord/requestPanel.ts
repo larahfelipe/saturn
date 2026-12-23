@@ -31,8 +31,6 @@ export interface RequestTarget {
   readonly requestId: string;
 }
 
-export const SWAP_PROMPT = 'Not the song you wanted? Pick another result.';
-
 const CUSTOM_ID_PATTERN =
   /^request:(swap|undo):(\d{17,20}):([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/u;
 /** Discord allows up to 25 options of at most 100 characters each. */

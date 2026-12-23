@@ -19,10 +19,11 @@ import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
+import { LOOP_LABELS, LOOP_NAMES } from './copy/loopText.ts';
+import { TRACK_FAILURE_REASONS } from './copy/trackFailureReasons.ts';
 import { excerpt, markdownLink, trackLink } from './format/markdown.ts';
 import { plural, truncate } from './format/text.ts';
 import { formatDuration, formatProgress, formatSpan } from './format/time.ts';
-import { TRACK_FAILURE_REASONS } from './replies.ts';
 import { COLORS } from './views/theme.ts';
 
 /** Who last changed playback, or which song could not be played, shown on the card. */
@@ -118,16 +119,6 @@ const NEXT_LOOP_MODE: Readonly<Record<LoopMode, LoopMode>> = {
   off: 'queue',
   queue: 'track',
   track: 'off',
-};
-const LOOP_NAMES: Readonly<Record<LoopMode, string>> = {
-  off: 'Off',
-  queue: 'Queue',
-  track: 'Song',
-};
-const LOOP_SUMMARIES: Readonly<Record<LoopMode, string | undefined>> = {
-  off: undefined,
-  queue: '🔁 Looping the queue',
-  track: '🔂 Looping this song',
 };
 const MAX_CHAPTER_TITLE = 100;
 const MAX_QUOTED_TITLE = 60;
@@ -339,7 +330,7 @@ function noteText(note: CardNote): string {
 
 function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): string {
   const [next] = upcoming;
-  const loopSummary = LOOP_SUMMARIES[loop];
+  const loopSummary = LOOP_LABELS[loop];
   if (next === undefined) {
     const empty = autoplay
       ? 'Nothing queued · 📻 autoplay picks the next song'

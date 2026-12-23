@@ -10,33 +10,7 @@ import type {
   StringSelectMenuInteraction,
 } from 'discord.js';
 
-import {
-  AlreadyPlayingError,
-  EmptyPlaylistError,
-  ExternalServiceError,
-  InvalidTrackUrlError,
-  NoAudioFormatError,
-  NoPreviousTrackError,
-  NoSuggestionsError,
-  NotInVoiceChannelError,
-  NotListeningError,
-  NotRequesterError,
-  PlaybackCancelledError,
-  PlayerUnavailableError,
-  QueueFullError,
-  QueuePositionError,
-  RateLimitedError,
-  RequestNotFoundError,
-  SeekPositionError,
-  SeekUnavailableError,
-  TrackNotFoundError,
-  TrackResolutionError,
-  TrackUnavailableError,
-  UserInputError,
-  VoiceChannelUnusableError,
-  VoiceConnectionError,
-} from '../../application/errors.ts';
-import type { VoiceChannelProblem } from '../../application/errors.ts';
+import { ExternalServiceError, UserInputError } from '../../application/errors.ts';
 import type {
   NowPlaying,
   PlayResult,
@@ -63,25 +37,25 @@ import type {
   Control,
   Reply,
 } from './commands.ts';
-import { boldTitle, trackLink } from './format/markdown.ts';
-import { plural } from './format/text.ts';
-import { formatDuration, startText } from './format/time.ts';
+import { userErrorMessage } from './copy/errorMessages.ts';
+import {
+  CONTROL_FAILED_MESSAGE,
+  IDLE_MESSAGE,
+  NO_SUGGESTIONS_MESSAGE,
+  NOT_IN_VOICE_CHANNEL_MESSAGE,
+  SERVER_ONLY_MESSAGE,
+  STALE_CONTROL_MESSAGE,
+  SUGGESTIONS_FAILED_MESSAGE,
+  UNEXPECTED_ERROR_MESSAGE,
+  UNKNOWN_COMMAND_MESSAGE,
+} from './copy/messages.ts';
+import { pickedMessage, suggestionsMessage, swappedMessage } from './copy/trackMessages.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction, SessionAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { parseQueuePage } from './queuePanel.ts';
 import type { QueuePageTarget } from './queuePanel.ts';
-import {
-  CONTROL_FAILED_MESSAGE,
-  EMPTY_QUEUE_MESSAGE,
-  IDLE_MESSAGE,
-  NOT_IN_VOICE_CHANNEL_MESSAGE,
-  nowPlayingEmbed,
-  queuedEmbed,
-  STALE_CONTROL_MESSAGE,
-  TRACK_FAILURE_REASONS,
-  withdrawnEmbed,
-} from './replies.ts';
+import { nowPlayingEmbed, queuedEmbed, withdrawnEmbed } from './replies.ts';
 import type { BotProfile } from './replies.ts';
 import { alternativeOption, parseRequestAction, requestRows, trackOption } from './requestPanel.ts';
 import type { RequestTarget } from './requestPanel.ts';
@@ -107,18 +81,6 @@ type NamedRunner<Context> = CommandRunner<Context> & {
 };
 
 type RepliableInteraction = CommandInteraction | ComponentInteraction;
-
-const UNEXPECTED_ERROR_MESSAGE = 'Something went wrong. Please try again later';
-const NO_SUGGESTIONS_MESSAGE = 'YouTube Music has no new songs like this one right now';
-const SUGGESTIONS_FAILED_MESSAGE =
-  'Something went wrong while looking for similar songs. Please try again later';
-
-const VOICE_CHANNEL_MESSAGES: Readonly<Record<VoiceChannelProblem, string>> = {
-  afk: 'I cannot play in the AFK channel. Join another voice channel, then try again',
-  full: 'Your voice channel is full',
-  'missing-permissions': 'I need permission to connect and speak in your voice channel',
-  stage: 'I cannot play in stage channels. Join a voice channel, then try again',
-};
 
 export class InteractionHandler {
   readonly #bot: () => BotProfile;
@@ -389,7 +351,7 @@ export class InteractionHandler {
       undo: !ephemeral,
     });
     const reply = ephemeral
-      ? { components, content: swappedText(result) }
+      ? { components, content: swappedMessage(result) }
       : { components, embeds: [swappedEmbed(result)] };
     try {
       await interaction.editReply(reply);
@@ -467,7 +429,7 @@ export class InteractionHandler {
     try {
       await interaction.editReply({
         components: suggestionRows(guildId, others),
-        content: pickedText(result),
+        content: pickedMessage(result),
       });
     } catch (error) {
       logger.error({ err: error }, 'failed to respond to interaction');
@@ -568,11 +530,15 @@ export class InteractionHandler {
     });
     if (command === undefined) {
       logger.warn({}, 'unknown command');
-      await this.#respond(interaction, { content: 'Unknown command', ephemeral: true }, logger);
+      await this.#respond(
+        interaction,
+        { content: UNKNOWN_COMMAND_MESSAGE, ephemeral: true },
+        logger,
+      );
       return;
     }
     if (!interaction.inCachedGuild()) {
-      const reply = { content: 'This command can only be used in a server', ephemeral: true };
+      const reply = { content: SERVER_ONLY_MESSAGE, ephemeral: true };
       await this.#respond(interaction, reply, logger);
       return;
     }
@@ -684,66 +650,6 @@ export class InteractionHandler {
   }
 }
 
-export function userErrorMessage(error: unknown): string | undefined {
-  if (error instanceof InvalidTrackUrlError) {
-    return 'That is not a YouTube video or playlist link. Check the link, or search by name';
-  }
-  if (error instanceof TrackNotFoundError) {
-    return 'No YouTube video matches your search. Try other words, or paste a link';
-  }
-  if (error instanceof NoAudioFormatError) {
-    return 'No suitable audio track was found for this video';
-  }
-  if (error instanceof EmptyPlaylistError) return 'That playlist has no videos I can play';
-  if (error instanceof AlreadyPlayingError) {
-    return 'Music is already playing. Use /play to add a song';
-  }
-  if (error instanceof NoSuggestionsError) {
-    return 'YouTube Music has no new songs like the last one right now';
-  }
-  if (error instanceof TrackUnavailableError) {
-    return `I cannot play that video: ${TRACK_FAILURE_REASONS[error.reason]}`;
-  }
-  if (error instanceof TrackResolutionError) {
-    return 'Something went wrong while searching for your song. Please try again later';
-  }
-  if (error instanceof VoiceChannelUnusableError) return VOICE_CHANNEL_MESSAGES[error.problem];
-  if (error instanceof NotInVoiceChannelError) return NOT_IN_VOICE_CHANNEL_MESSAGE;
-  if (error instanceof VoiceConnectionError) {
-    return 'I could not join your voice channel. Please try again later';
-  }
-  if (error instanceof NoPreviousTrackError) return 'There is no previous song to go back to';
-  if (error instanceof NotListeningError) {
-    return 'You need to be in my voice channel to do that';
-  }
-  if (error instanceof RateLimitedError) {
-    const seconds = Math.ceil(error.retryAfterMs / 1000);
-    return `You are adding songs too quickly. Please try again in ${plural(seconds, 'second')}`;
-  }
-  if (error instanceof QueueFullError) {
-    return `The queue is full (${error.limit} songs). Remove a song, or wait for one to finish`;
-  }
-  if (error instanceof QueuePositionError) {
-    if (error.size === 0) return EMPTY_QUEUE_MESSAGE;
-    return `There is no song at that position. The queue has ${plural(error.size, 'song')}`;
-  }
-  if (error instanceof PlaybackCancelledError) {
-    return 'Playback was stopped before your song could be added';
-  }
-  if (error instanceof PlayerUnavailableError) {
-    return 'Saturn is shutting down. Please try again later';
-  }
-  if (error instanceof RequestNotFoundError) return 'That song is no longer in the queue';
-  if (error instanceof SeekPositionError) {
-    return `That is past the end of the song, which lasts ${formatDuration(error.durationMs)}`;
-  }
-  if (error instanceof SeekUnavailableError) return 'A live stream cannot jump to a time';
-  if (error instanceof NotRequesterError) {
-    return 'Only the member who added this song can change it';
-  }
-  return undefined;
-}
-
 function commandOrigin(interaction: CommandInteraction<'cached'>): CommandOrigin {
   return {
     channelId: interaction.channelId,
@@ -763,12 +669,6 @@ function messageText(message: Message): string {
     .join('\n');
 }
 
-function pickedText(result: PlayResult): string {
-  if (result.status !== 'queued') return `Playing ${boldTitle(result.track)}`;
-  const added = `Added ${boldTitle(result.track)} to the queue at position ${result.position}`;
-  return result.startsInMs === undefined ? added : `${added}\n${startText(result.startsInMs)}`;
-}
-
 function pickedValue(interaction: StringSelectMenuInteraction): string | undefined {
   const [picked] = interaction.values;
   return interaction.component.options.find(({ value }) => value === picked)?.value;
@@ -783,7 +683,7 @@ function suggestionsReply(guildId: string, found: Suggestions | undefined): Repl
       guildId,
       suggestions.map((suggestion) => alternativeOption(suggestion)),
     ),
-    content: `Songs like ${boldTitle(track)} on YouTube Music:`,
+    content: suggestionsMessage(track),
   };
 }
 
@@ -791,11 +691,6 @@ function swappedEmbed(result: SwapResult) {
   return result.status === 'queued'
     ? queuedEmbed(result.track, result.position, result.startsInMs)
     : nowPlayingEmbed(result.track);
-}
-
-function swappedText(result: SwapResult): string {
-  const swapped = `Swapped for ${trackLink(result.track)}`;
-  return result.status === 'queued' ? `${swapped} at position ${result.position}` : swapped;
 }
 
 function toControl(

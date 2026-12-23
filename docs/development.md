@@ -108,8 +108,9 @@ in the `Dockerfile` together.
 3. **Keep rules out of the Discord layer.** Playback changes go through
    `PlaybackService`, which checks the member's voice channel and the request
    rate, and `GuildPlayer`, which serializes them per guild. A refusal the
-   member can act on is a `UserInputError` subclass with a message in
-   `userErrorMessage`; anything else gets the generic reply and is logged.
+   member can act on is a `UserInputError` subclass with an entry in
+   `copy/errorMessages.ts`; anything else gets the generic reply and is
+   logged. What Saturn says lives in `copy/`, next to that table.
 4. **Add a card button, if it has one,** as a `Control` kind, handled by
    `runControl` and described by `controlMessage`, so the command and the
    button share one path and the same note on the card.
@@ -161,7 +162,8 @@ dashboard or the alert rules in `docs/monitoring` and run the rule tests (see
   reason after `--`. Unused ones fail the lint.
 - **Errors:** throw a `SaturnError` subclass that says what failed. Errors
   users can act on extend `UserInputError`; failures of YouTube, Discord voice
-  or FFmpeg extend `ExternalServiceError`. Map new ones in `userErrorMessage`.
+  or FFmpeg extend `ExternalServiceError`. Map new ones in
+  `copy/errorMessages.ts`.
   Keep the original error as `cause`.
 - **Async work:** accept an `AbortSignal` for anything cancellable, and release
   resources on every path: success, failure and abort.

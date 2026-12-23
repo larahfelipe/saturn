@@ -1,6 +1,5 @@
 import type { APIEmbed } from 'discord.js';
 
-import type { TrackFailure } from '../../application/errors.ts';
 import type {
   NowPlaying,
   QueuedPlaylist,
@@ -8,6 +7,7 @@ import type {
 } from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track } from '../../domain/music/Track.ts';
+import { LOOP_LABELS } from './copy/loopText.ts';
 import { markdownLink, trackLink } from './format/markdown.ts';
 import { plural } from './format/text.ts';
 import { formatDuration, formatPosition, formatProgress, startText } from './format/time.ts';
@@ -18,54 +18,7 @@ export interface BotProfile {
   readonly username: string;
 }
 
-export const IDLE_MESSAGE = 'Nothing is playing right now. Use /play to start a song';
-export const EMPTY_QUEUE_MESSAGE = 'The queue is empty';
-export const QUEUE_CLEARED_MESSAGE = 'Queue cleared 🧹';
-export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const QUEUE_PAGE_SIZE = 10;
-export const AUTOPLAY_MESSAGES = {
-  off: 'Autoplay disabled',
-  on: 'Autoplay enabled 📻 Songs like the last one will play once the queue ends',
-} as const;
-/** Why a song could not be played, to end a sentence with. */
-export const TRACK_FAILURE_REASONS: Readonly<Record<TrackFailure, string>> = {
-  'age-restricted': 'it is age-restricted',
-  lookup: 'looking it up on YouTube failed',
-  'members-only': 'it is for channel members only',
-  'no-audio': 'it has no audio I can play',
-  'not-found': 'it was removed or does not exist',
-  'not-started': 'it has not started yet',
-  playback: 'its audio stream failed',
-  'premium-only': 'it needs YouTube Premium',
-  private: 'it is private',
-  'region-blocked': 'it is blocked where I am',
-};
-export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
-  off: 'Loop disabled ➡️',
-  queue: 'Looping the queue 🔁',
-  track: 'Looping the current song 🔂',
-};
-const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
-  off: undefined,
-  queue: '🔁 Looping the queue',
-  track: '🔂 Looping this song',
-};
-export const ALREADY_PAUSED_MESSAGE = 'The song is already paused. Use /resume to continue';
-export const NOT_PAUSED_MESSAGE = 'The song is already playing';
-export const NOT_IN_VOICE_CHANNEL_MESSAGE = 'Join a voice channel first, then try again';
-export const NO_LINK_MESSAGE = 'That message has no YouTube video or playlist link';
-export const CONTROL_FAILED_MESSAGE = 'That cannot be done right now. Please try again in a moment';
-export const STALE_CONTROL_MESSAGE =
-  'This control is out of date. Use the latest player card or a slash command';
-export const CONTROL_MESSAGES: Readonly<
-  Record<'pause' | 'previous' | 'resume' | 'skip' | 'stop', string>
-> = {
-  pause: 'Playback paused ⏸️',
-  previous: 'Went back a song ⏮️',
-  resume: 'Playback resumed ▶️',
-  skip: 'Song skipped ⏭️',
-  stop: 'Playback stopped 🛑',
-};
 
 const NOW_PLAYING_ICON =
   'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true';

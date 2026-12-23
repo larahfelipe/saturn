@@ -9,7 +9,26 @@ import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track, TrackChapter } from '../../domain/music/Track.ts';
 import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
-import { trackLink } from './format/markdown.ts';
+import { LOOP_MESSAGES } from './copy/loopText.ts';
+import {
+  ALREADY_PAUSED_MESSAGE,
+  AUTOPLAY_MESSAGES,
+  CONTROL_FAILED_MESSAGE,
+  CONTROL_MESSAGES,
+  EMPTY_QUEUE_MESSAGE,
+  IDLE_MESSAGE,
+  missingOptionMessage,
+  NO_LINK_MESSAGE,
+  NOT_IN_VOICE_CHANNEL_MESSAGE,
+  NOT_PAUSED_MESSAGE,
+  PONG_MESSAGE,
+  POSITION_HINT,
+  queryTooLongMessage,
+  QUEUE_CLEARED_MESSAGE,
+  QUEUE_SHUFFLED_MESSAGE,
+  SWAP_PROMPT,
+} from './copy/messages.ts';
+import { movedMessage, removedMessage, skippedToMessage } from './copy/trackMessages.ts';
 import { truncate } from './format/text.ts';
 import { formatDuration, parsePosition } from './format/time.ts';
 import { healthEmbed } from './healthPanel.ts';
@@ -18,28 +37,16 @@ import type { SessionAction } from './playerCard.ts';
 import type { CardClaim, EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
-  ALREADY_PAUSED_MESSAGE,
-  AUTOPLAY_MESSAGES,
-  CONTROL_FAILED_MESSAGE,
-  CONTROL_MESSAGES,
-  EMPTY_QUEUE_MESSAGE,
-  IDLE_MESSAGE,
-  LOOP_MESSAGES,
-  NO_LINK_MESSAGE,
-  NOT_IN_VOICE_CHANNEL_MESSAGE,
-  NOT_PAUSED_MESSAGE,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   playlistEmbed,
-  QUEUE_CLEARED_MESSAGE,
-  QUEUE_SHUFFLED_MESSAGE,
   queuedEmbed,
   queueEmbed,
   queuePages,
   standardEmbed,
 } from './replies.ts';
 import type { BotProfile } from './replies.ts';
-import { alternativeOption, requestRows, SWAP_PROMPT } from './requestPanel.ts';
+import { alternativeOption, requestRows } from './requestPanel.ts';
 
 /** A choice Discord shows under an option as a member types it. */
 export interface AutocompleteChoice {
@@ -117,8 +124,6 @@ export type MessageCommandHandler = CommandRunner<MessageCommandContext>;
 /** Discord's limits on autocomplete choices. */
 const MAX_CHOICES = 25;
 const MAX_CHOICE_LENGTH = 100;
-
-const POSITION_HINT = 'Use a time like 1:23 or 83, or pick one of the chapters';
 
 interface HelpSection {
   readonly commands: readonly CommandName[];
@@ -231,7 +236,7 @@ export function createCommandHandlers(
       const query = context.option('query');
       if (query === undefined) return missingOption('song query');
       if (query.length > MAX_QUERY_LENGTH) {
-        return privately(`The song query can have at most ${MAX_QUERY_LENGTH} characters`);
+        return privately(queryTooLongMessage(MAX_QUERY_LENGTH));
       }
       return queueRequest(dependencies, context, query, next);
     },
@@ -271,7 +276,7 @@ export function createCommandHandlers(
         const to = integerOption('to');
         if (from === undefined || to === undefined) return missingOption('position');
         const track = playback.move(guildId, voiceChannelId, from, to);
-        return queueChanged(`Moved ${trackLink(track)} to position ${to}`);
+        return queueChanged(movedMessage(track, to));
       },
     },
     nowplaying: {
@@ -284,7 +289,7 @@ export function createCommandHandlers(
       },
     },
     pause: control({ kind: 'pause' }),
-    ping: { execute: () => ({ content: 'Pong! 🏓' }) },
+    ping: { execute: () => ({ content: PONG_MESSAGE }) },
     play: play(false),
     playnext: play(true),
     previous: control({ kind: 'previous' }),
@@ -299,7 +304,7 @@ export function createCommandHandlers(
         const position = integerOption('position');
         if (position === undefined) return missingOption('position');
         const track = playback.remove(guildId, voiceChannelId, position);
-        return queueChanged(`Removed ${trackLink(track)} from the queue`);
+        return queueChanged(removedMessage(track));
       },
     },
     resume: control({ kind: 'resume' }),
@@ -322,7 +327,7 @@ export function createCommandHandlers(
         const position = integerOption('position');
         if (position === undefined) return missingOption('position');
         const track = playback.skipTo(guildId, voiceChannelId, position);
-        return queueChanged(`Skipped to ${trackLink(track)} ⏭️`);
+        return queueChanged(skippedToMessage(track));
       },
     },
     stop: control({ kind: 'stop' }),
@@ -541,7 +546,7 @@ function chaptersMatching(chapters: readonly TrackChapter[], text: string): Trac
 }
 
 function missingOption(name: string): Reply {
-  return privately(`Missing ${name} option`);
+  return privately(missingOptionMessage(name));
 }
 
 async function queueRequest(
