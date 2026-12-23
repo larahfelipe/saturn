@@ -338,7 +338,14 @@ describe(endedCard, () => {
     ['channel-empty', undefined, 'Everyone left <#223456789012345678>, so I left too.'],
     ['connection-lost', undefined, 'The voice connection was lost.'],
   ] as const)('explains playback that ended as %s', (reason, note, explanation) => {
-    const payload = endedCard({ channelId: '223456789012345678', note, reason, recap: undefined });
+    const payload = endedCard({
+      channelId: '223456789012345678',
+      guildId: GUILD,
+      note,
+      offers: false,
+      reason,
+      recap: undefined,
+    });
 
     expect(texts(payload)).toEqual(['### ⏹️ Playback ended', explanation]);
     expect(buttons(payload)).toEqual([]);
@@ -348,7 +355,9 @@ describe(endedCard, () => {
   it('mentions the last skip when the queue finished after it', () => {
     const payload = endedCard({
       channelId: undefined,
+      guildId: GUILD,
       note: { kind: 'skip', track: TRACK, userId: '300000000000000003' },
+      offers: false,
       reason: 'finished',
       recap: undefined,
     });
@@ -370,14 +379,48 @@ describe(endedCard, () => {
       '-# 20 songs · 1 hour 5 minutes · from 2 people',
     ],
   ])('sums up the session %#', (recap, line) => {
-    const payload = endedCard({ channelId: undefined, reason: 'finished', recap });
+    const payload = endedCard({
+      channelId: undefined,
+      guildId: GUILD,
+      offers: false,
+      reason: 'finished',
+      recap,
+    });
 
     expect(texts(payload).at(-1)).toBe(line);
+  });
+
+  it('offers to play the session again, or songs like it', () => {
+    const payload = endedCard({
+      channelId: undefined,
+      guildId: GUILD,
+      offers: true,
+      reason: 'finished',
+      recap: { durationMs: 20_000, requesters: 1, songs: 1 },
+    });
+
+    expect(texts(payload).at(-1)).toBe('-# 1 song · 1 minute · from 1 person');
+    expect(buttons(payload)).toEqual([
+      {
+        custom_id: `player:replay:${GUILD}`,
+        emoji: { name: '🔄' },
+        label: 'Play again',
+        style: ButtonStyle.Primary,
+        type: ComponentType.Button,
+      },
+      {
+        custom_id: `player:radio:${GUILD}`,
+        emoji: { name: '📻' },
+        label: 'Keep the vibe',
+        style: ButtonStyle.Secondary,
+        type: ComponentType.Button,
+      },
+    ]);
   });
 });
 
 describe(parsePlayerAction, () => {
-  it.each(['shuffle', 'previous', 'similar', 'autoplay'] as const)(
+  it.each(['shuffle', 'previous', 'similar', 'autoplay', 'replay', 'radio'] as const)(
     'reads the %s action of a player button',
     (action) => {
       expect(parsePlayerAction(`player:${action}:${GUILD}`)).toEqual({ action, guildId: GUILD });

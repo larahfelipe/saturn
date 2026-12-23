@@ -15,11 +15,17 @@ export type UnavailableReason =
 
 export type VoiceChannelProblem = 'afk' | 'full' | 'missing-permissions' | 'stage';
 
+export abstract class UserInputError extends SaturnError {}
+
+export class AlreadyPlayingError extends UserInputError {
+  constructor() {
+    super('Playback already started');
+  }
+}
+
 export abstract class ExternalServiceError extends SaturnError {}
 
 export class AudioStreamError extends ExternalServiceError {}
-
-export abstract class UserInputError extends SaturnError {}
 
 export class EmptyPlaylistError extends UserInputError {
   constructor() {
@@ -42,6 +48,12 @@ export class NoAudioFormatError extends ExternalServiceError {
 export class NoPreviousTrackError extends UserInputError {
   constructor() {
     super('No track played before the current one');
+  }
+}
+
+export class NoSuggestionsError extends UserInputError {
+  constructor() {
+    super('No new song is like the seed');
   }
 }
 

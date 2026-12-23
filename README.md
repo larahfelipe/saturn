@@ -56,7 +56,7 @@
 - **Live Player Card**: One card per server shows the song's artwork, artist, a live countdown, what plays next and who changed what.
   When a song cannot be played, the next card says which one was skipped and why, e.g. private, removed or blocked in the bot's region.
   In a long video whose description lists chapters, it also shows the chapter playing.
-  Its buttons go back a song, pause, skip, stop, loop, shuffle, turn autoplay on or off and show the queue, updating the card in place. When playback ends, it sums up the session.
+  Its buttons go back a song, pause, skip, stop, loop, shuffle, turn autoplay on or off and show the queue, updating the card in place. When playback ends, it sums up the session and offers 🔄 Play again, which queues the session's songs again, and 📻 Keep the vibe, which plays a song like the last one with autoplay on.
 - **Song in the Channel Status**: The voice channel's status shows the song playing, or that it is paused, so the server sees it in the channel list. Needs the optional permissions in [operations](docs/operations.md#discord-application).
 - **Similar Songs**: The card's ✨ Similar button privately lists five songs from YouTube Music's radio for the current song; picking one queues it.
 - **Autoplay**: Once the queue runs out, keep playing songs like the last one from YouTube Music's radio, picked and loaded before the current song ends. Any song a member queues comes first.

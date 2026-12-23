@@ -1,4 +1,5 @@
 import type { TrackFailure } from '../../application/errors.ts';
+import { MAX_QUEUE_LENGTH } from '../../application/music/GuildPlayer.ts';
 import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
 import type {
@@ -33,6 +34,12 @@ export interface CardMessage {
   readonly id: string;
 }
 
+export interface EndedSession {
+  readonly last: Track;
+  /** Each song once, in the order it first played; at most a full queue. */
+  readonly played: readonly Track[];
+}
+
 export interface PlaybackView {
   nowPlaying(guildId: string): NowPlaying | undefined;
   upcoming(guildId: string): readonly Track[];
@@ -62,10 +69,20 @@ interface LiveCard {
   /** Whether the note stays for the track that starts next, as a skip or previous does. */
   noteCarries: boolean;
   pending: 'edit' | 'post' | undefined;
-  readonly recap: { readonly requesters: Set<string>; songs: number; readonly startedAt: number };
+  readonly recap: Recap;
   shown: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
   warned: boolean;
+}
+
+interface Recap {
+  /** Counts as played once the next track starts or playback ends, unless it fails first. */
+  current: Track | undefined;
+  last: Track | undefined;
+  readonly played: Map<string, Track>;
+  readonly requesters: Set<string>;
+  songs: number;
+  readonly startedAt: number;
 }
 
 /**
@@ -82,6 +99,7 @@ export class PlayerCardPresenter implements PlaybackObserver {
   readonly #channels: (channelId: string) => CardChannel | undefined;
   readonly #logger: Logger;
   readonly #now: () => number;
+  readonly #offers = new Map<string, { readonly card: LiveCard; readonly session: EndedSession }>();
   readonly #playback: PlaybackView;
   readonly #updateDelayMs: number;
 
@@ -149,6 +167,12 @@ export class PlayerCardPresenter implements PlaybackObserver {
     }
     this.#cards.clear();
     this.#channelIds.clear();
+    this.#offers.clear();
+  }
+
+  endedSession(guildId: string, messageId: string): EndedSession | undefined {
+    const offer = this.#offers.get(guildId);
+    return offer?.card.message?.id === messageId ? offer.session : undefined;
   }
 
   isLive(guildId: string, messageId: string): boolean {
@@ -170,10 +194,20 @@ export class PlayerCardPresenter implements PlaybackObserver {
     clearTimeout(card.chapterTimer);
     card.chapterTimer = undefined;
     const { recap } = card;
+    countPlayed(recap);
     const attribution = this.#attribution?.guildId === guildId ? this.#attribution : undefined;
+    const { last } = recap;
+    if (last !== undefined) {
+      this.#offers.set(guildId, {
+        card,
+        session: { last, played: recap.played.values().toArray() },
+      });
+    }
     card.ended = {
       channelId: card.channelId,
+      guildId,
       note: attribution?.note ?? (card.noteCarries ? card.note : undefined),
+      offers: last !== undefined,
       reason,
       recap: {
         durationMs: this.#now() - recap.startedAt,
@@ -220,6 +254,7 @@ export class PlayerCardPresenter implements PlaybackObserver {
     const card = this.#cards.get(guildId);
     if (card === undefined) return;
     card.recap.songs--;
+    card.recap.current = undefined;
     const count = card.note?.kind === 'failed' ? card.note.count + 1 : 1;
     card.note = { count, failure, kind: 'failed', track };
     card.noteCarries = true;
@@ -228,9 +263,12 @@ export class PlayerCardPresenter implements PlaybackObserver {
   trackStarted(guildId: string, track: Track): void {
     let card = this.#cards.get(guildId);
     if (card === undefined) {
+      this.#withdrawOffer(guildId);
       card = newCard(this.#now());
       this.#cards.set(guildId, card);
     }
+    countPlayed(card.recap);
+    card.recap.current = track;
     card.recap.songs++;
     card.recap.requesters.add(track.requestedBy);
     if (card.noteCarries) card.noteCarries = false;
@@ -275,8 +313,10 @@ export class PlayerCardPresenter implements PlaybackObserver {
       for (;;) {
         const { ended, message } = card;
         if (ended !== undefined) {
-          if (message !== undefined) await this.#edit(card, message, endedCard(ended));
-          return;
+          if (message === undefined) return;
+          await this.#edit(card, message, endedCard(ended));
+          if (card.ended === ended) return;
+          continue;
         }
         const { pending } = card;
         card.pending = undefined;
@@ -386,6 +426,24 @@ export class PlayerCardPresenter implements PlaybackObserver {
     card.warned = true;
     this.#logger.warn({ err: error }, 'player card unavailable');
   }
+
+  #withdrawOffer(guildId: string): void {
+    const offer = this.#offers.get(guildId);
+    if (offer === undefined) return;
+    this.#offers.delete(guildId);
+    const { card } = offer;
+    if (card.ended === undefined) return;
+    card.ended = { ...card.ended, offers: false };
+    void this.#flush(guildId, card);
+  }
+}
+
+function countPlayed(recap: Recap): void {
+  const { current, played } = recap;
+  if (current === undefined) return;
+  recap.current = undefined;
+  recap.last = current;
+  if (played.size < MAX_QUEUE_LENGTH && !played.has(current.url)) played.set(current.url, current);
 }
 
 function newCard(now: number): LiveCard {
@@ -400,7 +458,14 @@ function newCard(now: number): LiveCard {
     note: undefined,
     noteCarries: false,
     pending: undefined,
-    recap: { requesters: new Set(), songs: 0, startedAt: now },
+    recap: {
+      current: undefined,
+      last: undefined,
+      played: new Map(),
+      requesters: new Set(),
+      songs: 0,
+      startedAt: now,
+    },
     shown: undefined,
     timer: undefined,
     warned: false,

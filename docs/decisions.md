@@ -226,6 +226,13 @@ structurally:
   itself. Queued songs get a compact reply with Undo but no playback controls.
   The Previous button is disabled until a song has played before the current
   one.
+- **The ended card restarts, never adds.** Play again and Keep the vibe work
+  only while nothing plays and no request is on its way, so a late press
+  cannot add a whole session to one that is running; `/play` adds songs. Only
+  the latest ended card offers them. Play again queues each song once, at most
+  a full queue, so it always fits. Keep the vibe is autoplay seeded with the
+  last song rather than a new mode, so it costs one radio request and then
+  behaves like autoplay turned on by the member.
 - **Edits are coalesced.** Changes within 1 s become one edit, with one
   request in flight per card, which stays far below Discord's rate limits
   during bursts such as several queued songs or repeated button presses.

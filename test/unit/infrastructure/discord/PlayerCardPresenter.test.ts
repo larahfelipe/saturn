@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.ts';
 import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
 import type { Track, TrackChapter } from '../../../../src/domain/music/Track.ts';
 import type { CardPayload } from '../../../../src/infrastructure/discord/playerCard.ts';
@@ -110,6 +111,13 @@ describe(PlayerCardPresenter, () => {
     await settle();
     const message = channel.messages.at(-1);
     if (message === undefined) throw new Error('no card posted');
+    return message;
+  }
+
+  async function endPosted(): Promise<FakeCardMessage> {
+    const message = await startPosted();
+    presenter.playbackEnded(GUILD, 'finished');
+    await vi.advanceTimersByTimeAsync(0);
     return message;
   }
 
@@ -485,7 +493,7 @@ describe(PlayerCardPresenter, () => {
   });
 
   describe('end of playback', () => {
-    it('turns the card into a summary without buttons', async () => {
+    it('turns the card into a summary that offers to play the session again', async () => {
       presenter.useChannel(GUILD, TEXT_CHANNEL);
       start('aaaaaaaaaaa', '100000000000000001');
       await settle();
@@ -499,7 +507,9 @@ describe(PlayerCardPresenter, () => {
       const ended = contents(channel.messages[1]?.edits[0]);
       expect(ended).toContain('Everyone left <#voice-1>, so I left too.');
       expect(ended).toContain('2 songs · 10 minutes · from 2 people');
-      expect(ended).not.toContain('custom_id');
+      expect(ended).toContain(`player:replay:${GUILD}`);
+      expect(ended).toContain(`player:radio:${GUILD}`);
+      expect(ended).not.toContain(`player:pause:${GUILD}`);
       presenter.playbackChanged(GUILD);
       await settle();
       expect(channel.messages[1]?.edits).toHaveLength(1);
@@ -537,6 +547,101 @@ describe(PlayerCardPresenter, () => {
 
       expect(channel.messages).toHaveLength(2);
       expect(channel.messages[0]?.deleted).toBe(false);
+    });
+  });
+
+  describe('ended sessions', () => {
+    it('remembers each song that played once, in order, and the last one', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      const first = start('aaaaaaaaaaa');
+      const second = start('bbbbbbbbbbb');
+      const again = start('aaaaaaaaaaa');
+      const failed = start('ccccccccccc');
+      presenter.trackFailed(GUILD, failed, 'lookup');
+      await settle();
+      const message = channel.messages.at(-1);
+
+      presenter.playbackEnded(GUILD, 'finished');
+
+      expect(presenter.endedSession(GUILD, message?.id ?? '')).toEqual({
+        last: again,
+        played: [first, second],
+      });
+    });
+
+    it('remembers at most a full queue of songs', async () => {
+      presenter.useChannel(GUILD, TEXT_CHANNEL);
+      const tracks = Array.from({ length: MAX_QUEUE_LENGTH + 1 }, (_, index) =>
+        start(`song${String(index).padStart(7, '0')}`),
+      );
+      await settle();
+      const message = channel.messages.at(-1);
+
+      presenter.playbackEnded(GUILD, 'finished');
+
+      const session = presenter.endedSession(GUILD, message?.id ?? '');
+      expect(session?.played).toEqual(tracks.slice(0, MAX_QUEUE_LENGTH));
+      expect(session?.last).toBe(tracks.at(-1));
+    });
+
+    it('offers nothing for a session whose songs all failed', async () => {
+      const message = await startPosted();
+      presenter.trackFailed(GUILD, makeTrack({ id: 'aaaaaaaaaaa' }), 'playback');
+
+      presenter.playbackEnded(GUILD, 'finished');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(message.edits[0])).not.toContain('custom_id');
+      expect(presenter.endedSession(GUILD, message.id)).toBeUndefined();
+    });
+
+    it('answers only for the ended card itself', async () => {
+      const message = await endPosted();
+
+      expect(presenter.endedSession(GUILD, message.id)).toBeDefined();
+      expect(presenter.endedSession(GUILD, 'another-message')).toBeUndefined();
+      expect(presenter.endedSession('999999999999999999', message.id)).toBeUndefined();
+    });
+
+    it('takes the offers off the ended card once a new session starts', async () => {
+      const message = await endPosted();
+
+      start('bbbbbbbbbbb');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(message.edits).toHaveLength(2);
+      expect(contents(message.edits[1])).toContain('The queue finished.');
+      expect(contents(message.edits[1])).not.toContain('custom_id');
+      expect(presenter.endedSession(GUILD, message.id)).toBeUndefined();
+    });
+
+    it('takes the offers off an ended card that was still being edited', async () => {
+      const message = await startPosted();
+      presenter.playbackEnded(GUILD, 'finished');
+
+      start('bbbbbbbbbbb');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(contents(message.edits[0])).toContain('custom_id');
+      expect(contents(message.edits.at(-1))).not.toContain('custom_id');
+    });
+
+    it('offers nothing once the ended card cannot be edited', async () => {
+      const message = await startPosted();
+      message.failEdits = true;
+
+      presenter.playbackEnded(GUILD, 'finished');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(presenter.endedSession(GUILD, message.id)).toBeUndefined();
+    });
+
+    it('forgets the ended sessions once disposed', async () => {
+      const message = await endPosted();
+
+      presenter.dispose();
+
+      expect(presenter.endedSession(GUILD, message.id)).toBeUndefined();
     });
   });
 

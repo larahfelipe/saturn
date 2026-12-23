@@ -12,6 +12,9 @@ import type {
   GuildPlayer,
   NowPlaying,
   PlayResult,
+  RadioRequest,
+  ReplayRequest,
+  ReplayResult,
   SwapRequest,
   SwapResult,
   Withdrawal,
@@ -36,6 +39,16 @@ export const PLAY_RATE_LIMIT = { limit: 5, windowMs: 10_000 } as const;
 
 export interface PlaybackServiceOptions {
   readonly playLimiter?: RateLimiter;
+}
+
+export interface RadioCommand extends Omit<RadioRequest, 'voiceChannelId'> {
+  readonly guildId: string;
+  readonly voiceChannelId: string | undefined;
+}
+
+export interface ReplayCommand extends Omit<ReplayRequest, 'voiceChannelId'> {
+  readonly guildId: string;
+  readonly voiceChannelId: string | undefined;
 }
 
 export interface Suggestions {
@@ -123,6 +136,13 @@ export class PlaybackService {
     );
   }
 
+  async replay(command: ReplayCommand): Promise<ReplayResult> {
+    const { guildId, voiceChannelId, ...request } = command;
+    if (voiceChannelId === undefined) throw new NotInVoiceChannelError();
+    this.#limitPlay(request.requestedBy);
+    return this.#registry.acquire(guildId).replay({ ...request, voiceChannelId });
+  }
+
   resume(guildId: string, voiceChannelId: string | undefined): boolean {
     return this.#control(guildId, voiceChannelId, (player) => player.resume()) ?? false;
   }
@@ -144,6 +164,13 @@ export class PlaybackService {
     return (
       this.#control(guildId, voiceChannelId, (player) => player.skipTo(position)) ?? emptyQueue()
     );
+  }
+
+  async startRadio(command: RadioCommand): Promise<Track> {
+    const { guildId, voiceChannelId, ...request } = command;
+    if (voiceChannelId === undefined) throw new NotInVoiceChannelError();
+    this.#limitPlay(request.requestedBy);
+    return this.#registry.acquire(guildId).startRadio({ ...request, voiceChannelId });
   }
 
   stop(guildId: string, voiceChannelId: string | undefined): boolean {

@@ -4,8 +4,10 @@ import type { PlaybackEvent, PlaybackState } from '../../domain/music/PlaybackSt
 import type { Track } from '../../domain/music/Track.ts';
 import { TrackQueue } from '../../domain/music/TrackQueue.ts';
 import {
+  AlreadyPlayingError,
   EmptyPlaylistError,
   NoPreviousTrackError,
+  NoSuggestionsError,
   NotListeningError,
   NotRequesterError,
   PlaybackCancelledError,
@@ -78,6 +80,24 @@ export interface QueuedPlaylist {
   readonly count: number;
   readonly title: string;
   readonly url: string;
+}
+
+export interface RadioRequest {
+  readonly played: readonly Track[];
+  readonly requestedBy: string;
+  readonly seed: Track;
+  readonly voiceChannelId: string;
+}
+
+export interface ReplayRequest {
+  readonly requestedBy: string;
+  readonly tracks: readonly Track[];
+  readonly voiceChannelId: string;
+}
+
+export interface ReplayResult {
+  readonly count: number;
+  readonly track: Track;
 }
 
 export interface SwapRequest {
@@ -299,15 +319,7 @@ export class GuildPlayer {
   }
 
   async play(request: PlayRequest): Promise<PlayResult> {
-    if (this.#disposed) throw new PlayerUnavailableError();
-    this.assertListener(request.voiceChannelId);
-    if (this.#queue.size + this.#pending >= this.#maxQueueLength) {
-      throw new QueueFullError(this.#maxQueueLength);
-    }
-    const epoch = this.#epoch.signal;
-    this.#target ??= request.voiceChannelId;
-    this.#pending++;
-    try {
+    return this.#request(request.voiceChannelId, async (epoch) => {
       const { query, requestedBy } = request;
       const requestedAt = performance.now();
       const resolution = this.#resolver.resolve(
@@ -326,11 +338,8 @@ export class GuildPlayer {
         },
         () => undefined,
       );
-      return await this.#serialize(() => this.#play(request, resolution, epoch));
-    } finally {
-      this.#pending--;
-      if (this.#pending === 0) this.#settle();
-    }
+      return this.#serialize(() => this.#play(request, resolution, epoch));
+    });
   }
 
   /**
@@ -359,6 +368,32 @@ export class GuildPlayer {
     this.#refreshPreload();
     this.#changed();
     return entry.track;
+  }
+
+  /** Plays `tracks` again from the first, as songs the member requested. */
+  async replay(request: ReplayRequest): Promise<ReplayResult> {
+    const { requestedBy, tracks, voiceChannelId } = request;
+    return this.#request(
+      voiceChannelId,
+      (epoch) =>
+        this.#serialize(async () => {
+          epoch.throwIfAborted();
+          const entries = tracks.map((track): QueueEntry => ({
+            requestId: this.#requestIds(),
+            source: undefined,
+            track: { ...track, requestedBy },
+          }));
+          const { first, queued, session } = await this.#admit(
+            entries,
+            voiceChannelId,
+            false,
+            epoch,
+          );
+          if (!this.#start(session, epoch)) this.#changed();
+          return { count: queued.length, track: first.track };
+        }),
+      { fresh: true },
+    );
   }
 
   resume(): boolean {
@@ -432,6 +467,40 @@ export class GuildPlayer {
     return entry.track;
   }
 
+  /** Plays a song like `seed` that is not in `played`, and turns autoplay on for the member. */
+  async startRadio(request: RadioRequest): Promise<Track> {
+    const { played, requestedBy, seed, voiceChannelId } = request;
+    return this.#request(
+      voiceChannelId,
+      async (epoch) => {
+        const suggestions = await untilAborted(this.#suggester.suggest(seed), epoch);
+        const taken = new Set([seed, ...played].map(({ url }) => url));
+        const suggestion = suggestions.find(
+          ({ durationMs, url }) => durationMs > 0 && !taken.has(url),
+        );
+        if (suggestion === undefined) throw new NoSuggestionsError();
+        const resolution = this.#resolver.resolve({ query: suggestion.url, requestedBy }, epoch);
+        resolution.catch(() => undefined);
+        return this.#serialize(async () => {
+          epoch.throwIfAborted();
+          const { source, track } = await resolution;
+          epoch.throwIfAborted();
+          const entry: QueueEntry = {
+            autoplay: true,
+            requestId: this.#requestIds(),
+            source,
+            track,
+          };
+          const { session } = await this.#admit([entry], voiceChannelId, false, epoch);
+          this.#autoplay = requestedBy;
+          if (!this.#start(session, epoch)) this.#changed();
+          return track;
+        });
+      },
+      { fresh: true },
+    );
+  }
+
   stop(): boolean {
     if (this.#disposed || this.isIdle) return false;
     this.#halt(new PlaybackCancelledError(), 'stopped');
@@ -503,6 +572,31 @@ export class GuildPlayer {
     this.#refreshPreload();
     this.#changed();
     return { playing: false, track: entry.track };
+  }
+
+  async #admit(
+    entries: readonly QueueEntry[],
+    voiceChannelId: string,
+    next: boolean,
+    epoch: AbortSignal,
+  ): Promise<{
+    readonly first: QueueEntry;
+    readonly position: number;
+    readonly queued: readonly QueueEntry[];
+    readonly session: AudioSession;
+  }> {
+    const [first] = entries;
+    if (first === undefined) throw new EmptyPlaylistError();
+    if (!this.#hasTrack()) void this.#load(first);
+    const session = this.#session ?? (await this.#join(voiceChannelId, epoch));
+    epoch.throwIfAborted();
+    this.assertListener(voiceChannelId);
+    this.#unqueuePick();
+    const room = this.#maxQueueLength - this.#queue.size - (this.#pending - 1);
+    const queued = entries.slice(0, Math.max(1, room));
+    const position = this.#enqueue(queued, next);
+    this.#refreshPreload();
+    return { first, position, queued, session };
   }
 
   /**
@@ -831,19 +925,12 @@ export class GuildPlayer {
             track,
           }))
         : [{ requestId: this.#requestIds(), source: resolved.source, track: resolved.track }];
-    const [first] = entries;
-    if (first === undefined) throw new EmptyPlaylistError();
-    if (!this.#hasTrack()) void this.#load(first);
-
-    const session = this.#session ?? (await this.#join(request.voiceChannelId, epoch));
-    epoch.throwIfAborted();
-    this.assertListener(request.voiceChannelId);
-    this.#unqueuePick();
-    const room = this.#maxQueueLength - this.#queue.size - (this.#pending - 1);
-    const queued = entries.slice(0, Math.max(1, room));
-    const position = this.#enqueue(queued, request.next === true);
-    this.#refreshPreload();
-
+    const { first, position, queued, session } = await this.#admit(
+      entries,
+      request.voiceChannelId,
+      request.next === true,
+      epoch,
+    );
     const result = {
       alternatives: 'tracks' in resolved ? [] : (resolved.alternatives ?? []),
       requestId: first.requestId,
@@ -933,6 +1020,29 @@ export class GuildPlayer {
   #releasePreload(starting?: QueueEntry): void {
     if (this.#preload?.entry !== starting) this.#preload?.controller.abort();
     this.#preload = undefined;
+  }
+
+  /** A `fresh` request starts a session, so it is refused unless the player is idle. */
+  async #request<T>(
+    voiceChannelId: string,
+    run: (epoch: AbortSignal) => Promise<T>,
+    { fresh = false }: { readonly fresh?: boolean } = {},
+  ): Promise<T> {
+    if (this.#disposed) throw new PlayerUnavailableError();
+    if (fresh && !this.isIdle) throw new AlreadyPlayingError();
+    this.assertListener(voiceChannelId);
+    if (this.#queue.size + this.#pending >= this.#maxQueueLength) {
+      throw new QueueFullError(this.#maxQueueLength);
+    }
+    const epoch = this.#epoch.signal;
+    this.#target ??= voiceChannelId;
+    this.#pending++;
+    try {
+      return await run(epoch);
+    } finally {
+      this.#pending--;
+      if (this.#pending === 0) this.#settle();
+    }
   }
 
   /**

@@ -26,6 +26,7 @@ import {
   RecordingLogger,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
 
 function command(guildId: string, overrides: Partial<PlayCommand> = {}): PlayCommand {
   return {
@@ -135,6 +136,23 @@ describe(PlaybackService, () => {
       expect(service.nowPlaying('guild-1')?.autoplay).toBe(false);
     });
 
+    it('counts playing a session again or its radio as requests, from a voice channel', async () => {
+      resolver.suggestions = [suggestion('sssssssssss')];
+      const tracks = [makeTrack({ id: 'aaaaaaaaaaa' })];
+      const replay = { guildId: 'guild-1', requestedBy: 'user', tracks };
+      const radio = { guildId: 'guild-2', played: tracks, requestedBy: 'user', seed: makeTrack() };
+      await expect(service.replay({ ...replay, voiceChannelId: undefined })).rejects.toThrow(
+        NotInVoiceChannelError,
+      );
+      await service.replay({ ...replay, voiceChannelId: 'voice-guild-1' });
+      await service.startRadio({ ...radio, voiceChannelId: 'voice-guild-2' });
+
+      await expect(
+        service.startRadio({ ...radio, voiceChannelId: 'voice-guild-3' }),
+      ).rejects.toThrow(RateLimitedError);
+      expect(resolver.suggested).toHaveLength(1);
+    });
+
     it('does not count autoplay while nothing plays', () => {
       expect(service.autoplay('guild-1', 'voice-guild-1', true, 'user')).toBe(false);
     });
@@ -157,6 +175,36 @@ describe(PlaybackService, () => {
       requestedBy: 'user',
     });
     expect(voice.calls[0]?.target).toEqual({ channelId: 'voice-guild-1', guildId: 'guild-1' });
+  });
+
+  it('plays a session again, or songs like it, in the requester voice channel', async () => {
+    resolver.suggestions = [suggestion('sssssssssss')];
+    const tracks = [makeTrack({ id: 'aaaaaaaaaaa' }), makeTrack({ id: 'bbbbbbbbbbb' })];
+
+    await expect(
+      service.replay({
+        guildId: 'guild-1',
+        requestedBy: 'user',
+        tracks,
+        voiceChannelId: 'voice-1',
+      }),
+    ).resolves.toMatchObject({ count: 2, track: { id: 'aaaaaaaaaaa' } });
+    await expect(
+      service.startRadio({
+        guildId: 'guild-2',
+        played: tracks,
+        requestedBy: 'user',
+        seed: makeTrack({ id: 'bbbbbbbbbbb' }),
+        voiceChannelId: 'voice-2',
+      }),
+    ).resolves.toMatchObject({ id: 'sssssssssss' });
+    await flush();
+
+    expect(voice.calls.map(({ target }) => target)).toEqual([
+      { channelId: 'voice-1', guildId: 'guild-1' },
+      { channelId: 'voice-2', guildId: 'guild-2' },
+    ]);
+    expect(service.nowPlaying('guild-2')?.autoplay).toBe(true);
   });
 
   it('reports controls on guilds without a player as unsuccessful', () => {

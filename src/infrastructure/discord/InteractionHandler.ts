@@ -11,11 +11,13 @@ import type {
 } from 'discord.js';
 
 import {
+  AlreadyPlayingError,
   EmptyPlaylistError,
   ExternalServiceError,
   InvalidTrackUrlError,
   NoAudioFormatError,
   NoPreviousTrackError,
+  NoSuggestionsError,
   NotInVoiceChannelError,
   NotListeningError,
   NotRequesterError,
@@ -50,6 +52,7 @@ import {
   privately,
   queueReply,
   redundantMessage,
+  restartSession,
   runControl,
   unchangedMessage,
   withdrawRequest,
@@ -62,7 +65,7 @@ import type {
   Reply,
 } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
-import type { PlayerAction } from './playerCard.ts';
+import type { PlayerAction, SessionAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { parseQueuePage } from './queuePanel.ts';
 import type { QueuePageTarget } from './queuePanel.ts';
@@ -274,6 +277,10 @@ export class InteractionHandler {
     }
     if (action === 'similar') {
       await this.#showSuggestions(interaction, guildId, logger);
+      return;
+    }
+    if (action === 'radio' || action === 'replay') {
+      await this.#restartSession(interaction, action, guildId, logger);
       return;
     }
     const before = this.#playback.nowPlaying(guildId);
@@ -516,6 +523,40 @@ export class InteractionHandler {
     }
   }
 
+  async #restartSession(
+    interaction: ButtonInteraction,
+    action: SessionAction,
+    guildId: string,
+    logger: Logger,
+  ): Promise<void> {
+    const session = this.#cards.endedSession(guildId, interaction.message.id);
+    if (session === undefined) {
+      await this.#respond(interaction, privately(STALE_CONTROL_MESSAGE), logger);
+      return;
+    }
+    const voiceChannelId = voiceChannelOf(interaction);
+    if (voiceChannelId === undefined) {
+      await this.#respond(interaction, privately(NOT_IN_VOICE_CHANNEL_MESSAGE), logger);
+      return;
+    }
+    const origin = {
+      channelId: interaction.channelId,
+      guildId,
+      userId: interaction.user.id,
+      voiceChannelId,
+    };
+    const dependencies = { cards: this.#cards, playback: this.#playback };
+    let reply: Reply;
+    try {
+      reply = await this.#executeInTurn(guildId, interaction.deferReply(), () =>
+        restartSession(dependencies, origin, session, action),
+      );
+    } catch (error) {
+      reply = this.#errorReply(error, logger);
+    }
+    await this.#respond(interaction, reply, logger);
+  }
+
   async #runCommand<I extends CommandInteraction, Context>(
     interaction: I,
     command: NamedRunner<Context> | undefined,
@@ -655,6 +696,12 @@ export function userErrorMessage(error: unknown): string | undefined {
     return 'No suitable audio track was found for this video';
   }
   if (error instanceof EmptyPlaylistError) return 'That playlist has no videos I can play';
+  if (error instanceof AlreadyPlayingError) {
+    return 'Music is already playing. Use /play to add a song';
+  }
+  if (error instanceof NoSuggestionsError) {
+    return 'YouTube Music has no new songs like the last one right now';
+  }
   if (error instanceof TrackUnavailableError) {
     return `I cannot play that video: ${TRACK_FAILURE_REASONS[error.reason]}`;
   }
@@ -757,7 +804,7 @@ function swappedText(result: SwapResult): string {
 }
 
 function toControl(
-  action: Exclude<PlayerAction, 'queue' | 'similar'>,
+  action: Exclude<PlayerAction, 'queue' | 'similar' | SessionAction>,
   current: NowPlaying | undefined,
 ): Control | undefined {
   if (action === 'autoplay') {

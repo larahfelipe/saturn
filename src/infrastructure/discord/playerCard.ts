@@ -54,7 +54,9 @@ export interface CardPayload {
 
 export interface EndedCardView {
   readonly channelId: string | undefined;
+  readonly guildId: string;
   readonly note?: CardNote | undefined;
+  readonly offers: boolean;
   readonly reason: PlaybackEndReason;
   readonly recap: SessionRecap | undefined;
 }
@@ -65,6 +67,8 @@ export type PlayerAction =
   | 'pause'
   | 'previous'
   | 'queue'
+  | 'radio'
+  | 'replay'
   | 'resume'
   | 'shuffle'
   | 'similar'
@@ -81,6 +85,8 @@ export interface PlayerCardView {
   readonly upcoming: readonly Track[];
 }
 
+export type SessionAction = Extract<PlayerAction, 'radio' | 'replay'>;
+
 export interface SessionRecap {
   readonly durationMs: number;
   readonly requesters: number;
@@ -95,6 +101,8 @@ const PLAYER_ACTIONS: ReadonlySet<string> = new Set<PlayerAction>([
   'pause',
   'previous',
   'queue',
+  'radio',
+  'replay',
   'resume',
   'shuffle',
   'similar',
@@ -135,6 +143,14 @@ export function endedCard(view: EndedCardView): CardPayload {
     text('### ⏹️ Playback ended'),
     text(lines.join('\n')),
     ...(view.recap === undefined ? [] : [text(`-# ${recapText(view.recap)}`)]),
+    ...(view.offers
+      ? [
+          row([
+            button(view.guildId, 'replay', '🔄', 'Play again', ButtonStyle.Primary),
+            button(view.guildId, 'radio', '📻', 'Keep the vibe', ButtonStyle.Secondary),
+          ]),
+        ]
+      : []),
   ]);
 }
 

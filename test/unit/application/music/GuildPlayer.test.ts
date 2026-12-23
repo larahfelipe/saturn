@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  AlreadyPlayingError,
   EmptyPlaylistError,
   InvalidTrackUrlError,
   NoPreviousTrackError,
+  NoSuggestionsError,
   NotListeningError,
   NotRequesterError,
   PlaybackCancelledError,
@@ -13,6 +15,7 @@ import {
   RequestNotFoundError,
   SeekPositionError,
   SeekUnavailableError,
+  TrackResolutionError,
   TrackUnavailableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
@@ -33,6 +36,7 @@ import {
   RecordingObserver,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
+import { makeTrack } from '../../../fixtures/tracks.ts';
 
 /** When the window for preloading opens during a track of the default length. */
 const PRELOAD_DUE_MS = 213_000 - PRELOAD_LEAD_MS;
@@ -109,6 +113,23 @@ describe(GuildPlayer, () => {
 
   function upcomingIds(): string[] {
     return player.upcoming.map(({ id }) => id);
+  }
+
+  function replay(...ids: string[]) {
+    return player.replay({
+      requestedBy: 'fan',
+      tracks: ids.map((id) => makeTrack({ id, requestedBy: 'host' })),
+      voiceChannelId: 'voice-1',
+    });
+  }
+
+  function startRadio(played: readonly string[] = []) {
+    return player.startRadio({
+      played: played.map((id) => makeTrack({ id })),
+      requestedBy: 'fan',
+      seed: makeTrack({ id: 'bbbbbbbbbbb' }),
+      voiceChannelId: 'voice-1',
+    });
   }
 
   async function playAll(...ids: string[]): Promise<void> {
@@ -2296,6 +2317,119 @@ describe(GuildPlayer, () => {
         expect(resolver.suggested).toEqual([]);
         expect(session().preloaded).toBe(sourceOf(0));
       });
+    });
+  });
+
+  describe('replay', () => {
+    it('plays the songs again from the first, each looked up as its turn comes', async () => {
+      const result = await replay('aaaaaaaaaaa', 'bbbbbbbbbbb');
+      await flush();
+
+      expect(result).toMatchObject({ count: 2, track: { id: 'aaaaaaaaaaa', requestedBy: 'fan' } });
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa']);
+      expect(player.nowPlaying?.track.requestedBy).toBe('fan');
+
+      await finish();
+      expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+      expect(playingId()).toBe('bbbbbbbbbbb');
+      expect(player.nowPlaying?.track.requestedBy).toBe('fan');
+    });
+
+    it('queues no more songs than the queue holds', async () => {
+      player = new GuildPlayer({
+        guildId: 'guild-1',
+        logger,
+        maxQueueLength: 2,
+        resolver,
+        suggester: resolver,
+        voice,
+      });
+
+      const result = await replay('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc');
+      await flush();
+
+      expect(result.count).toBe(2);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('is refused while a song plays', async () => {
+      await playAll('aaaaaaaaaaa');
+
+      await expect(replay('bbbbbbbbbbb')).rejects.toThrow(AlreadyPlayingError);
+      expect(upcomingIds()).toEqual([]);
+    });
+
+    it('is refused while another request is on its way', async () => {
+      const first = replay('aaaaaaaaaaa');
+      const second = replay('bbbbbbbbbbb');
+
+      await expect(second).rejects.toThrow(AlreadyPlayingError);
+      await first;
+      await flush();
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual([]);
+    });
+  });
+
+  describe('radio', () => {
+    it('plays a song like the seed that the session did not play, with autoplay on', async () => {
+      resolver.suggestions = [
+        alternative('aaaaaaaaaaa'),
+        alternative('bbbbbbbbbbb'),
+        { ...alternative('lllllllllll'), durationMs: 0 },
+        alternative('sssssssssss'),
+      ];
+
+      const track = await startRadio(['aaaaaaaaaaa']);
+      await flush();
+
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['bbbbbbbbbbb']);
+      expect(track).toMatchObject({ id: 'sssssssssss', requestedBy: 'fan' });
+      expect(playingId()).toBe('sssssssssss');
+      expect(player.nowPlaying).toMatchObject({
+        autoplay: true,
+        autoplayed: true,
+        track: { requestedBy: 'fan' },
+      });
+    });
+
+    it('keeps picking songs like each one it played', async () => {
+      suggest('sssssssssss', 'ttttttttttt');
+      await startRadio();
+      await flush();
+
+      await finish();
+      expect(resolver.suggested.map(({ id }) => id)).toEqual(['bbbbbbbbbbb', 'sssssssssss']);
+      expect(playingId()).toBe('ttttttttttt');
+    });
+
+    it('joins nothing when YouTube suggests no new song', async () => {
+      suggest('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      await expect(startRadio(['aaaaaaaaaaa'])).rejects.toThrow(NoSuggestionsError);
+      expect(voice.calls).toHaveLength(0);
+      expect(player.isIdle).toBe(true);
+      expect(onIdle).toHaveBeenCalledOnce();
+    });
+
+    it('passes on a failed search for suggestions', async () => {
+      const failure = new TrackResolutionError('unavailable');
+      resolver.suggestFailWith = failure;
+
+      await expect(startRadio()).rejects.toBe(failure);
+      expect(voice.calls).toHaveLength(0);
+      expect(player.isIdle).toBe(true);
+    });
+
+    it('is refused while a song plays', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+
+      await expect(startRadio()).rejects.toThrow(AlreadyPlayingError);
+      expect(resolver.suggested).toEqual([]);
+      expect(player.nowPlaying?.autoplay).toBe(false);
     });
   });
 

@@ -6,12 +6,13 @@ import type { SearchCompletions } from '../../application/music/SearchCompletion
 import type { LinkFinder } from '../../application/ports/TrackResolver.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
-import type { TrackChapter } from '../../domain/music/Track.ts';
+import type { Track, TrackChapter } from '../../domain/music/Track.ts';
 import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
-import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
+import type { SessionAction } from './playerCard.ts';
+import type { CardClaim, EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
   ALREADY_PAUSED_MESSAGE,
@@ -423,6 +424,34 @@ export function redundantMessage(
   if (control.kind === 'pause' && before.paused) return ALREADY_PAUSED_MESSAGE;
   if (control.kind === 'resume' && !before.paused) return NOT_PAUSED_MESSAGE;
   return undefined;
+}
+
+export async function restartSession(
+  { cards, playback }: ControlDependencies,
+  { channelId, guildId, userId, voiceChannelId }: CommandOrigin,
+  { last, played }: EndedSession,
+  action: SessionAction,
+): Promise<Reply> {
+  let track: Track;
+  if (action === 'replay') {
+    ({ track } = await playback.replay({
+      guildId,
+      requestedBy: userId,
+      tracks: played,
+      voiceChannelId,
+    }));
+  } else {
+    track = await playback.startRadio({
+      guildId,
+      played,
+      requestedBy: userId,
+      seed: last,
+      voiceChannelId,
+    });
+  }
+  if (channelId !== undefined) cards.useChannel(guildId, channelId);
+  const card = cards.claim(guildId);
+  return { ...(card !== undefined && { card }), embeds: [nowPlayingEmbed(track)] };
 }
 
 /** Applies a control for a member and credits them on the player card. */

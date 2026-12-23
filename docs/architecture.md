@@ -56,8 +56,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   shutdown.
 - **`PlaybackService`** is the use-case API the Discord layer calls: `play`,
   `pause`, `resume`, `skip`, `previous`, `stop`, `loop`, the queue edits (`remove`,
-  `move`, `shuffle`, `clear`, `skipTo`) and the request changes (`withdraw`,
-  `swap`), addressed by guild ID, with the
+  `move`, `shuffle`, `clear`, `skipTo`), the request changes (`withdraw`,
+  `swap`) and the ended card's restarts (`replay`, `startRadio`), addressed by guild ID, with the
   member's voice channel. Members outside the bot's voice channel are refused. `nowPlaying`
   and `upcoming` read the queue for anyone, `suggest` asks a `TrackSuggester`
   for songs like the current one, and `updateListeners` receives listener
@@ -358,7 +358,10 @@ button on the live card
   queue                        → the queue, privately
   similar                      → similar songs, privately
 button on an older message     → applied, confirmed privately
-GuildPlayer ─playbackEnded→                      edit the card into the session recap
+GuildPlayer ─playbackEnded→                      edit the card into the session recap,
+                                                 with Play again and Keep the vibe
+button on the ended card
+  replay, radio                → a public reply that becomes the new card
 ```
 
 Changes within the delay become one edit, and a card has at most one request
@@ -377,6 +380,32 @@ and plays on without a card until `play` is used in another channel or
 playback starts again. If
 Discord rejects the card as a reply, the plain embed is sent instead and the
 card is posted separately.
+
+### Ended card
+
+```text
+🔄 Play again    → defer a public reply
+       → PlaybackService.replay       from a voice channel (counts as a play
+                                      request), while the player is idle
+         → GuildPlayer.replay         queue the session's songs as the member's,
+                                      each looked up as its turn comes
+       ← the reply becomes the new card
+📻 Keep the vibe → defer a public reply
+       → PlaybackService.startRadio   same conditions
+         → GuildPlayer.startRadio     the last song's YouTube Music radio: the
+                                      first song not live and not played, with
+                                      autoplay on for the member
+       ← the reply becomes the new card
+```
+
+The presenter remembers what each session played: every song that started and
+did not fail, once, in the order it first played, up to a full queue, and the
+last one. Only the guild's latest ended card offers it, and the buttons are
+taken off once a new session starts, so a press on another message is out of
+date. A press while music plays or another request is on its way gets
+`Music is already playing. Use /play to add a song`, and a radio with no new
+song `YouTube Music has no new songs like the last one right now`, both
+privately. What played is kept in memory only, so a restart forgets it.
 
 ### Voice channel status
 
