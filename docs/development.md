@@ -101,8 +101,8 @@ in the `Dockerfile` together.
    `commands.ts`; the handler map is typed by `CommandName`, so a missing one
    fails the typecheck. Set `defer: true` when the work can take longer than
    Discord's 3 s deadline (any YouTube lookup): the handler then answers by
-   editing the deferred reply, and the guild's deferred commands run in
-   arrival order. An `autocomplete` handler must answer within the same 3 s,
+   editing the deferred reply, or with a private follow-up in its place for a
+   private reply, and the guild's deferred commands run in arrival order. An `autocomplete` handler must answer within the same 3 s,
    since autocomplete cannot be deferred; one that throws is logged and
    answered with no choices.
 3. **Keep rules out of the Discord layer.** Playback changes go through

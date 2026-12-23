@@ -434,7 +434,7 @@ describe(InteractionHandler, () => {
       expect(seen).toEqual([USER_ID, VOICE_CHANNEL_ID]);
     });
 
-    it('presents a voice channel lost after deferring as the edited reply', async () => {
+    it('replaces the public placeholder with a private reply to a voice channel lost after deferring', async () => {
       const interaction = new FakeCommandInteraction('play', {
         options: { query: trackUrl('aaaaaaaaaaa') },
       });
@@ -457,14 +457,18 @@ describe(InteractionHandler, () => {
 
       expect(interaction.responses).toEqual([
         { method: 'deferReply' },
-        { method: 'editReply', options: { content: 'Join a voice channel first, then try again' } },
+        { method: 'deleteReply' },
+        {
+          method: 'followUp',
+          options: { content: 'Join a voice channel first, then try again', flags: EPHEMERAL },
+        },
       ]);
       expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
         NotInVoiceChannelError,
       );
     });
 
-    it('presents a failure after deferring as the edited reply', async () => {
+    it('replaces the public placeholder with a private reply to a failure after deferring', async () => {
       resolver.failWith = new TrackResolutionError('timed out');
       const interaction = playInteraction();
 
@@ -472,10 +476,12 @@ describe(InteractionHandler, () => {
 
       expect(interaction.responses).toEqual([
         { method: 'deferReply' },
+        { method: 'deleteReply' },
         {
-          method: 'editReply',
+          method: 'followUp',
           options: {
             content: 'Something went wrong while searching for your song. Please try again later',
+            flags: EPHEMERAL,
           },
         },
       ]);
@@ -491,13 +497,50 @@ describe(InteractionHandler, () => {
       await handler.handle(interaction.asInteraction());
 
       expect(interaction.responses.at(-1)).toEqual({
-        method: 'editReply',
-        options: { content: 'I cannot play that video: it is age-restricted' },
+        method: 'followUp',
+        options: { content: 'I cannot play that video: it is age-restricted', flags: EPHEMERAL },
       });
       expect(logger.at('warn')).toEqual([]);
       expect(logger.contextOf('info', 'command rejected')?.err).toBeInstanceOf(
         TrackUnavailableError,
       );
+    });
+
+    it('edits the placeholder when Discord refuses to delete it', async () => {
+      resolver.failWith = new TrackNotFoundError();
+      const interaction = playInteraction();
+      interaction.failDeletesWith = new Error('Unknown Message');
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferReply' },
+        {
+          method: 'editReply',
+          options: {
+            content: 'No YouTube video matches your search. Try other words, or paste a link',
+          },
+        },
+      ]);
+      expect(logger.contextOf('warn', 'failed to delete the public reply')?.err).toBe(
+        interaction.failDeletesWith,
+      );
+    });
+
+    it('logs a private reply that fails once the placeholder is deleted', async () => {
+      resolver.failWith = new TrackNotFoundError();
+      const interaction = playInteraction();
+      const unknown = new Error('Unknown Webhook');
+      const followUp = interaction.followUp.bind(interaction);
+      interaction.followUp = (options) => {
+        interaction.failResponsesWith = unknown;
+        return followUp(options);
+      };
+
+      await expect(handler.handle(interaction.asInteraction())).resolves.toBeUndefined();
+
+      expect(interaction.responses).toEqual([{ method: 'deferReply' }, { method: 'deleteReply' }]);
+      expect(logger.contextOf('error', 'failed to respond to interaction')?.err).toBe(unknown);
     });
 
     it('logs unexpected errors and replies with a generic message', async () => {

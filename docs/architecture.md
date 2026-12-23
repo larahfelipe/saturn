@@ -138,6 +138,8 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
     starts, the picker and Undo. For a playlist: the card and a "Queued
     playlist" follow-up, or a "Queued playlist" embed with where its first song
     is and when it starts
+  ← on failure, the deferred reply is deleted and the error sent as a private
+    follow-up; if Discord refuses the deletion, the error edits it instead
 ```
 
 ### Playlists

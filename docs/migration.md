@@ -116,17 +116,16 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
 - An unrecognized `APP_ENVIRONMENT` value is rejected at startup.
 - The Opus bitrate is the channel bitrate clamped to 8–128 kbit/s. Go fell back to
   64 kbit/s on channels above 128 kbit/s when the source was below 128 kbit/s.
-- `play` defers before validating the URL, so an invalid URL edits the deferred
-  reply instead of replying directly. A member in no voice channel is refused
-  before the deferral, so only they see the reply.
+- `play` defers before validating the URL, so an invalid URL replaces the
+  deferred reply with a private one instead of replying directly. A member in
+  no voice channel is refused before the deferral.
 - A member in no voice channel gets
   `Join a voice channel first, then try again`, and a voice connection that
   fails `I could not join your voice channel. Please try again later`. Go
   answered both with `Something went wrong while trying to join the party`.
-- Errors are plain text instead of the red error embed. Errors answered before
-  a deferral, idle and empty-queue replies, and controls that change nothing
-  are shown only to the member who used the command. Go sent all of them
-  publicly.
+- Errors are plain text instead of the red error embed. Errors, idle and
+  empty-queue replies, and controls that change nothing are shown only to the
+  member who used the command. Go sent all of them publicly.
 - Pausing a paused song and resuming a playing one say so privately, from
   commands and buttons. Go reported success for both.
 - Concurrent `play` requests of a guild are enqueued in the order they

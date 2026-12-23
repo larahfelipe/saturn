@@ -49,7 +49,7 @@ export interface CommandInteractionOptions {
 }
 
 export type ResponseCall =
-  | { readonly method: 'deferReply' | 'deferUpdate'; readonly options?: unknown }
+  | { readonly method: 'deferReply' | 'deferUpdate' | 'deleteReply'; readonly options?: unknown }
   | {
       readonly method: 'editReply' | 'followUp' | 'reply' | 'update';
       readonly options: unknown;
@@ -88,6 +88,8 @@ abstract class FakeRepliableInteraction {
   acknowledgement: Promise<void> | undefined;
   readonly channelId = TEXT_CHANNEL_ID;
   deferred = false;
+  ephemeral: boolean | null = null;
+  failDeletesWith: Error | undefined;
   failResponsesWith: Error | undefined;
   readonly guildId: string | null;
   readonly id = '300000000000000001';
@@ -119,6 +121,15 @@ abstract class FakeRepliableInteraction {
     );
     await this.acknowledgement;
     this.deferred = true;
+    this.ephemeral = isEphemeral(options);
+  }
+
+  deleteReply(): Promise<void> {
+    if (!this.deferred && !this.replied) throw new Error('Interaction was not acknowledged');
+    this.#fail();
+    if (this.failDeletesWith !== undefined) return Promise.reject(this.failDeletesWith);
+    this.responses.push({ method: 'deleteReply' });
+    return Promise.resolve();
   }
 
   editReply(options: unknown): Promise<FakeCardMessage> {
@@ -162,6 +173,7 @@ abstract class FakeRepliableInteraction {
     this.#rejectComponents(options);
     this.responses.push({ method: 'reply', options });
     this.replied = true;
+    this.ephemeral = isEphemeral(options);
     const withResponse = (options as { withResponse?: boolean }).withResponse === true;
     return Promise.resolve(withResponse ? { resource: { message: this.replyMessage } } : undefined);
   }
@@ -368,4 +380,9 @@ export class FakeSelectInteraction extends FakeComponentInteraction {
   override isStringSelectMenu(): boolean {
     return true;
   }
+}
+
+function isEphemeral(options: unknown): boolean {
+  const { flags = 0 } = (options ?? {}) as { flags?: number };
+  return (flags & MessageFlags.Ephemeral) !== 0;
 }

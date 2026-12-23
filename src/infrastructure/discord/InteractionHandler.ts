@@ -481,6 +481,25 @@ export class InteractionHandler {
     }
   }
 
+  /**
+   * A deferred reply keeps the visibility it was deferred with, so a private
+   * answer replaces a public one, or edits it when it cannot be deleted.
+   */
+  async #replacePublicReply(
+    interaction: RepliableInteraction,
+    message: Omit<Reply, 'card' | 'ephemeral' | 'followUp'>,
+    logger: Logger,
+  ): Promise<void> {
+    try {
+      await interaction.deleteReply();
+    } catch (error) {
+      logger.warn({ err: error }, 'failed to delete the public reply');
+      await interaction.editReply(message);
+      return;
+    }
+    await interaction.followUp({ ...message, flags: MessageFlags.Ephemeral });
+  }
+
   async #respond(interaction: RepliableInteraction, reply: Reply, logger: Logger): Promise<void> {
     const { followUp, ...first } = reply;
     const responded = await this.#respondOnce(interaction, first, logger);
@@ -499,8 +518,10 @@ export class InteractionHandler {
     }
     const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
     try {
-      if (interaction.deferred) await interaction.editReply(message);
-      else await interaction.reply({ ...message, ...flags });
+      if (!interaction.deferred) await interaction.reply({ ...message, ...flags });
+      else if (ephemeral && interaction.ephemeral !== true)
+        await this.#replacePublicReply(interaction, message, logger);
+      else await interaction.editReply(message);
       return true;
     } catch (error) {
       logger.error({ err: error }, 'failed to respond to interaction');

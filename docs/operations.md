@@ -172,6 +172,7 @@ Messages worth alerting or searching on:
 | `failed to respond to autocomplete`                 | warn         | Discord refused the choices, e.g. after its 3 s deadline           |
 | `command failed`                                    | warn         | YouTube or voice failure reported to the user                      |
 | `command failed`, `interaction failed`              | error        | Unexpected error; the user got a generic reply                     |
+| `failed to delete the public reply`                 | warn         | A private reply after deferring was shown to everyone instead      |
 | `track playback failed`                             | warn / error | Skipped a song; `failure` says why, `error` for stream or FFmpeg   |
 | `track resolved`                                    | info         | YouTube lookup finished after `lookupMs`                           |
 | `playlist resolved`                                 | info         | Playlist listed after `lookupMs`, with `tracks` and `truncated`    |

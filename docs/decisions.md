@@ -45,8 +45,10 @@ accepted. Behavior differences from the Go implementation are listed in
 - **Errors are private plain text.** An error, or a control that changes
   nothing, concerns only the member who asked, so it is ephemeral and carries
   no embed. A deferred reply cannot become ephemeral, so a handler can
-  `refuse` a command first, from what the interaction carries, without I/O;
-  failures found after deferring still edit the public reply.
+  `refuse` a command first, from what the interaction carries, without I/O.
+  A private reply found after deferring deletes the public "thinking…" reply
+  and follows up privately; when Discord refuses the deletion, it edits the
+  public reply instead, so the member always gets an answer.
 
 ## Dependencies
 
