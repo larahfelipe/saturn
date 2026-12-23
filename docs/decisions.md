@@ -31,7 +31,9 @@ accepted. Behavior differences from the Go implementation are listed in
   singletons. The object graph is small enough to read in one file.
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
-  file-system discovery.
+  file-system discovery. Message commands, in a message's Apps menu, share the
+  slash commands' path: refuse before deferring, defer, then reply. Reading a
+  message they target needs no Message Content intent.
 - **Playback is observed, not polled.** `GuildPlayer` reports to its
   `PlaybackObserver`s, synchronously and in turn, and logs anything one of
   them throws without skipping the rest, so neither the player card nor the

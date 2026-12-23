@@ -3,11 +3,12 @@ import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } 
 import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
+import type { LinkFinder } from '../../application/ports/TrackResolver.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { TrackChapter } from '../../domain/music/Track.ts';
-import { MAX_QUERY_LENGTH } from './commandDefinitions.ts';
-import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
+import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
+import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -21,6 +22,7 @@ import {
   formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
+  NO_LINK_MESSAGE,
   NOT_IN_VOICE_CHANNEL_MESSAGE,
   NOT_PAUSED_MESSAGE,
   nowPlayingEmbed,
@@ -51,14 +53,9 @@ export interface AutocompleteContext {
   readonly userId: string;
 }
 
-export interface CommandContext {
-  /** The text channel the command was used in. */
-  readonly channelId: string | undefined;
-  readonly guildId: string;
+export interface CommandContext extends CommandOrigin {
   readonly integerOption: (name: string) => number | undefined;
   readonly option: (name: string) => string | undefined;
-  readonly userId: string;
-  readonly voiceChannelId: string | undefined;
 }
 
 export interface CommandDependencies extends ControlDependencies {
@@ -68,15 +65,23 @@ export interface CommandDependencies extends ControlDependencies {
   readonly health: HealthSource;
 }
 
-export interface CommandHandler {
+export interface CommandHandler extends CommandRunner<CommandContext> {
   /** Choices for the option a member is typing. */
   autocomplete?(
     context: AutocompleteContext,
   ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
+}
+
+export interface CommandOrigin extends ControlContext {
+  /** The text channel the command was used in. */
+  readonly channelId: string | undefined;
+}
+
+export interface CommandRunner<Context> {
   readonly defer?: boolean;
-  execute(context: CommandContext): Promise<Reply> | Reply;
+  execute(context: Context): Promise<Reply> | Reply;
   /** Refuses the command before it is deferred, so the reply can be private. Must not do I/O. */
-  refuse?(context: CommandContext): Reply | undefined;
+  refuse?(context: Context): Reply | undefined;
 }
 
 /** A playback change a member can make with a command or a player card button. */
@@ -96,6 +101,17 @@ export interface ControlDependencies {
   readonly cards: PlayerCardPresenter;
   readonly playback: PlaybackService;
 }
+
+export interface MessageCommandContext extends CommandOrigin {
+  /** The message's text, a message it forwards, and their embeds' links and text. */
+  readonly text: string;
+}
+
+export interface MessageCommandDependencies extends ControlDependencies {
+  readonly links: LinkFinder;
+}
+
+export type MessageCommandHandler = CommandRunner<MessageCommandContext>;
 
 /** Discord's limits on autocomplete choices. */
 const MAX_CHOICES = 25;
@@ -124,8 +140,9 @@ const HELP_SECTIONS: readonly HelpSection[] = [
 const HELP_ALIASES: Readonly<Partial<Record<CommandName, CommandName>>> = { resume: 'unpause' };
 
 const HELP_INTRO =
-  'Start with `/play` and a song name or a YouTube link. Only members in my voice channel can ' +
-  "control playback, with these commands or the player card's buttons.";
+  'Start with `/play` and a song name or a YouTube link, or pick ' +
+  `**Apps → ${PLAY_MESSAGE_COMMAND}** on a message with a YouTube link. Only members in my ` +
+  "voice channel can control playback, with these commands or the player card's buttons.";
 
 export interface Reply {
   /**
@@ -212,54 +229,15 @@ export function createCommandHandlers(
       return queryChoices(typed, await completions.complete(typed, userId));
     },
     defer: true,
-    async execute({ channelId, guildId, option, userId, voiceChannelId }) {
-      const query = option('query');
+    execute(context) {
+      const query = context.option('query');
       if (query === undefined) return missingOption('song query');
       if (query.length > MAX_QUERY_LENGTH) {
         return privately(`The song query can have at most ${MAX_QUERY_LENGTH} characters`);
       }
-
-      const result = await playback.play({
-        guildId,
-        next,
-        query,
-        requestedBy: userId,
-        voiceChannelId,
-      });
-      if (channelId !== undefined) cards.useChannel(guildId, channelId);
-      if (result.playlist !== undefined) {
-        if (result.status === 'queued') {
-          return { embeds: [playlistEmbed(result.track, result.playlist, result)] };
-        }
-        const card = cards.claim(guildId);
-        return {
-          ...(card !== undefined && { card }),
-          embeds: [nowPlayingEmbed(result.track)],
-          followUp: { embeds: [playlistEmbed(result.track, result.playlist)] },
-        };
-      }
-      const { alternatives, requestId } = result;
-      const options = alternatives.map((alternative) => alternativeOption(alternative));
-      if (result.status === 'queued') {
-        return {
-          components: requestRows({ guildId, options, requestId, undo: true }),
-          embeds: [queuedEmbed(result.track, result.position, result.startsInMs)],
-        };
-      }
-      const card = cards.claim(guildId);
-      const followUp: Reply = {
-        components: requestRows({ guildId, options, requestId, undo: false }),
-        content: SWAP_PROMPT,
-        ephemeral: true,
-      };
-      return {
-        ...(card !== undefined && { card }),
-        embeds: [nowPlayingEmbed(result.track)],
-        ...(options.length > 0 && { followUp }),
-      };
+      return queueRequest(dependencies, context, query, next);
     },
-    refuse: ({ voiceChannelId }) =>
-      voiceChannelId === undefined ? privately(NOT_IN_VOICE_CHANNEL_MESSAGE) : undefined,
+    refuse: refuseOutsideVoice,
   });
 
   return {
@@ -351,6 +329,25 @@ export function createCommandHandlers(
     },
     stop: control({ kind: 'stop' }),
     unpause: control({ kind: 'resume' }),
+  };
+}
+
+export function createMessageCommandHandlers(
+  dependencies: MessageCommandDependencies,
+): Readonly<Record<MessageCommandName, MessageCommandHandler>> {
+  const { links } = dependencies;
+  return {
+    [PLAY_MESSAGE_COMMAND]: {
+      defer: true,
+      execute: (context) => {
+        const link = links.findLink(context.text);
+        if (link === undefined) return privately(NO_LINK_MESSAGE);
+        return queueRequest(dependencies, context, link, false);
+      },
+      refuse: (context) =>
+        refuseOutsideVoice(context) ??
+        (links.findLink(context.text) === undefined ? privately(NO_LINK_MESSAGE) : undefined),
+    },
   };
 }
 
@@ -519,4 +516,48 @@ function chaptersMatching(chapters: readonly TrackChapter[], text: string): Trac
 
 function missingOption(name: string): Reply {
   return privately(`Missing ${name} option`);
+}
+
+async function queueRequest(
+  { cards, playback }: ControlDependencies,
+  { channelId, guildId, userId, voiceChannelId }: CommandOrigin,
+  query: string,
+  next: boolean,
+): Promise<Reply> {
+  const result = await playback.play({ guildId, next, query, requestedBy: userId, voiceChannelId });
+  if (channelId !== undefined) cards.useChannel(guildId, channelId);
+  if (result.playlist !== undefined) {
+    if (result.status === 'queued') {
+      return { embeds: [playlistEmbed(result.track, result.playlist, result)] };
+    }
+    const card = cards.claim(guildId);
+    return {
+      ...(card !== undefined && { card }),
+      embeds: [nowPlayingEmbed(result.track)],
+      followUp: { embeds: [playlistEmbed(result.track, result.playlist)] },
+    };
+  }
+  const { alternatives, requestId } = result;
+  const options = alternatives.map((alternative) => alternativeOption(alternative));
+  if (result.status === 'queued') {
+    return {
+      components: requestRows({ guildId, options, requestId, undo: true }),
+      embeds: [queuedEmbed(result.track, result.position, result.startsInMs)],
+    };
+  }
+  const card = cards.claim(guildId);
+  const followUp: Reply = {
+    components: requestRows({ guildId, options, requestId, undo: false }),
+    content: SWAP_PROMPT,
+    ephemeral: true,
+  };
+  return {
+    ...(card !== undefined && { card }),
+    embeds: [nowPlayingEmbed(result.track)],
+    ...(options.length > 0 && { followUp }),
+  };
+}
+
+function refuseOutsideVoice({ voiceChannelId }: CommandOrigin): Reply | undefined {
+  return voiceChannelId === undefined ? privately(NOT_IN_VOICE_CHANNEL_MESSAGE) : undefined;
 }

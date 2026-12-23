@@ -10,6 +10,7 @@ import type {
 } from '../../src/application/ports/PlaybackObserver.ts';
 import type {
   AudioSource,
+  LinkFinder,
   QueryCompleter,
   QueueRequest,
   ResolvedPlaylist,
@@ -153,7 +154,7 @@ export class FakeAudioSession implements AudioSession {
   }
 }
 
-export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggester {
+export class FakeResolver implements LinkFinder, QueryCompleter, TrackResolver, TrackSuggester {
   alternatives: readonly TrackAlternative[] | undefined;
   readonly calls: ResolveCall[] = [];
   chapters: readonly TrackChapter[] = [];
@@ -175,6 +176,10 @@ export class FakeResolver implements QueryCompleter, TrackResolver, TrackSuggest
   complete(query: string): Promise<readonly string[]> {
     this.completed.push(query);
     return Promise.resolve(this.completions);
+  }
+
+  findLink(text: string): string | undefined {
+    return text.split(/\s+/).find((word) => URL.parse(word)?.protocol === 'https:');
   }
 
   resolve(request: QueueRequest, signal: AbortSignal): Promise<ResolvedPlaylist | ResolvedTrack>;

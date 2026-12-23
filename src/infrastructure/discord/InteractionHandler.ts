@@ -3,7 +3,10 @@ import type {
   AutocompleteInteraction,
   ButtonInteraction,
   ChatInputCommandInteraction,
+  CommandInteraction,
   Interaction,
+  Message,
+  MessageContextMenuCommandInteraction,
   StringSelectMenuInteraction,
 } from 'discord.js';
 
@@ -51,7 +54,13 @@ import {
   unchangedMessage,
   withdrawRequest,
 } from './commands.ts';
-import type { AutocompleteChoice, CommandContext, Control, Reply } from './commands.ts';
+import type {
+  AutocompleteChoice,
+  CommandOrigin,
+  CommandRunner,
+  Control,
+  Reply,
+} from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
@@ -91,7 +100,11 @@ export interface InteractionHandlerOptions {
 
 type ComponentInteraction = ButtonInteraction | StringSelectMenuInteraction;
 
-type RepliableInteraction = ChatInputCommandInteraction | ComponentInteraction;
+type NamedRunner<Context> = CommandRunner<Context> & {
+  readonly definition: { readonly name: string };
+};
+
+type RepliableInteraction = CommandInteraction | ComponentInteraction;
 
 const UNEXPECTED_ERROR_MESSAGE = 'Something went wrong. Please try again later';
 const NO_SUGGESTIONS_MESSAGE = 'YouTube Music has no new songs like this one right now';
@@ -127,7 +140,9 @@ export class InteractionHandler {
     try {
       if (interaction.isAutocomplete()) await this.#handleAutocomplete(interaction);
       else if (interaction.isChatInputCommand()) await this.#handleCommand(interaction);
-      else if (interaction.isButton()) await this.#handleButton(interaction);
+      else if (interaction.isMessageContextMenuCommand()) {
+        await this.#handleMessageCommand(interaction);
+      } else if (interaction.isButton()) await this.#handleButton(interaction);
       else if (interaction.isStringSelectMenu()) await this.#handleSelect(interaction);
     } catch (error) {
       this.#logger.error({ err: error, interactionId: interaction.id }, 'interaction failed');
@@ -294,48 +309,20 @@ export class InteractionHandler {
   }
 
   async #handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
-    const logger = this.#logger.child({
-      command: interaction.commandName,
-      guildId: interaction.guildId,
-      interactionId: interaction.id,
-    });
     const command = this.#commands.get(interaction.commandName);
-    if (command === undefined) {
-      logger.warn({}, 'unknown command');
-      await this.#respond(interaction, { content: 'Unknown command', ephemeral: true }, logger);
-      return;
-    }
-    if (!interaction.inCachedGuild()) {
-      const reply = { content: 'This command can only be used in a server', ephemeral: true };
-      await this.#respond(interaction, reply, logger);
-      return;
-    }
+    await this.#runCommand(interaction, command, (cached) => ({
+      ...commandOrigin(cached),
+      integerOption: (name) => cached.options.getInteger(name) ?? undefined,
+      option: (name) => cached.options.getString(name) ?? undefined,
+    }));
+  }
 
-    this.#metrics.recordCommand(command.definition.name);
-    const context: CommandContext = {
-      channelId: interaction.channelId,
-      guildId: interaction.guildId,
-      integerOption: (name) => interaction.options.getInteger(name) ?? undefined,
-      option: (name) => interaction.options.getString(name) ?? undefined,
-      userId: interaction.user.id,
-      voiceChannelId: interaction.member.voice.channelId ?? undefined,
-    };
-    const refusal = command.refuse?.(context);
-    if (refusal !== undefined) {
-      logger.info({ reason: refusal.content }, 'command refused');
-      await this.#respond(interaction, refusal, logger);
-      return;
-    }
-    const execute = (): Promise<Reply> | Reply => command.execute(context);
-    let reply: Reply;
-    try {
-      reply = await (command.defer === true
-        ? this.#executeInTurn(interaction.guildId, interaction.deferReply(), execute)
-        : execute());
-    } catch (error) {
-      reply = this.#errorReply(error, logger);
-    }
-    await this.#respond(interaction, reply, logger);
+  async #handleMessageCommand(interaction: MessageContextMenuCommandInteraction): Promise<void> {
+    const command = this.#commands.messageCommand(interaction.commandName);
+    await this.#runCommand(interaction, command, (cached) => ({
+      ...commandOrigin(cached),
+      text: messageText(cached.targetMessage),
+    }));
   }
 
   /**
@@ -529,6 +516,47 @@ export class InteractionHandler {
     }
   }
 
+  async #runCommand<I extends CommandInteraction, Context>(
+    interaction: I,
+    command: NamedRunner<Context> | undefined,
+    contextOf: (interaction: CommandInteraction<'cached'> & I) => Context,
+  ): Promise<void> {
+    const logger = this.#logger.child({
+      command: interaction.commandName,
+      guildId: interaction.guildId,
+      interactionId: interaction.id,
+    });
+    if (command === undefined) {
+      logger.warn({}, 'unknown command');
+      await this.#respond(interaction, { content: 'Unknown command', ephemeral: true }, logger);
+      return;
+    }
+    if (!interaction.inCachedGuild()) {
+      const reply = { content: 'This command can only be used in a server', ephemeral: true };
+      await this.#respond(interaction, reply, logger);
+      return;
+    }
+
+    this.#metrics.recordCommand(command.definition.name);
+    const context = contextOf(interaction);
+    const refusal = command.refuse?.(context);
+    if (refusal !== undefined) {
+      logger.info({ reason: refusal.content }, 'command refused');
+      await this.#respond(interaction, refusal, logger);
+      return;
+    }
+    const execute = (): Promise<Reply> | Reply => command.execute(context);
+    let reply: Reply;
+    try {
+      reply = await (command.defer === true
+        ? this.#executeInTurn(interaction.guildId, interaction.deferReply(), execute)
+        : execute());
+    } catch (error) {
+      reply = this.#errorReply(error, logger);
+    }
+    await this.#respond(interaction, reply, logger);
+  }
+
   async #sendCard(
     interaction: RepliableInteraction,
     card: CardClaim,
@@ -672,6 +700,25 @@ export function userErrorMessage(error: unknown): string | undefined {
 
 function boldTitle(track: Track): string {
   return `**${escapeMarkdown(track.title)}**`;
+}
+
+function commandOrigin(interaction: CommandInteraction<'cached'>): CommandOrigin {
+  return {
+    channelId: interaction.channelId,
+    guildId: interaction.guildId,
+    userId: interaction.user.id,
+    voiceChannelId: interaction.member.voice.channelId ?? undefined,
+  };
+}
+
+function messageText(message: Message): string {
+  return [message, ...message.messageSnapshots.values()]
+    .flatMap(({ content, embeds }) => [
+      content,
+      ...embeds.flatMap(({ description, url }) => [url, description]),
+    ])
+    .filter((text) => typeof text === 'string' && text.length > 0)
+    .join('\n');
 }
 
 function pickedText(result: PlayResult): string {

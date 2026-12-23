@@ -1,12 +1,21 @@
-import { ApplicationCommandOptionType, InteractionContextType } from 'discord.js';
+import {
+  ApplicationCommandOptionType,
+  ApplicationCommandType,
+  InteractionContextType,
+} from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+import {
+  COMMAND_DEFINITIONS,
+  MESSAGE_COMMAND_DEFINITIONS,
+  PLAY_MESSAGE_COMMAND,
+} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import type {
   CommandDefinition,
   CommandName,
 } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
+import type { MessageCommands } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
 import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
 
 function handlers(): Record<CommandName, CommandHandler> {
@@ -33,6 +42,13 @@ function handlers(): Record<CommandName, CommandHandler> {
     skipto: reply('skipto'),
     stop: reply('stop'),
     unpause: reply('unpause'),
+  };
+}
+
+function messageCommands(definitions = MESSAGE_COMMAND_DEFINITIONS): MessageCommands {
+  return {
+    definitions,
+    handlers: { [PLAY_MESSAGE_COMMAND]: { defer: true, execute: () => ({ content: 'menu' }) } },
   };
 }
 
@@ -144,6 +160,16 @@ describe('command definitions', () => {
     );
   });
 
+  it('offers playing a message from its Apps menu, in servers only', () => {
+    expect(MESSAGE_COMMAND_DEFINITIONS).toEqual([
+      {
+        contexts: [InteractionContextType.Guild],
+        name: 'Play in Saturn',
+        type: ApplicationCommandType.Message,
+      },
+    ]);
+  });
+
   it('accepts an optional queue page', () => {
     expect(optionsOf('queue')).toEqual([
       expect.objectContaining({
@@ -177,8 +203,31 @@ describe(CommandRegistry, () => {
     );
   });
 
+  it('pairs each message command with its handler, apart from the slash commands', async () => {
+    const registry = new CommandRegistry(COMMAND_DEFINITIONS, handlers(), messageCommands());
+
+    expect(registry.messageCommand(PLAY_MESSAGE_COMMAND)).toMatchObject({
+      defer: true,
+      definition: { name: PLAY_MESSAGE_COMMAND },
+    });
+    expect(
+      await registry.messageCommand(PLAY_MESSAGE_COMMAND)?.execute(undefined as never),
+    ).toEqual({ content: 'menu' });
+    expect(registry.messageCommand('play')).toBeUndefined();
+    expect(registry.get(PLAY_MESSAGE_COMMAND)).toBeUndefined();
+  });
+
+  it('rejects duplicate message command definitions', () => {
+    const [play] = MESSAGE_COMMAND_DEFINITIONS;
+    if (play === undefined) throw new Error('missing message command definition');
+
+    expect(
+      () => new CommandRegistry(COMMAND_DEFINITIONS, handlers(), messageCommands([play, play])),
+    ).toThrow(`Duplicate command definition "${PLAY_MESSAGE_COMMAND}"`);
+  });
+
   it('overwrites the application commands with every definition', async () => {
-    const registry = new CommandRegistry(COMMAND_DEFINITIONS, handlers());
+    const registry = new CommandRegistry(COMMAND_DEFINITIONS, handlers(), messageCommands());
     const calls: unknown[] = [];
 
     await registry.sync({
@@ -188,6 +237,12 @@ describe(CommandRegistry, () => {
       },
     });
 
-    expect(calls).toEqual([COMMAND_DEFINITIONS]);
+    expect(calls).toEqual([[...COMMAND_DEFINITIONS, ...MESSAGE_COMMAND_DEFINITIONS]]);
+  });
+
+  it('registers only the slash commands when given no message commands', () => {
+    expect(new CommandRegistry(COMMAND_DEFINITIONS, handlers()).definitions).toEqual(
+      COMMAND_DEFINITIONS,
+    );
   });
 });

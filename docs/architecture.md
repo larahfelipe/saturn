@@ -12,7 +12,7 @@ src/
 ├── domain/music/        Track, TrackQueue, PlaybackState transitions, domain errors
 ├── application/
 │   ├── music/           GuildPlayer, PlayerRegistry, PlaybackService
-│   ├── ports/           TrackResolver, TrackSuggester, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
+│   ├── ports/           TrackResolver, TrackSuggester, LinkFinder, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver and TrackSuggester over @distube/ytdl-core),
@@ -75,7 +75,9 @@ module-level mutable state. The ports are where the tests substitute fakes.
   videos, likes, chapters) locally, since Saturn reads none of it; that saves
   up to a second per lookup. As the `TrackSuggester`, it asks YouTube Music for
   the song's radio, a request to another endpoint that this leaves alone. As
-  the `QueryCompleter`, it asks YouTube's search box for completions.
+  the `QueryCompleter`, it asks YouTube's search box for completions. As the
+  `LinkFinder`, it picks the first video or playlist link it can queue out of
+  a message's text, without a request.
 - **`VoiceConnectionManager`** joins a voice channel and, once the connection
   is ready, returns a `DiscordAudioSession`.
 - **`DiscordAudioSession`** plays one track at a time: source stream → FFmpeg →
@@ -83,7 +85,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   encodes the rest, and cuts the audio before a start position. It can hold
   one more track preloaded, already streaming, for the next `play`. It owns the
   voice connection and recovers it from transient disconnects.
-- **`InteractionHandler`** routes slash commands, their autocomplete, playback
+- **`InteractionHandler`** routes slash commands, the **Play in Saturn**
+  message command, slash command autocomplete, playback
   buttons, queue page buttons and the pickers (Undo and the result picker of a
   request, the similar songs picker) to handlers, acknowledges each
   interaction exactly once, maps errors to replies and counts commands.
@@ -95,7 +98,8 @@ module-level mutable state. The ports are where the tests substitute fakes.
   song as the status of the bot's voice channel and clears it when playback
   ends. See [voice channel status](#voice-channel-status).
 - **`CommandRegistry`** pairs the command definitions (data sent to Discord)
-  with their handlers (execution) and synchronizes the definitions.
+  with their handlers (execution), slash commands and message commands apart,
+  and synchronizes all of them at once.
 - **`DiscordClient`** wraps the discord.js `Client`: login, command
   synchronization, presence, voice channel lookup and status, listener counts,
   gateway state, shutdown.

@@ -50,6 +50,7 @@ const LOOP_LABELS: Readonly<Record<LoopMode, string | undefined>> = {
 export const ALREADY_PAUSED_MESSAGE = 'The song is already paused. Use /resume to continue';
 export const NOT_PAUSED_MESSAGE = 'The song is already playing';
 export const NOT_IN_VOICE_CHANNEL_MESSAGE = 'Join a voice channel first, then try again';
+export const NO_LINK_MESSAGE = 'That message has no YouTube video or playlist link';
 export const CONTROL_FAILED_MESSAGE = 'That cannot be done right now. Please try again in a moment';
 export const STALE_CONTROL_MESSAGE =
   'This control is out of date. Use the latest player card or a slash command';

@@ -13,6 +13,11 @@ export interface AudioSource {
   readonly opus?: boolean;
 }
 
+export interface LinkFinder {
+  /** The first link in `text` that the resolver can queue, as written there. */
+  findLink(text: string): string | undefined;
+}
+
 export interface QueryCompleter {
   /** What a member may be searching for, having typed `query`, best first. */
   complete(query: string, signal: AbortSignal): Promise<readonly string[]>;

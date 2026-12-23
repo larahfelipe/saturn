@@ -134,7 +134,7 @@ export class DiscordClient {
     this.#logger.info({ guilds: client.guilds.cache.size, user: client.user.tag }, 'discord ready');
 
     await commands.sync(client.application.commands);
-    this.#logger.info({ count: commands.definitions.length }, 'slash commands synchronized');
+    this.#logger.info({ count: commands.definitions.length }, 'commands synchronized');
 
     if (this.#activityStatus !== undefined) {
       client.user.setActivity({ name: this.#activityStatus, type: ActivityType.Custom });

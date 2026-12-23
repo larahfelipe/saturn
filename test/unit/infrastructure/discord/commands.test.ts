@@ -14,10 +14,12 @@ import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry
 import {
   COMMAND_DEFINITIONS,
   MAX_QUERY_LENGTH,
+  PLAY_MESSAGE_COMMAND,
 } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import {
   chapterChoices,
   createCommandHandlers,
+  createMessageCommandHandlers,
   helpEmbed,
   queryChoices,
   redundantMessage,
@@ -25,7 +27,11 @@ import {
   unchangedMessage,
   withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
-import type { CommandContext, Reply } from '../../../../src/infrastructure/discord/commands.ts';
+import type {
+  CommandContext,
+  MessageCommandContext,
+  Reply,
+} from '../../../../src/infrastructure/discord/commands.ts';
 import { HEALTH_INTRO } from '../../../../src/infrastructure/discord/healthPanel.ts';
 import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
 import {
@@ -84,6 +90,17 @@ function context(overrides: ContextOverrides = {}): CommandContext {
     userId: '42',
     voiceChannelId: 'voice-1',
     ...rest,
+  };
+}
+
+function messageContext(overrides: Partial<MessageCommandContext> = {}): MessageCommandContext {
+  return {
+    channelId: TEXT_CHANNEL_ID,
+    guildId: GUILD_ID,
+    text: `listen to this ${trackUrl('aaaaaaaaaaa')} so good`,
+    userId: '42',
+    voiceChannelId: 'voice-1',
+    ...overrides,
   };
 }
 
@@ -415,6 +432,88 @@ describe('command handlers', () => {
       const reply = await handlers.playnext.execute({ ...context(), option: () => undefined });
 
       expect(reply).toEqual({ content: 'Missing song query option', ephemeral: true });
+      expect(registry.size).toBe(0);
+    });
+  });
+
+  describe(PLAY_MESSAGE_COMMAND, () => {
+    let playMessage: ReturnType<typeof createMessageCommandHandlers>[typeof PLAY_MESSAGE_COMMAND];
+
+    beforeEach(() => {
+      playMessage = createMessageCommandHandlers({ cards, links: resolver, playback })[
+        PLAY_MESSAGE_COMMAND
+      ];
+    });
+
+    it('defers, then plays the link of the message with the player card', async () => {
+      expect(playMessage.defer).toBe(true);
+
+      const reply = await playMessage.execute(messageContext());
+
+      expect(contents(reply)).toContain(`player:pause:${GUILD_ID}`);
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          author: { icon_url: expect.any(String) as string, name: 'Now playing' },
+          description: 'Requested by <@42> Enjoy!',
+          title: 'Track aaaaaaaaaaa',
+        }),
+      ]);
+      expect(voice.calls[0]?.target).toEqual({ channelId: 'voice-1', guildId: GUILD_ID });
+    });
+
+    it('queues the link after the others, with Undo', async () => {
+      await playAndReply();
+      await handlers.play.execute(context({ query: trackUrl('bbbbbbbbbbb') }));
+
+      const reply = await playMessage.execute(
+        messageContext({ text: trackUrl('ccccccccccc'), userId: '43' }),
+      );
+
+      expect(reply.embeds).toEqual([
+        expect.objectContaining({
+          description: expect.stringContaining(
+            'Added to the queue by <@43> at position 2',
+          ) as string,
+          title: 'Track ccccccccccc',
+        }),
+      ]);
+      expect(reply.components).toEqual([
+        {
+          components: [expect.objectContaining({ custom_id: anyRequestId('undo') })],
+          type: ComponentType.ActionRow,
+        },
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    });
+
+    it('queues a playlist link', async () => {
+      resolver.playlist = { ids: ['aaaaaaaaaaa', 'bbbbbbbbbbb'], title: 'Road trip' };
+
+      const reply = await playMessage.execute(messageContext({ text: PLAYLIST_URL }));
+
+      expect(reply.followUp?.embeds).toEqual([
+        expect.objectContaining({ author: { name: 'Queued playlist' } }),
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it('refuses privately, before it is deferred, outside a voice channel', () => {
+      expect(playMessage.refuse?.(messageContext({ voiceChannelId: undefined }))).toEqual({
+        content: 'Join a voice channel first, then try again',
+        ephemeral: true,
+      });
+      expect(playMessage.refuse?.(messageContext())).toBeUndefined();
+    });
+
+    it('refuses privately, before it is deferred, a message without a link', async () => {
+      const unlinked = messageContext({ text: 'never gonna give you up' });
+      const refusal = {
+        content: 'That message has no YouTube video or playlist link',
+        ephemeral: true,
+      };
+
+      expect(playMessage.refuse?.(unlinked)).toEqual(refusal);
+      expect(await playMessage.execute(unlinked)).toEqual(refusal);
       expect(registry.size).toBe(0);
     });
   });
@@ -851,8 +950,9 @@ describe('command handlers', () => {
     const reply = await handlers.help.execute(context());
 
     expect(reply.embeds?.[0]?.description).toBe(
-      'Start with `/play` and a song name or a YouTube link. Only members in my voice channel ' +
-        "can control playback, with these commands or the player card's buttons.",
+      'Start with `/play` and a song name or a YouTube link, or pick **Apps → Play in Saturn** ' +
+        'on a message with a YouTube link. Only members in my voice channel can control ' +
+        "playback, with these commands or the player card's buttons.",
     );
     expect(reply.embeds?.[0]?.fields).toEqual([
       {

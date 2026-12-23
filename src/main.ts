@@ -8,9 +8,15 @@ import type { Config } from './config/environment.ts';
 import { prepareAudioResources } from './infrastructure/audio/DiscordAudioSession.ts';
 import { verifyFfmpeg } from './infrastructure/audio/ffmpeg.ts';
 import { VoiceConnectionManager } from './infrastructure/audio/VoiceConnectionManager.ts';
-import { COMMAND_DEFINITIONS } from './infrastructure/discord/commandDefinitions.ts';
+import {
+  COMMAND_DEFINITIONS,
+  MESSAGE_COMMAND_DEFINITIONS,
+} from './infrastructure/discord/commandDefinitions.ts';
 import { CommandRegistry } from './infrastructure/discord/CommandRegistry.ts';
-import { createCommandHandlers } from './infrastructure/discord/commands.ts';
+import {
+  createCommandHandlers,
+  createMessageCommandHandlers,
+} from './infrastructure/discord/commands.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
 import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
 import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';
@@ -62,7 +68,7 @@ async function main(): Promise<void> {
   });
   const metrics = new Metrics({
     activePlayers: (): number => registry.activeCount(),
-    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+    commands: [...COMMAND_DEFINITIONS, ...MESSAGE_COMMAND_DEFINITIONS].map(({ name }) => name),
     gateway: discord,
   });
   discord.onGatewayReconnecting(() => {
@@ -115,6 +121,10 @@ async function main(): Promise<void> {
       },
       playback,
     }),
+    {
+      definitions: MESSAGE_COMMAND_DEFINITIONS,
+      handlers: createMessageCommandHandlers({ cards, links: tracks, playback }),
+    },
   );
   const metricsServer = new MetricsServer({
     healthy: () => discord.isConnected,

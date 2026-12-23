@@ -28,10 +28,17 @@ import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.
 import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
 import { SearchCompletions } from '../../../../src/application/music/SearchCompletions.ts';
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
+import {
+  COMMAND_DEFINITIONS,
+  MESSAGE_COMMAND_DEFINITIONS,
+  PLAY_MESSAGE_COMMAND,
+} from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
 import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import { createCommandHandlers } from '../../../../src/infrastructure/discord/commands.ts';
+import {
+  createCommandHandlers,
+  createMessageCommandHandlers,
+} from '../../../../src/infrastructure/discord/commands.ts';
 import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
 import {
   InteractionHandler,
@@ -52,6 +59,7 @@ import {
   FakeCardChannel,
   FakeCardMessage,
   FakeCommandInteraction,
+  FakeMessageCommandInteraction,
   FakeOtherInteraction,
   FakeSelectInteraction,
   GUILD_ID,
@@ -61,7 +69,11 @@ import {
   USER_ID,
   VOICE_CHANNEL_ID,
 } from '../../../fixtures/interactions.ts';
-import type { ButtonInteractionOptions, ResponseCall } from '../../../fixtures/interactions.ts';
+import type {
+  ButtonInteractionOptions,
+  MessageCommandInteractionOptions,
+  ResponseCall,
+} from '../../../fixtures/interactions.ts';
 
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -112,6 +124,13 @@ function pick(
 
 function playInteraction(id = 'aaaaaaaaaaa', guildId = GUILD_ID): FakeCommandInteraction {
   return new FakeCommandInteraction('play', { guildId, options: { query: trackUrl(id) } });
+}
+
+function playMessage(init: MessageCommandInteractionOptions = {}): FakeMessageCommandInteraction {
+  return new FakeMessageCommandInteraction(PLAY_MESSAGE_COMMAND, {
+    message: { content: `this one is great ${trackUrl('aaaaaaaaaaa')}` },
+    ...init,
+  });
 }
 
 function pressSimilar(init: ButtonInteractionOptions = {}): FakeButtonInteraction {
@@ -165,7 +184,10 @@ describe(InteractionHandler, () => {
     handler = new InteractionHandler({
       bot: () => BOT,
       cards,
-      commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
+      commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers, {
+        definitions: MESSAGE_COMMAND_DEFINITIONS,
+        handlers: createMessageCommandHandlers({ cards, links: resolver, playback }),
+      }),
       logger,
       metrics: {
         recordCommand: (name) => {
@@ -695,6 +717,157 @@ describe(InteractionHandler, () => {
         'command failed',
         'failed to respond to interaction',
       ]);
+    });
+  });
+
+  describe('message commands', () => {
+    it('defers Play in Saturn, then plays the link of the message with the player card', async () => {
+      const interaction = playMessage();
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferReply' },
+        {
+          method: 'editReply',
+          options: expect.objectContaining({ flags: COMPONENTS_V2 }) as unknown,
+        },
+      ]);
+      expect(resolver.calls.map(({ request }) => request)).toEqual([
+        expect.objectContaining({ query: trackUrl('aaaaaaaaaaa'), requestedBy: USER_ID }),
+      ]);
+      expect(cards.isLive(GUILD_ID, interaction.replyMessage.id)).toBe(true);
+      expect(voice.calls[0]?.target).toEqual({ channelId: VOICE_CHANNEL_ID, guildId: GUILD_ID });
+      expect(recorded).toEqual([PLAY_MESSAGE_COMMAND]);
+    });
+
+    it.each<[string, MessageCommandInteractionOptions]>([
+      [
+        'an embed',
+        {
+          message: {
+            content: 'look',
+            embeds: [{ description: null, url: trackUrl('bbbbbbbbbbb') }],
+          },
+        },
+      ],
+      [
+        'the text of an embed',
+        {
+          message: {
+            content: '',
+            embeds: [{ description: `Now playing ${trackUrl('bbbbbbbbbbb')}`, url: null }],
+          },
+        },
+      ],
+      [
+        'a forwarded message',
+        { forwarded: { content: trackUrl('bbbbbbbbbbb') }, message: { content: '' } },
+      ],
+    ])('plays the link of %s', async (_, init) => {
+      await handler.handle(playMessage(init).asInteraction());
+
+      expect(resolver.calls.map(({ request }) => request.query)).toEqual([trackUrl('bbbbbbbbbbb')]);
+    });
+
+    it('queues the link behind a play of the same guild that is still being acknowledged', async () => {
+      const slow = Promise.withResolvers<undefined>();
+      const first = playInteraction('aaaaaaaaaaa');
+      first.acknowledgement = slow.promise;
+      const second = playMessage({ message: { content: trackUrl('bbbbbbbbbbb') } });
+
+      const handled = [first, second].map((interaction) =>
+        handler.handle(interaction.asInteraction()),
+      );
+      await flush();
+      slow.resolve(undefined);
+      await Promise.all(handled);
+
+      expect(resolver.calls.map(({ request }) => request.query)).toEqual([
+        trackUrl('aaaaaaaaaaa'),
+        trackUrl('bbbbbbbbbbb'),
+      ]);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
+    });
+
+    it.each<[string, MessageCommandInteractionOptions, string]>([
+      [
+        'a message without a link',
+        { message: { content: 'never gonna give you up' } },
+        'That message has no YouTube video or playlist link',
+      ],
+      [
+        'a member outside a voice channel',
+        { voiceChannelId: null },
+        'Join a voice channel first, then try again',
+      ],
+    ])('refuses privately, without deferring, %s', async (_, init, reason) => {
+      const interaction = playMessage(init);
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'reply', options: { content: reason, flags: EPHEMERAL } },
+      ]);
+      expect(resolver.calls).toHaveLength(0);
+      expect(registry.size).toBe(0);
+      expect(logger.contextOf('info', 'command refused')).toMatchObject({
+        command: PLAY_MESSAGE_COMMAND,
+        reason,
+      });
+      expect(recorded).toEqual([PLAY_MESSAGE_COMMAND]);
+    });
+
+    it('replaces the public placeholder with a private reply to a failed lookup', async () => {
+      resolver.failWith = new TrackNotFoundError();
+      const interaction = playMessage();
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'deferReply' },
+        { method: 'deleteReply' },
+        {
+          method: 'followUp',
+          options: {
+            content: 'No YouTube video matches your search. Try other words, or paste a link',
+            flags: EPHEMERAL,
+          },
+        },
+      ]);
+    });
+
+    it('rejects an unknown message command, or a slash command name, without counting it', async () => {
+      const interactions = [
+        new FakeMessageCommandInteraction('Translate'),
+        new FakeMessageCommandInteraction('play'),
+      ];
+
+      for (const interaction of interactions) await handler.handle(interaction.asInteraction());
+
+      for (const interaction of interactions) {
+        expect(interaction.responses).toEqual([
+          { method: 'reply', options: { content: 'Unknown command', flags: EPHEMERAL } },
+        ]);
+      }
+      expect(recorded).toEqual([]);
+      expect(logger.contextOf('warn', 'unknown command')).toMatchObject({ command: 'Translate' });
+    });
+
+    it('rejects a message command outside a cached guild without running it', async () => {
+      const interaction = playMessage({ cached: false, guildId: null });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        {
+          method: 'reply',
+          options: { content: 'This command can only be used in a server', flags: EPHEMERAL },
+        },
+      ]);
+      expect(resolver.calls).toHaveLength(0);
+      expect(recorded).toEqual([]);
     });
   });
 

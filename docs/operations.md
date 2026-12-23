@@ -15,9 +15,9 @@
   per channel.
 - Gateway intents: `Guilds` and `GuildVoiceStates`. Neither is privileged, so
   nothing needs enabling in the Developer Portal.
-- Slash commands are global and synchronized on every start with a bulk
-  overwrite. Commands registered for the same application by anything else
-  are removed.
+- Slash commands and the **Play in Saturn** message command are global and
+  synchronized on every start with a bulk overwrite. Commands registered for
+  the same application by anything else are removed.
 - Run one instance per bot token. A second process with the same token
   receives the same interactions, and the two race to answer them. This also
   applies to the Go and TypeScript implementations.
@@ -160,7 +160,7 @@ Messages worth alerting or searching on:
 | `invalid configuration`                             | error        | Startup stopped; the error names the variables                     |
 | `startup failed`                                    | error        | FFmpeg check, metrics port or Discord login failed; exiting with 1 |
 | `youtube cookie loaded`                             | info         | Lookups use the session from `YOUTUBE_COOKIE_FILE`                 |
-| `discord ready`, `slash commands synchronized`      | info         | Connected and serving                                              |
+| `discord ready`, `commands synchronized`            | info         | Connected and serving                                              |
 | `discord gateway reconnecting` / `resumed`          | warn / info  | Gateway connection dropped / recovered                             |
 | `discord gateway closed permanently`                | error        | Discord refused the session (e.g. token reset); exiting with 1     |
 | `command rejected`                                  | info         | Bad link, unavailable video, wrong voice channel, rate limited…    |
@@ -205,7 +205,7 @@ headers must arrive within 5 s and the whole request within 10 s.
 
 | Metric                                               | Type      | Description                                                                                                               |
 | ---------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `saturn_commands_processed_total{command}`           | counter   | Slash commands received, per command. Starts at 0 for each. Buttons not counted.                                          |
+| `saturn_commands_processed_total{command}`           | counter   | Commands received, per command; the message command as `Play in Saturn`. Starts at 0 for each. Buttons not counted.       |
 | `saturn_active_players`                              | gauge     | Guilds holding playback resources (connecting, playing, paused or waiting).                                               |
 | `saturn_tracks_started_total`                        | counter   | Tracks that started playing, including repeats and autoplay picks.                                                        |
 | `saturn_track_failures_total{failure}`               | counter   | Tracks skipped because they could not be played: `playback`, `lookup`, `no-audio`, or why YouTube refused (`private`, …). |
@@ -335,6 +335,7 @@ process is needed.
 | `I cannot play that video: …`                                 | YouTube will not play that video to the bot: the reply says why (private, removed, age-restricted, members-only, Premium, not started, blocked in its region).                                                                                   |
 | `No YouTube video matches your search`                        | The search found no video that can play now. Try other words, or paste the video's link.                                                                                                                                                         |
 | `Join a voice channel first`                                  | The member is in no voice channel. Only they see this reply.                                                                                                                                                                                     |
+| `That message has no YouTube video or playlist link`          | **Play in Saturn** found no link it can queue in the message, its embeds or a message it forwards. Links need `https://`; YouTube Music, channel and mix links are not queued.                                                                   |
 | `I could not join your voice channel`                         | Voice did not become ready within 15 s, or the channel went away. `command failed` names the cause. Check that the host allows outbound UDP to Discord.                                                                                          |
 | `I need permission to connect and speak…`                     | Grant the bot View Channels, Connect and Speak in that channel. Stage, AFK and full channels have their own replies.                                                                                                                             |
 | `You need to be in my voice channel…`                         | The member is not in the bot's voice channel. Only listeners control playback; disconnect the bot through Discord to stop it from elsewhere.                                                                                                     |

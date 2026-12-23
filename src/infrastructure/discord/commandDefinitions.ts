@@ -1,11 +1,19 @@
-import { InteractionContextType, SlashCommandBuilder } from 'discord.js';
+import {
+  ApplicationCommandType,
+  ContextMenuCommandBuilder,
+  InteractionContextType,
+  SlashCommandBuilder,
+} from 'discord.js';
 import type {
   RESTPostAPIChatInputApplicationCommandsJSONBody,
+  RESTPostAPIContextMenuApplicationCommandsJSONBody,
   SlashCommandIntegerOption,
 } from 'discord.js';
 
 import { MAX_QUEUE_LENGTH } from '../../application/music/GuildPlayer.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
+
+export type ApplicationCommandDefinition = CommandDefinition | MessageCommandDefinition;
 
 export type CommandDefinition = RESTPostAPIChatInputApplicationCommandsJSONBody & {
   readonly name: CommandName;
@@ -34,6 +42,14 @@ export type CommandName =
   | 'stop'
   | 'unpause';
 
+export type MessageCommandDefinition = RESTPostAPIContextMenuApplicationCommandsJSONBody & {
+  readonly name: MessageCommandName;
+};
+
+export type MessageCommandName = typeof PLAY_MESSAGE_COMMAND;
+
+export const PLAY_MESSAGE_COMMAND = 'Play in Saturn';
+
 type Configure = (builder: SlashCommandBuilder) => {
   toJSON(): RESTPostAPIChatInputApplicationCommandsJSONBody;
 };
@@ -48,6 +64,14 @@ function define(
     .setDescription(description)
     .setContexts(InteractionContextType.Guild);
   return { ...configure(builder).toJSON(), name };
+}
+
+function defineMessageCommand(name: MessageCommandName): MessageCommandDefinition {
+  const builder = new ContextMenuCommandBuilder()
+    .setName(name)
+    .setType(ApplicationCommandType.Message)
+    .setContexts(InteractionContextType.Guild);
+  return { ...builder.toJSON(), name };
 }
 
 function positionOption(
@@ -149,4 +173,8 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   define('ping', 'Check that Saturn responds'),
   define('health', 'Show how Saturn is running'),
   define('help', 'Show what Saturn can do and how to start'),
+];
+
+export const MESSAGE_COMMAND_DEFINITIONS: readonly MessageCommandDefinition[] = [
+  defineMessageCommand(PLAY_MESSAGE_COMMAND),
 ];

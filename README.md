@@ -62,6 +62,7 @@
 - **Autoplay**: Once the queue runs out, keep playing songs like the last one from YouTube Music's radio, picked and loaded before the current song ends. Any song a member queues comes first.
 - **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
+- **Play From a Message**: Right-click a message with a YouTube link, then pick **Apps → Play in Saturn** to queue it, no typing needed. It finds the link in the message, its embeds, or a message it forwards.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
 - **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue.
 - **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.
@@ -103,6 +104,8 @@ Errors, and replies that change nothing, are shown only to the member who used t
 | `help`       | None                         | List the commands by what they are for, and how to start     |
 | `ping`       | None                         | Check bot responsiveness                                     |
 | `health`     | None                         | Show how Saturn is running                                   |
+
+On desktop, right-click a message (on mobile, long-press it) and pick **Apps → Play in Saturn** to queue the first YouTube video or playlist link in it, as `play` would.
 
 ---
 

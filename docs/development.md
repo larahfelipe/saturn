@@ -118,6 +118,11 @@ in the `Dockerfile` together.
    ports, and `InteractionHandler.test.ts` how it is acknowledged. Add a row
    to the README's command table.
 
+A command in a message's Apps menu is a `MessageCommandName` with an entry
+in `MESSAGE_COMMAND_DEFINITIONS`, handled in `createMessageCommandHandlers`.
+Its handler gets the message's text, with its embeds and any message it
+forwards, instead of options.
+
 Definitions are synchronized with Discord at every start, so a new or
 changed command appears once the bot restarts.
 

@@ -27,6 +27,12 @@ export const HEALTH: HealthSource = {
   youtubeSignedIn: false,
 };
 
+export interface ApplicationCommandInteractionOptions {
+  readonly cached?: boolean;
+  readonly guildId?: string | null;
+  readonly voiceChannelId?: string | null;
+}
+
 export interface AutocompleteInteractionOptions {
   readonly cached?: boolean;
   readonly guildId?: string | null;
@@ -41,11 +47,23 @@ export interface ButtonInteractionOptions {
   readonly voiceChannelId?: string | null;
 }
 
-export interface CommandInteractionOptions {
-  readonly cached?: boolean;
-  readonly guildId?: string | null;
+export interface CommandInteractionOptions extends ApplicationCommandInteractionOptions {
   readonly options?: Readonly<Record<string, number | string>>;
-  readonly voiceChannelId?: string | null;
+}
+
+export interface FakeEmbed {
+  readonly description: string | null;
+  readonly url: string | null;
+}
+
+export interface FakeMessageContent {
+  readonly content: string;
+  readonly embeds?: readonly FakeEmbed[];
+}
+
+export interface MessageCommandInteractionOptions extends ApplicationCommandInteractionOptions {
+  readonly forwarded?: FakeMessageContent;
+  readonly message?: FakeMessageContent;
 }
 
 export type ResponseCall =
@@ -160,6 +178,10 @@ abstract class FakeRepliableInteraction {
     return false;
   }
 
+  isMessageContextMenuCommand(): boolean {
+    return false;
+  }
+
   isRepliable(): boolean {
     return true;
   }
@@ -192,6 +214,28 @@ abstract class FakeRepliableInteraction {
     if (this.rejectComponents && (flags & MessageFlags.IsComponentsV2) !== 0) {
       throw new Error('Invalid Form Body');
     }
+  }
+}
+
+abstract class FakeApplicationCommandInteraction extends FakeRepliableInteraction {
+  readonly commandName: string;
+  readonly member: { readonly voice: { readonly channelId: string | null } };
+
+  readonly #cached: boolean;
+
+  constructor(commandName: string, init: ApplicationCommandInteractionOptions) {
+    super(init.guildId === undefined ? GUILD_ID : init.guildId);
+    this.commandName = commandName;
+    this.member = {
+      voice: {
+        channelId: init.voiceChannelId === undefined ? VOICE_CHANNEL_ID : init.voiceChannelId,
+      },
+    };
+    this.#cached = init.cached ?? true;
+  }
+
+  inCachedGuild(): boolean {
+    return this.#cached;
   }
 }
 
@@ -320,25 +364,15 @@ export class FakeCardChannel implements CardChannel {
   }
 }
 
-export class FakeCommandInteraction extends FakeRepliableInteraction {
-  readonly commandName: string;
-  readonly member: { readonly voice: { readonly channelId: string | null } };
+export class FakeCommandInteraction extends FakeApplicationCommandInteraction {
   readonly options: {
     getInteger(name: string): number | null;
     getString(name: string): string | null;
   };
 
-  readonly #cached: boolean;
-
   constructor(commandName: string, init: CommandInteractionOptions = {}) {
-    super(init.guildId === undefined ? GUILD_ID : init.guildId);
+    super(commandName, init);
     const values = init.options ?? {};
-    this.commandName = commandName;
-    this.member = {
-      voice: {
-        channelId: init.voiceChannelId === undefined ? VOICE_CHANNEL_ID : init.voiceChannelId,
-      },
-    };
     this.options = {
       getInteger: (name) => {
         const value = values[name];
@@ -349,14 +383,30 @@ export class FakeCommandInteraction extends FakeRepliableInteraction {
         return typeof value === 'string' ? value : null;
       },
     };
-    this.#cached = init.cached ?? true;
-  }
-
-  inCachedGuild(): boolean {
-    return this.#cached;
   }
 
   override isChatInputCommand(): boolean {
+    return true;
+  }
+}
+
+export class FakeMessageCommandInteraction extends FakeApplicationCommandInteraction {
+  readonly targetMessage: Required<FakeMessageContent> & {
+    readonly messageSnapshots: ReadonlyMap<string, Required<FakeMessageContent>>;
+  };
+
+  constructor(commandName: string, init: MessageCommandInteractionOptions = {}) {
+    super(commandName, init);
+    const { forwarded, message = { content: '' } } = init;
+    this.targetMessage = {
+      ...withEmbeds(message),
+      messageSnapshots: new Map(
+        forwarded === undefined ? [] : [['500000000000000001', withEmbeds(forwarded)]],
+      ),
+    };
+  }
+
+  override isMessageContextMenuCommand(): boolean {
     return true;
   }
 }
@@ -385,4 +435,8 @@ export class FakeSelectInteraction extends FakeComponentInteraction {
 function isEphemeral(options: unknown): boolean {
   const { flags = 0 } = (options ?? {}) as { flags?: number };
   return (flags & MessageFlags.Ephemeral) !== 0;
+}
+
+function withEmbeds({ content, embeds = [] }: FakeMessageContent): Required<FakeMessageContent> {
+  return { content, embeds };
 }
