@@ -71,7 +71,6 @@ export class InteractionHandler {
     }
   }
 
-  /** Answers privately an interaction that failed before anything answered it. */
   async #apologize(interaction: Interaction): Promise<void> {
     if (!interaction.isRepliable() || interaction.deferred || interaction.replied) return;
     try {
@@ -167,10 +166,6 @@ export class InteractionHandler {
     );
   }
 
-  /**
-   * The request picker is on the reply to a request, or on a private message
-   * after the player card; the suggestion picker is on a private message.
-   */
   async #handleSelect(interaction: StringSelectMenuInteraction): Promise<void> {
     const logger = this.#componentLogger(interaction);
     const suggestionGuild = parseSuggestionGuild(interaction.customId);

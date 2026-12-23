@@ -7,7 +7,6 @@ import { missingOption } from './missingOption.ts';
 import { queueRequest } from './queueRequest.ts';
 import { refuseOutsideVoice } from './refuseOutsideVoice.ts';
 
-/** The commands that queue songs. */
 export function playCommands(
   dependencies: Pick<CommandDependencies, 'cards' | 'completions' | 'playback'>,
 ): Pick<CommandHandlers, 'play' | 'playnext'> {

@@ -4,7 +4,6 @@ import type { Logger } from '../../../application/ports/Logger.ts';
 import type { AutocompleteChoice } from '../commands/CommandHandler.ts';
 import type { Command } from '../commands/CommandRegistry.ts';
 
-/** Offers no choices when the command has none, or fails to find any. */
 export async function answerAutocomplete(
   interaction: AutocompleteInteraction,
   command: Command | undefined,

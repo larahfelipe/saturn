@@ -37,10 +37,6 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
   };
 }
 
-/**
- * The reply to a playlist link: how many of its songs were queued and, when
- * something already plays, where the first of them is.
- */
 export function playlistEmbed(
   first: Track,
   { complete, count, title, url }: QueuedPlaylist,

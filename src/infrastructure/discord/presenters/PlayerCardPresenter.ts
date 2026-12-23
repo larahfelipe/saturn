@@ -21,7 +21,6 @@ export interface CardChannel {
 /** A reply that becomes the live card once Discord has sent it. */
 export interface CardClaim {
   readonly payload: CardPayload;
-  /** Takes the sent reply, or `undefined` when sending it failed. */
   settle(message: CardMessage | undefined): void;
 }
 

@@ -3,7 +3,6 @@ import { healthEmbed } from '../views/healthEmbed.ts';
 import { helpEmbed } from '../views/helpEmbed.ts';
 import type { CommandDependencies, CommandHandlers } from './CommandHandler.ts';
 
-/** The commands about Saturn itself. */
 export function infoCommands({
   bot,
   definitions,

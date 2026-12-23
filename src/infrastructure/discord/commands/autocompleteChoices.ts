@@ -8,7 +8,6 @@ import type { AutocompleteChoice } from './CommandHandler.ts';
 const MAX_CHOICES = 25;
 const MAX_CHOICE_LENGTH = 100;
 
-/** The chapters whose title or time contains what the member typed, as times to jump to. */
 export function chapterChoices(
   chapters: readonly TrackChapter[],
   typed: string,

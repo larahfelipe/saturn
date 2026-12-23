@@ -10,7 +10,6 @@ import { chaptersMatching } from './chaptersMatching.ts';
 import type { CommandHandler, CommandHandlers } from './CommandHandler.ts';
 import { missingOption } from './missingOption.ts';
 
-/** The commands that make a playback change, as the player card buttons do. */
 export function controlCommands(
   dependencies: ControlDependencies,
 ): Pick<

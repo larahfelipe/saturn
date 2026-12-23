@@ -51,10 +51,6 @@ export interface PlayRequest {
   readonly voiceChannelId: string;
 }
 
-/**
- * What a request queued: the first of its tracks, with its position and
- * request ID, and the playlist the tracks came from, if any.
- */
 export type PlayResult =
   | {
       readonly alternatives: readonly TrackAlternative[];
@@ -149,49 +145,13 @@ export interface GuildPlayerOptions {
   readonly preloadLeadMs?: number;
   readonly requestIds?: () => string;
   readonly resolver: TrackResolver;
-  /** Finds the songs autoplay picks from. */
   readonly suggester: TrackSuggester;
   readonly voice: VoiceConnector;
 }
 
 /**
- * Playback coordinator for one guild.
- *
- * Play requests resolve concurrently and enqueue one at a time, in arrival
- * order. The first request reserves its voice channel and joins it once its
- * track has resolved, so a failed lookup never joins; later requests share
- * that join, and once the last request has failed, the player leaves or frees
- * the reservation. Controls are synchronous state changes, so they never wait
- * behind a slow request. Each activation owns an epoch `AbortController`;
- * stopping aborts it, which cancels in-flight resolution, connection and
- * playback, and makes every continuation of that epoch a no-op. Shortly before
- * a track ends, the next one is preloaded so it starts without waiting for its
- * stream.
- *
- * A playlist queues its videos as the playlist describes them. Each is looked
- * up once: when it is preloaded or its turn comes, whichever is first, and
- * the first video while the player joins. A lookup that fails for a preload
- * is tried once more when the video's turn comes.
- *
- * Autoplay, once on, queues a song like the current one when nothing else
- * would play next: as the current song nears its end, or once the queue ran
- * out, for example after a skip. It picks once per song, never a live stream
- * or a song played lately, and gives up its pick to any song a member queues.
- *
- * Looping puts a track that ended back in the queue: at the front for a track
- * loop, unless it was skipped, and at the end for a queue loop. A failed track
- * is never put back, and the mode is reset when playback ends.
- *
- * Each request keeps an ID while it is queued or playing, looped or not, so
- * its requester can withdraw it or swap it for another video.
- *
- * Tracks that played are remembered, newest last, so `previous` can go back
- * through them. A failed, withdrawn or replaced track is not remembered, nor
- * one that plays again at once.
- *
- * Seeking plays the current track again from a position, as the same play of
- * it: observers hear no new start, and the track goes back to the queue or
- * the history only once, when it ends.
+ * Coordinates one guild's playback. docs/architecture.md describes how it plays,
+ * and docs/decisions.md how it keeps concurrent requests and controls in order.
  */
 export class GuildPlayer {
   readonly guildId: string;
@@ -436,7 +396,6 @@ export class GuildPlayer {
     return true;
   }
 
-  /** Sets the loop mode while a track plays; false when none does. */
   setLoop(mode: LoopMode): boolean {
     if (!this.#hasTrack()) return false;
     this.#loop = mode;
@@ -1208,7 +1167,6 @@ function millisecondsSince(start: number): number {
   return Math.round(performance.now() - start);
 }
 
-/** Settles as `promise` does, unless `signal` aborts first, rejecting with its reason. */
 async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const { promise: aborted, reject } = Promise.withResolvers<never>();

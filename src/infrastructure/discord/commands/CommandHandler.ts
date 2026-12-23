@@ -6,7 +6,6 @@ import type { Reply } from '../Reply.ts';
 import type { HealthSource } from '../views/healthEmbed.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 
-/** A choice Discord shows under an option as a member types it. */
 export interface AutocompleteChoice {
   readonly name: string;
   readonly value: string;
@@ -14,7 +13,6 @@ export interface AutocompleteChoice {
 
 export interface AutocompleteContext {
   readonly guildId: string;
-  /** The option the member is typing, with what they typed so far. */
   readonly option: { readonly name: string; readonly value: string };
   readonly userId: string;
 }
@@ -32,7 +30,6 @@ export interface CommandDependencies extends ControlDependencies {
 }
 
 export interface CommandHandler extends CommandRunner<CommandContext> {
-  /** Choices for the option a member is typing. */
   autocomplete?(
     context: AutocompleteContext,
   ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
@@ -41,7 +38,6 @@ export interface CommandHandler extends CommandRunner<CommandContext> {
 export type CommandHandlers = Readonly<Record<CommandName, CommandHandler>>;
 
 export interface CommandOrigin extends ControlContext {
-  /** The text channel the command was used in. */
   readonly channelId: string | undefined;
 }
 

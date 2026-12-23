@@ -1,6 +1,5 @@
 import { SaturnError } from '../shared/errors.ts';
 
-/** Why a track could not be played, for members and metrics. */
 export type TrackFailure = 'lookup' | 'no-audio' | 'playback' | UnavailableReason;
 
 /** Why YouTube will not play a video to anyone, or not to Saturn. */
@@ -170,7 +169,6 @@ export class VoiceChannelUnusableError extends UserInputError {
 
 export class VoiceConnectionError extends ExternalServiceError {}
 
-/** What made a track fail to play. */
 export function trackFailure(error: unknown): TrackFailure {
   if (error instanceof TrackUnavailableError) return error.reason;
   if (error instanceof NoAudioFormatError) return 'no-audio';

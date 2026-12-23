@@ -2,7 +2,6 @@ import { YtdlError } from '@distube/ytdl-core';
 
 import type { YouTubeClient } from './YouTubeTrackResolver.ts';
 
-/** What requests to YouTube report for metrics. */
 export interface YouTubeMetrics {
   /**
    * A request ended `ms` after it was sent: `ok`, `timeout`, `cancelled`, or

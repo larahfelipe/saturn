@@ -8,7 +8,6 @@ import { nowPlayingProgressEmbed } from '../views/trackEmbeds.ts';
 import type { CommandDependencies, CommandHandlers } from './CommandHandler.ts';
 import { missingOption } from './missingOption.ts';
 
-/** The commands that show or edit the queue. */
 export function queueCommands({
   bot,
   cards,

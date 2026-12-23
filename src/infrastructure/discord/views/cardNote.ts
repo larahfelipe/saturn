@@ -6,7 +6,6 @@ import { TRACK_FAILURE_REASONS } from '../copy/trackFailureReasons.ts';
 import { excerpt } from '../format/markdown.ts';
 import { formatDuration } from '../format/time.ts';
 
-/** Who last changed playback, or which song could not be played, shown on the card. */
 export type CardNote =
   | {
       /** How many songs in a row could not be played, ending with `track`. */

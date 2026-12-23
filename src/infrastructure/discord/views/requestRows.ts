@@ -9,10 +9,8 @@ import type {
 import { requestCustomId } from '../customIds/requestCustomId.ts';
 import { MAX_OPTION_TEXT } from './selectOptions.ts';
 
-/** What the member who asked for a song can do with it from the reply. */
 export interface RequestPanel {
   readonly guildId: string;
-  /** The videos to offer instead. */
   readonly options: readonly APISelectMenuOption[];
   readonly requestId: string;
   readonly undo: boolean;

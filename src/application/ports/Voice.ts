@@ -6,7 +6,6 @@ export interface AudioSession {
   /** The position in the current track, counting from where `play` started it. */
   readonly elapsedMs: number;
   pause(): boolean;
-  /** Plays `source` to its end, from `startMs` when given. */
   play(source: AudioSource, signal: AbortSignal, startMs?: number): Promise<void>;
   /**
    * Opens `source` ahead of its `play`, so that it starts without waiting for

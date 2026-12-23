@@ -49,7 +49,7 @@ export class DiscordClient {
   get heartbeatLatency(): number {
     return this.#client.ws.ping;
   }
-  /** Whether the gateway connection is up, after the client became ready. */
+
   get isConnected(): boolean {
     return this.#client.isReady() && this.#client.ws.status === Status.Ready;
   }
