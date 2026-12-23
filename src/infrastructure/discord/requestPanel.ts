@@ -8,6 +8,7 @@ import type {
 
 import type { TrackAlternative } from '../../application/ports/TrackResolver.ts';
 import type { Track } from '../../domain/music/Track.ts';
+import { truncate } from './format/text.ts';
 import { formatDuration } from './replies.ts';
 
 /** What the member who asked for a song can do with it from the reply. */
@@ -106,19 +107,8 @@ function selectOption(
 ): APISelectMenuOption {
   const length = durationMs > 0 ? formatDuration(durationMs) : 'Live';
   return {
-    description: shorten(artist === undefined ? length : `${artist} · ${length}`),
-    label: shorten(title),
+    description: truncate(artist === undefined ? length : `${artist} · ${length}`, MAX_OPTION_TEXT),
+    label: truncate(title, MAX_OPTION_TEXT),
     value: url,
   };
-}
-
-/** Fits `text` within an option, without splitting a character. */
-function shorten(text: string): string {
-  if (text.length <= MAX_OPTION_TEXT) return text;
-  let shortened = '';
-  for (const character of text) {
-    if (shortened.length + character.length >= MAX_OPTION_TEXT) break;
-    shortened += character;
-  }
-  return `${shortened.trimEnd()}…`;
 }

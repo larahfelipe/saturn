@@ -1114,6 +1114,13 @@ describe(chapterChoices, () => {
     expect(choices[0]?.name).toHaveLength(100);
     expect(choices[0]?.name.endsWith('x…')).toBe(true);
   });
+
+  it('cuts a long title without splitting an emoji', () => {
+    const [choice] = chapterChoices([{ startMs: 0, title: `${'x'.repeat(91)}🎵 and more` }], '');
+
+    expect(choice?.name).toBe(`0:00 · ${'x'.repeat(91)}…`);
+    expect(choice?.name.isWellFormed()).toBe(true);
+  });
 });
 
 describe(runControl, () => {

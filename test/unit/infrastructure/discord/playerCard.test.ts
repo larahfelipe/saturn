@@ -301,6 +301,18 @@ describe(playerCard, () => {
     expect(note.length).toBeLessThan(200);
   });
 
+  it('shortens a skipped title without splitting an emoji', () => {
+    const track = makeTrack({ title: `${'x'.repeat(58)}🎵 and more` });
+
+    const payload = playerCard(
+      view({ note: { kind: 'skip', track, userId: '300000000000000003' } }),
+    );
+
+    const note = texts(payload).at(-1) ?? '';
+    expect(note).toContain(`skipped “${'x'.repeat(58)}…”`);
+    expect(note.isWellFormed()).toBe(true);
+  });
+
   it('stays within the component and text limits of Discord', () => {
     const upcoming = Array.from({ length: 100 }, (_, index) => longTrack(`id${index}`));
 

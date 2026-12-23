@@ -19,6 +19,7 @@ import type { PlaybackEndReason } from '../../application/ports/PlaybackObserver
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
+import { truncate } from './format/text.ts';
 import {
   formatDuration,
   formatProgress,
@@ -135,6 +136,7 @@ const LOOP_SUMMARIES: Readonly<Record<LoopMode, string | undefined>> = {
 };
 const MAX_CHAPTER_TITLE = 100;
 const MAX_QUOTED_TITLE = 60;
+const MAX_THUMBNAIL_DESCRIPTION = 1024;
 
 export function endedCard(view: EndedCardView): CardPayload {
   const lines = [endReason(view)];
@@ -185,7 +187,7 @@ export function playerCard(view: PlayerCardView): CardPayload {
       : [
           {
             accessory: {
-              description: track.title.slice(0, 1024),
+              description: truncate(track.title, MAX_THUMBNAIL_DESCRIPTION),
               media: { url: track.artworkUrl },
               type: ComponentType.Thumbnail,
             },
@@ -298,10 +300,8 @@ function endReason({ channelId, note, reason }: EndedCardView): string {
   }
 }
 
-/** `text` without markdown, shortened to at most `max` characters. */
 function excerpt(text: string, max: number): string {
-  const shortened = text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-  return escapeMarkdown(shortened);
+  return escapeMarkdown(truncate(text, max));
 }
 
 function isPlayerAction(value: string): value is PlayerAction {

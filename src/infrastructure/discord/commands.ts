@@ -9,6 +9,7 @@ import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track, TrackChapter } from '../../domain/music/Track.ts';
 import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
+import { truncate } from './format/text.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
 import type { SessionAction } from './playerCard.ts';
@@ -168,10 +169,7 @@ export function chapterChoices(
     .map(({ startMs, title }) => {
       const time = formatDuration(startMs);
       const name = title.length === 0 ? time : `${time} · ${title}`;
-      return {
-        name: name.length > MAX_CHOICE_LENGTH ? `${name.slice(0, MAX_CHOICE_LENGTH - 1)}…` : name,
-        value: time,
-      };
+      return { name: truncate(name, MAX_CHOICE_LENGTH), value: time };
     });
 }
 
