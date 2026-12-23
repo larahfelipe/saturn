@@ -18,9 +18,9 @@ import type { ListenerUpdate } from '../../application/music/PlaybackService.ts'
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
+import type { BotProfile } from './BotProfile.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import type { CardChannel } from './PlayerCardPresenter.ts';
-import type { BotProfile } from './replies.ts';
 import type { StatusChannel } from './VoiceStatusPresenter.ts';
 
 export interface DiscordClientOptions {

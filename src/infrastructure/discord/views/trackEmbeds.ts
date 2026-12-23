@@ -4,21 +4,15 @@ import type {
   NowPlaying,
   QueuedPlaylist,
   Withdrawal,
-} from '../../application/music/GuildPlayer.ts';
-import type { LoopMode } from '../../domain/music/LoopMode.ts';
-import type { Track } from '../../domain/music/Track.ts';
-import { LOOP_LABELS } from './copy/loopText.ts';
-import { markdownLink, trackLink } from './format/markdown.ts';
-import { plural } from './format/text.ts';
-import { formatDuration, formatPosition, formatProgress, startText } from './format/time.ts';
-import { COLORS } from './views/theme.ts';
-
-export interface BotProfile {
-  readonly avatarUrl: string | undefined;
-  readonly username: string;
-}
-
-export const QUEUE_PAGE_SIZE = 10;
+} from '../../../application/music/GuildPlayer.ts';
+import type { Track } from '../../../domain/music/Track.ts';
+import type { BotProfile } from '../BotProfile.ts';
+import { withLoopLabel } from '../copy/loopText.ts';
+import { markdownLink, trackLink } from '../format/markdown.ts';
+import { plural } from '../format/text.ts';
+import { formatDuration, formatProgress, startText } from '../format/time.ts';
+import { standardEmbed } from './standardEmbed.ts';
+import { COLORS } from './theme.ts';
 
 const NOW_PLAYING_ICON =
   'https://github.com/larahfelipe/saturn/blob/04d648edc74dcac7089d665e297b68c767b6ada3/src/assets/cd.gif?raw=true';
@@ -39,7 +33,7 @@ export function nowPlayingProgressEmbed({ elapsedMs, loop, paused, track }: NowP
     author: { icon_url: NOW_PLAYING_ICON, name: paused ? 'Paused' : 'Now playing' },
     color: COLORS.playing,
     description: `Requested by <@${track.requestedBy}>`,
-    footer: { text: withLoop(formatProgress(elapsedMs, track.durationMs), loop) },
+    footer: { text: withLoopLabel(formatProgress(elapsedMs, track.durationMs), loop) },
   };
 }
 
@@ -89,60 +83,6 @@ export function queuedEmbed(
   };
 }
 
-export function queueEmbed(
-  bot: BotProfile,
-  current: NowPlaying,
-  upcoming: readonly Track[],
-  page: number,
-  now = new Date(),
-): APIEmbed {
-  const { pages, shown } = queuePages(upcoming.length, page);
-  const start = (shown - 1) * QUEUE_PAGE_SIZE;
-  const entries = upcoming
-    .slice(start, start + QUEUE_PAGE_SIZE)
-    .map(
-      (track, index) =>
-        `\`${start + index + 1}.\` ${queueEntry(track, formatDuration(track.durationMs))}`,
-    );
-  const { elapsedMs, paused, track } = current;
-  const description = [
-    `**${paused ? 'Paused' : 'Now playing'}**`,
-    queueEntry(track, formatPosition(elapsedMs, track.durationMs)),
-    '',
-    '**Up next**',
-    ...(entries.length > 0 ? entries : ['Nothing queued']),
-  ].join('\n');
-  const totalMs = upcoming.reduce((sum, { durationMs }) => sum + durationMs, 0);
-  const songs = plural(upcoming.length, 'song');
-  return {
-    ...standardEmbed(bot, description, now),
-    footer: {
-      text: withLoop(
-        `Page ${shown}/${pages} · ${songs} · ${formatDuration(totalMs)} total`,
-        current.loop,
-      ),
-    },
-  };
-}
-
-export function queuePages(
-  count: number,
-  page: number,
-): { readonly pages: number; readonly shown: number } {
-  const pages = Math.max(1, Math.ceil(count / QUEUE_PAGE_SIZE));
-  return { pages, shown: Math.min(Math.max(1, page), pages) };
-}
-
-export function standardEmbed(bot: BotProfile, description: string, now = new Date()): APIEmbed {
-  return {
-    author: { name: bot.username, ...avatar(bot) },
-    color: COLORS.standard,
-    description,
-    footer: { text: 'From space' },
-    timestamp: now.toISOString(),
-  };
-}
-
 export function withdrawnEmbed(
   bot: BotProfile,
   { playing, track }: Withdrawal,
@@ -155,14 +95,6 @@ export function withdrawnEmbed(
   return standardEmbed(bot, description, now);
 }
 
-function avatar(bot: BotProfile): { icon_url?: string } {
-  return bot.avatarUrl === undefined ? {} : { icon_url: bot.avatarUrl };
-}
-
-function queueEntry(track: Track, time: string): string {
-  return `${trackLink(track)} · \`${time}\` · <@${track.requestedBy}>`;
-}
-
 function trackDetails(track: Track): APIEmbed {
   return {
     title: track.title,
@@ -170,9 +102,4 @@ function trackDetails(track: Track): APIEmbed {
     ...(track.artworkUrl !== undefined && { thumbnail: { url: track.artworkUrl } }),
     footer: { text: `Duration: ${formatDuration(track.durationMs)}` },
   };
-}
-
-function withLoop(text: string, loop: LoopMode): string {
-  const label = LOOP_LABELS[loop];
-  return label === undefined ? text : `${text} · ${label}`;
 }

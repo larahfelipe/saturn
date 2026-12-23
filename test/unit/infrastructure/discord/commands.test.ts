@@ -30,10 +30,10 @@ import {
 import type {
   CommandContext,
   MessageCommandContext,
-  Reply,
 } from '../../../../src/infrastructure/discord/commands.ts';
 import { HEALTH_INTRO } from '../../../../src/infrastructure/discord/healthPanel.ts';
 import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { Reply } from '../../../../src/infrastructure/discord/Reply.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,

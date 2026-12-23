@@ -20,24 +20,17 @@ import type {
 import type { PlaybackService, Suggestions } from '../../application/music/PlaybackService.ts';
 import type { Logger } from '../../application/ports/Logger.ts';
 import { nextLoopMode } from '../../domain/music/LoopMode.ts';
+import type { BotProfile } from './BotProfile.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
 import {
   controlMessage,
-  privately,
-  queueReply,
   redundantMessage,
   restartSession,
   runControl,
   unchangedMessage,
   withdrawRequest,
 } from './commands.ts';
-import type {
-  AutocompleteChoice,
-  CommandOrigin,
-  CommandRunner,
-  Control,
-  Reply,
-} from './commands.ts';
+import type { AutocompleteChoice, CommandOrigin, CommandRunner, Control } from './commands.ts';
 import { userErrorMessage } from './copy/errorMessages.ts';
 import {
   CONTROL_FAILED_MESSAGE,
@@ -59,10 +52,12 @@ import { parseRequestAction } from './customIds/requestCustomId.ts';
 import type { RequestTarget } from './customIds/requestCustomId.ts';
 import { parseSuggestionGuild } from './customIds/suggestionCustomId.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
-import { nowPlayingEmbed, queuedEmbed, withdrawnEmbed } from './replies.ts';
-import type { BotProfile } from './replies.ts';
+import { privately } from './Reply.ts';
+import type { Reply } from './Reply.ts';
 import { alternativeOption, requestRows, trackOption } from './requestPanel.ts';
 import { suggestionRows } from './suggestionPanel.ts';
+import { queueReply } from './views/queueView.ts';
+import { nowPlayingEmbed, queuedEmbed, withdrawnEmbed } from './views/trackEmbeds.ts';
 
 export interface CommandMetrics {
   recordCommand(name: string): void;

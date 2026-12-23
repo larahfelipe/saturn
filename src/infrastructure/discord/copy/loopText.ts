@@ -15,3 +15,8 @@ export const LOOP_MESSAGES: Readonly<Record<LoopMode, string>> = {
   queue: 'Looping the queue 🔁',
   track: 'Looping the current song 🔂',
 };
+
+export function withLoopLabel(text: string, loop: LoopMode): string {
+  const label = LOOP_LABELS[loop];
+  return label === undefined ? text : `${text} · ${label}`;
+}

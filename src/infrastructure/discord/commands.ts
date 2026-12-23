@@ -1,4 +1,4 @@
-import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
+import type { APIEmbed } from 'discord.js';
 
 import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
@@ -7,6 +7,7 @@ import type { LinkFinder } from '../../application/ports/TrackResolver.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
 import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { Track, TrackChapter } from '../../domain/music/Track.ts';
+import type { BotProfile } from './BotProfile.ts';
 import { MAX_QUERY_LENGTH, PLAY_MESSAGE_COMMAND } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName, MessageCommandName } from './commandDefinitions.ts';
 import { LOOP_MESSAGES } from './copy/loopText.ts';
@@ -34,19 +35,18 @@ import { truncate } from './format/text.ts';
 import { formatDuration, parsePosition } from './format/time.ts';
 import { healthEmbed } from './healthPanel.ts';
 import type { HealthSource } from './healthPanel.ts';
-import type { CardClaim, EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
-import { queuePageRows } from './queuePanel.ts';
+import type { EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
+import { privately } from './Reply.ts';
+import type { Reply } from './Reply.ts';
+import { alternativeOption, requestRows } from './requestPanel.ts';
+import { queueReply } from './views/queueView.ts';
+import { standardEmbed } from './views/standardEmbed.ts';
 import {
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   playlistEmbed,
   queuedEmbed,
-  queueEmbed,
-  queuePages,
-  standardEmbed,
-} from './replies.ts';
-import type { BotProfile } from './replies.ts';
-import { alternativeOption, requestRows } from './requestPanel.ts';
+} from './views/trackEmbeds.ts';
 
 /** A choice Discord shows under an option as a member types it. */
 export interface AutocompleteChoice {
@@ -149,19 +149,6 @@ const HELP_INTRO =
   'Start with `/play` and a song name or a YouTube link, or pick ' +
   `**Apps → ${PLAY_MESSAGE_COMMAND}** on a message with a YouTube link. Only members in my ` +
   "voice channel can control playback, with these commands or the player card's buttons.";
-
-export interface Reply {
-  /**
-   * Sends the live player card instead of the other fields, which become the
-   * fallback for when Discord rejects the card.
-   */
-  readonly card?: CardClaim;
-  readonly components?: readonly APIActionRowComponent<APIComponentInMessageActionRow>[];
-  readonly content?: string;
-  readonly embeds?: readonly APIEmbed[];
-  readonly ephemeral?: boolean;
-  readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
-}
 
 /** The chapters whose title or time contains what the member typed, as times to jump to. */
 export function chapterChoices(
@@ -382,10 +369,6 @@ export function helpEmbed(bot: BotProfile, definitions: readonly CommandDefiniti
   };
 }
 
-export function privately(content: string): Reply {
-  return { content, ephemeral: true };
-}
-
 /**
  * The text as typed first, so sending it unchanged stays one key away, then
  * the completions. Text too long for a choice is left out rather than cut.
@@ -401,20 +384,6 @@ export function queryChoices(typed: string, completions: readonly string[]): Aut
     if (choices.length === MAX_CHOICES) break;
   }
   return choices;
-}
-
-export function queueReply(
-  bot: BotProfile,
-  playback: PlaybackService,
-  guildId: string,
-  page = 1,
-): Reply {
-  const current = playback.nowPlaying(guildId);
-  if (current === undefined) return { content: EMPTY_QUEUE_MESSAGE };
-  const upcoming = playback.upcoming(guildId);
-  const { pages, shown } = queuePages(upcoming.length, page);
-  const embeds = [queueEmbed(bot, current, upcoming, shown)];
-  return pages > 1 ? { components: queuePageRows(guildId, shown, pages), embeds } : { embeds };
 }
 
 /** Pausing a paused song and resuming a playing one succeed without changing anything. */
