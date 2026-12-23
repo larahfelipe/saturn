@@ -19,7 +19,9 @@ import {
   chapterChoices,
   createCommandHandlers,
   queryChoices,
+  redundantMessage,
   runControl,
+  unchangedMessage,
   withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
 import type { CommandContext, Reply } from '../../../../src/infrastructure/discord/commands.ts';
@@ -418,7 +420,7 @@ describe('command handlers', () => {
   describe('nowplaying', () => {
     it('reports an idle player', async () => {
       expect(await handlers.nowplaying.execute(context())).toEqual({
-        content: 'There is no song playing right now',
+        content: 'Nothing is playing right now. Use /play to start a song',
         ephemeral: true,
       });
     });
@@ -644,7 +646,7 @@ describe('command handlers', () => {
   describe.each(['pause', 'unpause', 'previous', 'skip', 'stop'] as const)('%s', (name) => {
     it('reports an idle player privately', async () => {
       expect(await handlers[name].execute(context())).toEqual({
-        content: 'There is no song playing right now',
+        content: 'Nothing is playing right now. Use /play to start a song',
         ephemeral: true,
       });
     });
@@ -657,6 +659,26 @@ describe('command handlers', () => {
       );
       expect(registry.get(GUILD_ID)?.state.status).toBe('playing');
     });
+  });
+
+  it('says privately that /unpause has nothing to do while a song plays', async () => {
+    await playAndReply();
+
+    expect(await handlers.unpause.execute(context())).toEqual({
+      content: 'The song is already playing',
+      ephemeral: true,
+    });
+  });
+
+  it('says privately that the song is already paused', async () => {
+    await playAndReply();
+    await handlers.pause.execute(context());
+
+    expect(await handlers.pause.execute(context())).toEqual({
+      content: 'The song is already paused. Use /unpause to continue',
+      ephemeral: true,
+    });
+    expect(await handlers.unpause.execute(context())).toEqual({ content: 'Playback resumed ▶️' });
   });
 
   it('refuses to go back before a song ended', async () => {
@@ -709,7 +731,7 @@ describe('command handlers', () => {
 
     it('reports an idle player', async () => {
       expect(await seekTo('1:00')).toEqual({
-        content: 'There is no song playing right now',
+        content: 'Nothing is playing right now. Use /play to start a song',
         ephemeral: true,
       });
     });
@@ -735,14 +757,14 @@ describe('command handlers', () => {
 
   it('reports an idle player for autoplay', async () => {
     expect(await handlers.autoplay.execute(context({ option: () => 'on' }))).toEqual({
-      content: 'There is no song playing right now',
+      content: 'Nothing is playing right now. Use /play to start a song',
       ephemeral: true,
     });
   });
 
   it('reports an idle player for a loop', async () => {
     expect(await handlers.loop.execute(context({ option: () => 'track' }))).toEqual({
-      content: 'There is no song playing right now',
+      content: 'Nothing is playing right now. Use /play to start a song',
       ephemeral: true,
     });
   });
@@ -814,6 +836,34 @@ describe('command handlers', () => {
         '`/help` - Show available commands list',
       ].join('\n'),
     );
+  });
+});
+
+describe(unchangedMessage, () => {
+  const playing = { paused: false } as Parameters<typeof unchangedMessage>[1];
+
+  it.each([
+    [{ kind: 'shuffle' }, playing, 'The queue is empty'],
+    [{ kind: 'skip' }, undefined, 'Nothing is playing right now. Use /play to start a song'],
+    [{ kind: 'skip' }, playing, 'That cannot be done right now. Please try again in a moment'],
+  ] as const)('explains why %o was refused', (control, current, message) => {
+    expect(unchangedMessage(control, current)).toBe(message);
+  });
+});
+
+describe(redundantMessage, () => {
+  const playing = { paused: false } as Parameters<typeof redundantMessage>[1];
+  const paused = { paused: true } as Parameters<typeof redundantMessage>[1];
+
+  it.each([
+    [{ kind: 'pause' }, paused, 'The song is already paused. Use /unpause to continue'],
+    [{ kind: 'resume' }, playing, 'The song is already playing'],
+    [{ kind: 'pause' }, playing, undefined],
+    [{ kind: 'resume' }, paused, undefined],
+    [{ kind: 'resume' }, undefined, undefined],
+    [{ kind: 'skip' }, playing, undefined],
+  ] as const)('tells whether %o changes nothing', (control, before, message) => {
+    expect(redundantMessage(control, before)).toBe(message);
   });
 });
 

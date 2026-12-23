@@ -1,6 +1,6 @@
 import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
 
-import type { Withdrawal } from '../../application/music/GuildPlayer.ts';
+import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
 import { isLoopMode } from '../../domain/music/LoopMode.ts';
@@ -11,13 +11,16 @@ import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
+  ALREADY_PAUSED_MESSAGE,
   AUTOPLAY_MESSAGES,
+  CONTROL_FAILED_MESSAGE,
   CONTROL_MESSAGES,
   EMPTY_QUEUE_MESSAGE,
   formatDuration,
   IDLE_MESSAGE,
   LOOP_MESSAGES,
   NOT_IN_VOICE_CHANNEL_MESSAGE,
+  NOT_PAUSED_MESSAGE,
   nowPlayingEmbed,
   nowPlayingProgressEmbed,
   parsePosition,
@@ -157,11 +160,15 @@ export function createCommandHandlers(
 ): Readonly<Record<CommandName, CommandHandler>> {
   const { bot, cards, completions, definitions, heartbeatLatency, playback } = dependencies;
 
-  const control = (value: Control, unchanged = IDLE_MESSAGE): CommandHandler => ({
-    execute: ({ guildId, userId, voiceChannelId }) =>
-      runControl(dependencies, value, { guildId, userId, voiceChannelId })
-        ? { content: controlMessage(value) }
-        : privately(unchanged),
+  const control = (value: Control): CommandHandler => ({
+    execute: ({ guildId, userId, voiceChannelId }) => {
+      const before = playback.nowPlaying(guildId);
+      if (!runControl(dependencies, value, { guildId, userId, voiceChannelId })) {
+        return privately(unchangedMessage(value, playback.nowPlaying(guildId)));
+      }
+      const redundant = redundantMessage(value, before);
+      return redundant === undefined ? { content: controlMessage(value) } : privately(redundant);
+    },
   });
 
   const queueChanged = (description: string): Reply => ({
@@ -312,7 +319,7 @@ export function createCommandHandlers(
         return control({ kind: 'seek', positionMs }).execute(context);
       },
     },
-    shuffle: control({ kind: 'shuffle' }, EMPTY_QUEUE_MESSAGE),
+    shuffle: control({ kind: 'shuffle' }),
     skip: control({ kind: 'skip' }),
     skipto: {
       execute: ({ guildId, integerOption, voiceChannelId }) => {
@@ -360,6 +367,17 @@ export function queueReply(
   const { pages, shown } = queuePages(upcoming.length, page);
   const embeds = [queueEmbed(bot, current, upcoming, shown)];
   return pages > 1 ? { components: queuePageRows(guildId, shown, pages), embeds } : { embeds };
+}
+
+/** Pausing a paused song and resuming a playing one succeed without changing anything. */
+export function redundantMessage(
+  control: Control,
+  before: NowPlaying | undefined,
+): string | undefined {
+  if (before === undefined) return undefined;
+  if (control.kind === 'pause' && before.paused) return ALREADY_PAUSED_MESSAGE;
+  if (control.kind === 'resume' && !before.paused) return NOT_PAUSED_MESSAGE;
+  return undefined;
 }
 
 /** Applies a control for a member and credits them on the player card. */
@@ -419,6 +437,11 @@ export function runControl(
       );
     }
   }
+}
+
+export function unchangedMessage(control: Control, current: NowPlaying | undefined): string {
+  if (control.kind === 'shuffle') return EMPTY_QUEUE_MESSAGE;
+  return current === undefined ? IDLE_MESSAGE : CONTROL_FAILED_MESSAGE;
 }
 
 /** Withdraws a request for its requester, credited on the player card when it was playing. */

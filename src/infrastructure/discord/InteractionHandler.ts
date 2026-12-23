@@ -42,7 +42,15 @@ import type { PlaybackService, Suggestions } from '../../application/music/Playb
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import type { CommandRegistry } from './CommandRegistry.ts';
-import { controlMessage, privately, queueReply, runControl, withdrawRequest } from './commands.ts';
+import {
+  controlMessage,
+  privately,
+  queueReply,
+  redundantMessage,
+  runControl,
+  unchangedMessage,
+  withdrawRequest,
+} from './commands.ts';
 import type { AutocompleteChoice, CommandContext, Control, Reply } from './commands.ts';
 import { nextLoopMode, parsePlayerAction } from './playerCard.ts';
 import type { PlayerAction } from './playerCard.ts';
@@ -57,6 +65,7 @@ import {
   NOT_IN_VOICE_CHANNEL_MESSAGE,
   nowPlayingEmbed,
   queuedEmbed,
+  STALE_CONTROL_MESSAGE,
   startText,
   TRACK_FAILURE_REASONS,
   trackLink,
@@ -239,7 +248,7 @@ export class InteractionHandler {
     const target = parsePlayerAction(interaction.customId);
     if (target?.guildId !== interaction.guildId) {
       logger.warn({ customId: interaction.customId }, 'rejected playback control');
-      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      await this.#respond(interaction, privately(STALE_CONTROL_MESSAGE), logger);
       return;
     }
     const { action, guildId } = target;
@@ -252,9 +261,10 @@ export class InteractionHandler {
       await this.#showSuggestions(interaction, guildId, logger);
       return;
     }
-    const control = toControl(action, this.#playback.nowPlaying(guildId));
+    const before = this.#playback.nowPlaying(guildId);
+    const control = toControl(action, before);
     if (control === undefined) {
-      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      await this.#respond(interaction, privately(IDLE_MESSAGE), logger);
       return;
     }
     const live = this.#cards.isLive(guildId, interaction.message.id);
@@ -273,12 +283,13 @@ export class InteractionHandler {
       return;
     }
     if (!changed) {
-      const message = control.kind === 'shuffle' ? EMPTY_QUEUE_MESSAGE : CONTROL_FAILED_MESSAGE;
+      const message = unchangedMessage(control, this.#playback.nowPlaying(guildId));
       await this.#respond(interaction, privately(message), logger);
     } else if (live) {
       await this.#updateCard(interaction, guildId, control, logger);
     } else {
-      await this.#respond(interaction, privately(controlMessage(control)), logger);
+      const message = redundantMessage(control, before) ?? controlMessage(control);
+      await this.#respond(interaction, privately(message), logger);
     }
   }
 
@@ -350,7 +361,7 @@ export class InteractionHandler {
       target.guildId !== interaction.guildId
     ) {
       logger.warn({ customId: interaction.customId }, 'rejected request change');
-      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      await this.#respond(interaction, privately(STALE_CONTROL_MESSAGE), logger);
       return;
     }
     const { guildId, requestId } = target;
@@ -431,7 +442,7 @@ export class InteractionHandler {
     const query = pickedValue(interaction);
     if (query === undefined || guildId !== interaction.guildId) {
       logger.warn({ customId: interaction.customId }, 'rejected suggestion');
-      await this.#respond(interaction, privately(CONTROL_FAILED_MESSAGE), logger);
+      await this.#respond(interaction, privately(STALE_CONTROL_MESSAGE), logger);
       return;
     }
     try {

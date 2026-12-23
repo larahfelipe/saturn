@@ -572,7 +572,10 @@ describe(InteractionHandler, () => {
       expect(interaction.responses).toEqual([
         {
           method: 'reply',
-          options: { content: 'There is no song playing right now', flags: EPHEMERAL },
+          options: {
+            content: 'Nothing is playing right now. Use /play to start a song',
+            flags: EPHEMERAL,
+          },
         },
       ]);
     });
@@ -782,6 +785,21 @@ describe(InteractionHandler, () => {
       expect(recorded).toEqual([]);
     });
 
+    it.each([
+      ['pause', 'The song is already paused. Use /unpause to continue'],
+      ['unpause', 'The song is already playing'],
+    ])('says privately that %s has nothing to do', async (control, message) => {
+      if (control === 'pause') registry.get(GUILD_ID)?.pause();
+      const interaction = new FakeButtonInteraction(`${control}_${GUILD_ID}`);
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        { method: 'reply', options: { content: message, flags: EPHEMERAL } },
+      ]);
+      expect(registry.get(GUILD_ID)?.state.status).toBe(control === 'pause' ? 'paused' : 'playing');
+    });
+
     it('applies the control to the guild player', async () => {
       await handler.handle(new FakeButtonInteraction(`pause_${GUILD_ID}`).asInteraction());
       expect(registry.get(GUILD_ID)?.state.status).toBe('paused');
@@ -827,7 +845,7 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            content: 'Command could not be completed (player might be idle)',
+            content: 'Nothing is playing right now. Use /play to start a song',
             flags: EPHEMERAL,
           },
         },
@@ -847,7 +865,7 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            content: 'Command could not be completed (player might be idle)',
+            content: 'This control is out of date. Use the latest player card or a slash command',
             flags: EPHEMERAL,
           },
         },
@@ -1099,7 +1117,7 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            content: 'Command could not be completed (player might be idle)',
+            content: 'Nothing is playing right now. Use /play to start a song',
             flags: EPHEMERAL,
           },
         },
@@ -1266,7 +1284,7 @@ describe(InteractionHandler, () => {
           {
             method: 'reply',
             options: {
-              content: 'Command could not be completed (player might be idle)',
+              content: 'This control is out of date. Use the latest player card or a slash command',
               flags: EPHEMERAL,
             },
           },
@@ -1285,7 +1303,7 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            content: 'Command could not be completed (player might be idle)',
+            content: 'This control is out of date. Use the latest player card or a slash command',
             flags: EPHEMERAL,
           },
         },
@@ -1436,7 +1454,7 @@ describe(InteractionHandler, () => {
       });
       expect(idle.responses[1]).toEqual({
         method: 'editReply',
-        options: { content: 'There is no song playing right now' },
+        options: { content: 'Nothing is playing right now. Use /play to start a song' },
       });
       expect(resolver.suggested).toHaveLength(1);
     });
@@ -1497,7 +1515,7 @@ describe(InteractionHandler, () => {
           {
             method: 'reply',
             options: {
-              content: 'Command could not be completed (player might be idle)',
+              content: 'This control is out of date. Use the latest player card or a slash command',
               flags: EPHEMERAL,
             },
           },
@@ -1609,7 +1627,7 @@ describe(InteractionHandler, () => {
         {
           method: 'reply',
           options: {
-            content: 'Command could not be completed (player might be idle)',
+            content: 'This control is out of date. Use the latest player card or a slash command',
             flags: EPHEMERAL,
           },
         },

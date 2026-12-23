@@ -125,6 +125,8 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
   a deferral, idle and empty-queue replies, and controls that change nothing
   are shown only to the member who used the command. Go sent all of them
   publicly.
+- Pausing a paused song and resuming a playing one say so privately, from
+  commands and buttons. Go reported success for both.
 - Concurrent `play` requests of a guild are enqueued in the order they
   arrived. Go enqueued each one when its lookup finished.
 - A YouTube lookup is abandoned after 20 s with the search failure reply. Go's
@@ -172,7 +174,8 @@ in my voice channel to do that`. Go accepted them from anyone.
 - The card's ✨ Similar button privately offers songs from YouTube Music's
   radio to queue, and `queue` has page buttons. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
-  and IDs naming another guild reply with the ephemeral failure text.
+  and IDs naming another guild reply privately
+  `This control is out of date. Use the latest player card or a slash command`.
 - New commands: `playnext`, `previous`, `skipto`, `seek`, `nowplaying`,
   `queue`, `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
   commands above.
