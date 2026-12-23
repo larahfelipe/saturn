@@ -275,9 +275,14 @@ export function createCommandHandlers(
           : privately(EMPTY_QUEUE_MESSAGE),
     },
     health: {
-      execute: () => ({
-        embeds: [standardEmbed(bot(), `Heartbeat latency: ${heartbeatLatency()}ms`)],
-      }),
+      execute: () => {
+        const latency = heartbeatLatency();
+        const text =
+          latency < 0
+            ? 'Heartbeat latency: not measured yet. Please try again in a minute'
+            : `Heartbeat latency: ${latency}ms`;
+        return { embeds: [standardEmbed(bot(), text)] };
+      },
     },
     help: { execute: () => ({ embeds: [helpEmbed(bot(), definitions)] }) },
     loop: {

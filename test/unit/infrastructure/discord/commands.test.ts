@@ -815,6 +815,25 @@ describe('command handlers', () => {
     ]);
   });
 
+  it('says the heartbeat latency is not measured before the first heartbeat', async () => {
+    const unmeasured = createCommandHandlers({
+      bot: () => BOT,
+      cards,
+      completions: COMPLETIONS,
+      definitions: COMMAND_DEFINITIONS,
+      heartbeatLatency: () => -1,
+      playback,
+    });
+
+    const reply = await unmeasured.health.execute(context());
+
+    expect(reply.embeds).toEqual([
+      expect.objectContaining({
+        description: 'Heartbeat latency: not measured yet. Please try again in a minute',
+      }),
+    ]);
+  });
+
   it('groups the commands by what they are for', async () => {
     const reply = await handlers.help.execute(context());
 
