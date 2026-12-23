@@ -16,7 +16,7 @@ import { CommandRegistry } from './infrastructure/discord/commands/CommandRegist
 import { createCommandHandlers } from './infrastructure/discord/commands/createCommandHandlers.ts';
 import { createMessageCommandHandlers } from './infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
-import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
+import { InteractionHandler } from './infrastructure/discord/interactions/InteractionHandler.ts';
 import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';
 import { VoiceStatusPresenter } from './infrastructure/discord/VoiceStatusPresenter.ts';
 import { createLogger, flushLogger } from './infrastructure/logging/logger.ts';

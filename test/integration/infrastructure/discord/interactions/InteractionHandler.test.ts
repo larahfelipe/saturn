@@ -8,23 +8,23 @@ import {
   TrackNotFoundError,
   TrackResolutionError,
   TrackUnavailableError,
-} from '../../../../src/application/errors.ts';
-import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.ts';
-import { PlaybackService } from '../../../../src/application/music/PlaybackService.ts';
-import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
-import { SearchCompletions } from '../../../../src/application/music/SearchCompletions.ts';
+} from '../../../../../src/application/errors.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../../src/application/music/GuildPlayer.ts';
+import { PlaybackService } from '../../../../../src/application/music/PlaybackService.ts';
+import { PlayerRegistry } from '../../../../../src/application/music/PlayerRegistry.ts';
+import { SearchCompletions } from '../../../../../src/application/music/SearchCompletions.ts';
 import {
   COMMAND_DEFINITIONS,
   MESSAGE_COMMAND_DEFINITIONS,
   PLAY_MESSAGE_COMMAND,
-} from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
-import type { CommandName } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
-import type { CommandHandler } from '../../../../src/infrastructure/discord/commands/CommandHandler.ts';
-import { CommandRegistry } from '../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
-import { createCommandHandlers } from '../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
-import { createMessageCommandHandlers } from '../../../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
-import { InteractionHandler } from '../../../../src/infrastructure/discord/InteractionHandler.ts';
-import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+} from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandName } from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandHandler } from '../../../../../src/infrastructure/discord/commands/CommandHandler.ts';
+import { CommandRegistry } from '../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
+import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
+import { createMessageCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
+import { InteractionHandler } from '../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
+import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,
@@ -32,7 +32,7 @@ import {
   flushTimers,
   RecordingLogger,
   trackUrl,
-} from '../../../fixtures/fakes.ts';
+} from '../../../../fixtures/fakes.ts';
 import {
   FakeAutocompleteInteraction,
   FakeButtonInteraction,
@@ -48,12 +48,12 @@ import {
   TEXT_CHANNEL_ID,
   USER_ID,
   VOICE_CHANNEL_ID,
-} from '../../../fixtures/interactions.ts';
+} from '../../../../fixtures/interactions.ts';
 import type {
   ButtonInteractionOptions,
   MessageCommandInteractionOptions,
   ResponseCall,
-} from '../../../fixtures/interactions.ts';
+} from '../../../../fixtures/interactions.ts';
 
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const EPHEMERAL = MessageFlags.Ephemeral;

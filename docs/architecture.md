@@ -18,9 +18,9 @@ src/
 │   ├── youtube/         YouTubeTrackResolver (TrackResolver and TrackSuggester over @distube/ytdl-core),
 │   │                    description chapters, cookie sign-in, request metrics
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding, VoiceMetrics
-│   ├── discord/         DiscordClient, InteractionHandler, PlayerCardPresenter, VoiceStatusPresenter;
-│   │                    commands/, controls/, views/ (embeds, cards, pickers), copy/ (what Saturn
-│   │                    says), customIds/, format/
+│   ├── discord/         DiscordClient, PlayerCardPresenter, VoiceStatusPresenter; interactions/
+│   │                    (InteractionHandler and one file per flow), commands/, controls/, views/
+│   │                    (embeds, cards, pickers), copy/ (what Saturn says), customIds/, format/
 │   ├── logging/         pino logger factory
 │   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP, /metrics and /healthz)
 ├── config/              Environment loading and validation
@@ -89,9 +89,10 @@ module-level mutable state. The ports are where the tests substitute fakes.
 - **`InteractionHandler`** routes slash commands, the **Play in Saturn**
   message command, slash command autocomplete, playback
   buttons, queue page buttons and the pickers (Undo and the result picker of a
-  request, the similar songs picker) to handlers, acknowledges each
-  interaction exactly once, maps errors to replies and counts commands.
-  Deferred commands of a guild run in arrival order.
+  request, the similar songs picker) to one flow each in `interactions/`.
+  The flows acknowledge each interaction exactly once, map errors to replies
+  and count commands. `GuildTurns` runs the deferred commands of a guild in
+  arrival order.
 - **`PlayerCardPresenter`** is a `PlaybackObserver`. It keeps one live player
   card per guild (rendered by `playerCard`) and posts, edits, replaces and
   ends it. See [player card](#player-card).
