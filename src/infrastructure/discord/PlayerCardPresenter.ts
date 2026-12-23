@@ -8,8 +8,11 @@ import type {
 } from '../../application/ports/PlaybackObserver.ts';
 import { chapterAt } from '../../domain/music/Track.ts';
 import type { Track } from '../../domain/music/Track.ts';
-import { endedCard, playerCard } from './playerCard.ts';
-import type { CardNote, CardPayload, EndedCardView } from './playerCard.ts';
+import type { CardNote } from './views/cardNote.ts';
+import type { CardPayload } from './views/components.ts';
+import { endedCard } from './views/endedCard.ts';
+import type { EndedCardView } from './views/endedCard.ts';
+import { playerCard } from './views/playerCard.ts';
 
 export interface CardChannel {
   send(payload: CardPayload): Promise<CardMessage>;

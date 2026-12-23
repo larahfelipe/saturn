@@ -6,11 +6,11 @@ import type {
 } from 'discord.js';
 
 import type { HealthSource } from '../../src/infrastructure/discord/healthPanel.ts';
-import type { CardPayload } from '../../src/infrastructure/discord/playerCard.ts';
 import type {
   CardChannel,
   CardMessage,
 } from '../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { CardPayload } from '../../src/infrastructure/discord/views/components.ts';
 
 export const GUILD_ID = '123456789012345678';
 export const OTHER_GUILD_ID = '876543210987654321';
