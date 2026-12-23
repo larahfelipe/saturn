@@ -101,6 +101,30 @@ const MAX_CHOICE_LENGTH = 100;
 
 const POSITION_HINT = 'Use a time like 1:23 or 83, or pick one of the chapters';
 
+interface HelpSection {
+  readonly commands: readonly CommandName[];
+  readonly title: string;
+}
+
+const HELP_SECTIONS: readonly HelpSection[] = [
+  { commands: ['play', 'playnext'], title: 'Start music' },
+  {
+    commands: ['pause', 'resume', 'skip', 'previous', 'skipto', 'seek', 'stop'],
+    title: 'Control playback',
+  },
+  {
+    commands: ['nowplaying', 'queue', 'remove', 'move', 'shuffle', 'loop', 'autoplay', 'clear'],
+    title: 'Queue',
+  },
+  { commands: ['help', 'ping', 'health'], title: 'Saturn' },
+];
+
+const HELP_ALIASES: Readonly<Partial<Record<CommandName, CommandName>>> = { resume: 'unpause' };
+
+const HELP_INTRO =
+  'Start with `/play` and a song name or a YouTube link. Only members in my voice channel can ' +
+  "control playback, with these commands or the player card's buttons.";
+
 export interface Reply {
   /**
    * Sends the live player card instead of the other fields, which become the
@@ -255,14 +279,7 @@ export function createCommandHandlers(
         embeds: [standardEmbed(bot(), `Heartbeat latency: ${heartbeatLatency()}ms`)],
       }),
     },
-    help: {
-      execute: () => {
-        const lines = definitions.map(({ description, name }) => `\`/${name}\` - ${description}`);
-        return {
-          embeds: [standardEmbed(bot(), ['Available slash commands:', ...lines].join('\n'))],
-        };
-      },
-    },
+    help: { execute: () => ({ embeds: [helpEmbed(bot(), definitions)] }) },
     loop: {
       execute: (context) => {
         const mode = context.option('mode');
@@ -332,6 +349,34 @@ export function createCommandHandlers(
     },
     stop: control({ kind: 'stop' }),
     unpause: control({ kind: 'resume' }),
+  };
+}
+
+export function helpEmbed(bot: BotProfile, definitions: readonly CommandDefinition[]): APIEmbed {
+  const byName = new Map(definitions.map((definition) => [definition.name, definition]));
+  const listed = new Set<CommandName>();
+  const line = (name: CommandName): string[] => {
+    const definition = byName.get(name);
+    if (definition === undefined) return [];
+    listed.add(name);
+    const alias = HELP_ALIASES[name];
+    if (alias === undefined || !byName.has(alias)) {
+      return [`\`/${name}\` · ${definition.description}`];
+    }
+    listed.add(alias);
+    return [`\`/${name}\` or \`/${alias}\` · ${definition.description}`];
+  };
+  const fields = HELP_SECTIONS.map(({ commands, title }) => ({
+    name: title,
+    value: commands.flatMap((name) => line(name)).join('\n'),
+  }));
+  const rest = definitions
+    .filter(({ name }) => !listed.has(name))
+    .flatMap(({ name }) => line(name));
+  if (rest.length > 0) fields.push({ name: 'More', value: rest.join('\n') });
+  return {
+    ...standardEmbed(bot, HELP_INTRO),
+    fields: fields.filter(({ value }) => value.length > 0),
   };
 }
 

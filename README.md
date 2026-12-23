@@ -99,7 +99,7 @@ Errors, and replies that change nothing, are shown only to the member who used t
 | `loop`       | `mode:<off/track/queue>`     | Repeat the current song or the whole queue                   |
 | `autoplay`   | `mode:<on/off>`              | Keep playing songs like the last one once the queue ends     |
 | `clear`      | None                         | Clear the queue, keeping the current track                   |
-| `help`       | None                         | List the available commands                                  |
+| `help`       | None                         | List the commands by what they are for, and how to start     |
 | `ping`       | None                         | Check bot responsiveness                                     |
 | `health`     | None                         | Show the gateway heartbeat latency                           |
 

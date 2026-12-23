@@ -18,6 +18,7 @@ import {
 import {
   chapterChoices,
   createCommandHandlers,
+  helpEmbed,
   queryChoices,
   redundantMessage,
   runControl,
@@ -814,35 +815,81 @@ describe('command handlers', () => {
     ]);
   });
 
-  it('lists every command in registration order', async () => {
+  it('groups the commands by what they are for', async () => {
     const reply = await handlers.help.execute(context());
 
     expect(reply.embeds?.[0]?.description).toBe(
-      [
-        'Available slash commands:',
-        '`/play` - Play a YouTube video or playlist, or queue it',
-        '`/playnext` - Queue a YouTube video or playlist ahead of the others',
-        '`/pause` - Pause the currently playing song',
-        '`/resume` - Resume the paused song',
-        '`/unpause` - Resume the paused song (same as /resume)',
-        '`/previous` - Play the previous song again',
-        '`/skip` - Skip the currently playing song',
-        '`/skipto` - Skip to a song in the queue',
-        '`/seek` - Jump to a time or chapter of the current song',
-        '`/stop` - Stop playback and clear the queue',
-        '`/nowplaying` - Show the currently playing song and its progress',
-        '`/queue` - Show the songs in the queue',
-        '`/remove` - Remove a song from the queue',
-        '`/move` - Move a song to another queue position',
-        '`/shuffle` - Shuffle the queue',
-        '`/loop` - Repeat the current song or the whole queue',
-        '`/autoplay` - Keep playing songs like the last one once the queue ends',
-        '`/clear` - Remove every song from the queue, keeping the current one',
-        '`/ping` - Verify bot responsiveness',
-        '`/health` - Check bot heartbeat latency',
-        '`/help` - Show available commands list',
-      ].join('\n'),
+      'Start with `/play` and a song name or a YouTube link. Only members in my voice channel ' +
+        "can control playback, with these commands or the player card's buttons.",
     );
+    expect(reply.embeds?.[0]?.fields).toEqual([
+      {
+        name: 'Start music',
+        value: [
+          '`/play` · Play a YouTube video or playlist, or queue it',
+          '`/playnext` · Queue a YouTube video or playlist ahead of the others',
+        ].join('\n'),
+      },
+      {
+        name: 'Control playback',
+        value: [
+          '`/pause` · Pause the currently playing song',
+          '`/resume` or `/unpause` · Resume the paused song',
+          '`/skip` · Skip the currently playing song',
+          '`/previous` · Play the previous song again',
+          '`/skipto` · Skip to a song in the queue',
+          '`/seek` · Jump to a time or chapter of the current song',
+          '`/stop` · Stop playback and clear the queue',
+        ].join('\n'),
+      },
+      {
+        name: 'Queue',
+        value: [
+          '`/nowplaying` · Show the currently playing song and its progress',
+          '`/queue` · Show the songs in the queue',
+          '`/remove` · Remove a song from the queue',
+          '`/move` · Move a song to another queue position',
+          '`/shuffle` · Shuffle the queue',
+          '`/loop` · Repeat the current song or the whole queue',
+          '`/autoplay` · Keep playing songs like the last one once the queue ends',
+          '`/clear` · Remove every song from the queue, keeping the current one',
+        ].join('\n'),
+      },
+      {
+        name: 'Saturn',
+        value: [
+          '`/help` · Show what Saturn can do and how to start',
+          '`/ping` · Check that Saturn responds',
+          '`/health` · Show the latency of the connection to Discord',
+        ].join('\n'),
+      },
+    ]);
+  });
+});
+
+describe(helpEmbed, () => {
+  it('names every command once', () => {
+    const text = JSON.stringify(helpEmbed(BOT, COMMAND_DEFINITIONS).fields);
+
+    for (const { name } of COMMAND_DEFINITIONS) {
+      expect(text.split(`\`/${name}\``)).toHaveLength(2);
+    }
+  });
+
+  it('lists a command no group names under More', () => {
+    const extra = { ...COMMAND_DEFINITIONS[0], description: 'Something new', name: 'later' };
+
+    const fields = helpEmbed(BOT, [extra] as unknown as typeof COMMAND_DEFINITIONS).fields;
+
+    expect(fields).toEqual([{ name: 'More', value: '`/later` · Something new' }]);
+  });
+
+  it('lists an alias on its own line when the command it stands for is missing', () => {
+    const unpause = COMMAND_DEFINITIONS.filter(({ name }) => name === 'unpause');
+
+    expect(helpEmbed(BOT, unpause).fields).toEqual([
+      { name: 'More', value: '`/unpause` · Resume the paused song (same as /resume)' },
+    ]);
   });
 });
 

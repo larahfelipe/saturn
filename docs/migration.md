@@ -110,7 +110,9 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
 
 - Durations render as `m:ss` / `h:mm:ss` instead of Go's `3m33s`.
 - Logs go to stdout only; the `.logs/app.log` file sink is dropped.
-- `help` lists commands in registration order.
+- `help` groups the commands by what they are for (start music, control
+  playback, queue, Saturn) and says how to start. Go listed them in random
+  order.
 - An unrecognized `APP_ENVIRONMENT` value is rejected at startup.
 - The Opus bitrate is the channel bitrate clamped to 8–128 kbit/s. Go fell back to
   64 kbit/s on channels above 128 kbit/s when the source was below 128 kbit/s.

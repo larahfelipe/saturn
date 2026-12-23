@@ -61,9 +61,9 @@ describe('command definitions', () => {
       ['loop', 'Repeat the current song or the whole queue'],
       ['autoplay', 'Keep playing songs like the last one once the queue ends'],
       ['clear', 'Remove every song from the queue, keeping the current one'],
-      ['ping', 'Verify bot responsiveness'],
-      ['health', 'Check bot heartbeat latency'],
-      ['help', 'Show available commands list'],
+      ['ping', 'Check that Saturn responds'],
+      ['health', 'Show the latency of the connection to Discord'],
+      ['help', 'Show what Saturn can do and how to start'],
     ]);
   });
 
