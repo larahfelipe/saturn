@@ -246,6 +246,52 @@ scrape_configs:
       - targets: ['saturn:8080']
 ```
 
+## Monitoring
+
+[`docs/monitoring`](monitoring) holds a Grafana dashboard and Prometheus alert
+rules built on these metrics.
+
+**Dashboard.** In Grafana, go to Dashboards → New → Import, upload
+`grafana-dashboard.json` and pick the Prometheus data source. The `job` and
+`instance` variables at the top choose which Saturn to show. It has a status
+row (up, servers, playing now, gateway latency, songs played and failed), then
+playback, YouTube, Discord and voice, commands, and process panels. Songs that
+could not play are split into the stream or FFmpeg, failed lookups, and videos
+YouTube refused, which are the member's to replace. It was checked on
+Grafana 12.3.
+
+**Alerts.** Copy `alerts.yml` next to `prometheus.yml` and load it:
+
+```yaml
+rule_files:
+  - alerts.yml
+```
+
+`SaturnDown` and `SaturnEventLoopLagging` match `job="saturn"`, the scrape
+job above; change it there if yours differs. Alerts on a share of requests
+or songs need a minimum number of them, so one failure on a quiet server does
+not fire. Route them in Alertmanager by `severity`.
+
+| Alert                        | Severity | Fires when                                                                   | Action                                                                   |
+| ---------------------------- | -------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `SaturnDown`                 | critical | Prometheus cannot scrape Saturn for 5 minutes                                | Check whether the container exited or is restarting.                     |
+| `SaturnGatewayLatencyHigh`   | warning  | Heartbeats take over 500 ms for 10 minutes                                   | Check the host's network.                                                |
+| `SaturnGatewayReconnecting`  | warning  | More than 3 gateway reconnects in 15 minutes                                 | Check the host's network and Discord's status page.                      |
+| `SaturnYouTubeRefusing`      | warning  | 3 or more bot checks, rate limits or signed-out answers in 15 minutes        | Renew the [cookie](#youtube-sign-in), or check the host's IP reputation. |
+| `SaturnYouTubeFailing`       | warning  | Over 25% of at least 5 YouTube requests fail in 15 minutes                   | `player_solve_failed` or `no_format` means ytdl-core needs an update.    |
+| `SaturnTracksFailing`        | warning  | Over 20% of at least 5 songs fail in 30 minutes, not counting refused videos | The `track playback failed` logs name the cause.                         |
+| `SaturnVoiceJoinsFailing`    | warning  | 3 or more voice joins fail in 15 minutes                                     | Check that the host allows outbound UDP to Discord.                      |
+| `SaturnVoiceConnectionsLost` | warning  | 2 or more sessions end because voice did not recover, in 30 minutes          | Check the host's network.                                                |
+| `SaturnEventLoopLagging`     | warning  | The slowest 1% of event loop turns take over 100 ms for 5 minutes            | Check the host's CPU; audio may stutter.                                 |
+
+`alerts.test.yml` tests every rule with promtool. After changing the rules,
+run the tests from the repository root:
+
+```sh
+docker run --rm -v "$PWD/docs/monitoring:/m:ro" -w /m --entrypoint promtool \
+  prom/prometheus:v3.8.1 test rules alerts.test.yml
+```
+
 ## Graceful shutdown
 
 On `SIGTERM` or `SIGINT`:

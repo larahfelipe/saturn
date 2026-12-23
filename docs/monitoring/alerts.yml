@@ -1,0 +1,133 @@
+groups:
+  - name: saturn
+    rules:
+      - alert: SaturnDown
+        expr: up{job="saturn"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Saturn's metrics endpoint is unreachable
+          description: >-
+            Prometheus has not reached {{ $labels.instance }} for 5 minutes. The
+            process may have exited, or the container may be restarting.
+
+      - alert: SaturnGatewayLatencyHigh
+        expr: saturn_discord_gateway_latency_seconds > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Discord heartbeats take over 500 ms
+          description: >-
+            {{ $labels.instance }} has taken {{ $value | humanizeDuration }} per
+            heartbeat for 10 minutes, so commands and buttons answer slowly.
+            Check the host's network.
+
+      - alert: SaturnGatewayReconnecting
+        expr: increase(saturn_discord_gateway_reconnects_total[15m]) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: The Discord gateway keeps reconnecting
+          description: >-
+            {{ $labels.instance }} reconnected {{ $value | humanize }} times in
+            15 minutes. Check the host's network and Discord's status page.
+
+      - alert: SaturnYouTubeRefusing
+        expr: >-
+          sum by (job, instance) (
+            increase(saturn_youtube_requests_total{outcome=~"bot_check|rate_limited|auth_failed"}[15m])
+          ) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: YouTube is refusing Saturn's requests
+          description: >-
+            {{ $value | humanize }} requests from {{ $labels.instance }} in 15
+            minutes ended in a bot check, a rate limit or a signed-out session.
+            Renew the sign-in cookie, or check whether YouTube flags the host's
+            IP address.
+
+      - alert: SaturnYouTubeFailing
+        expr: >-
+          (
+            sum by (job, instance) (
+              increase(saturn_youtube_requests_total{outcome=~"player_solve_failed|no_format|request_failed|timeout|error"}[15m])
+            )
+            /
+            sum by (job, instance) (increase(saturn_youtube_requests_total{outcome!="cancelled"}[15m]))
+          ) > 0.25
+          and
+          sum by (job, instance) (increase(saturn_youtube_requests_total{outcome!="cancelled"}[15m])) >= 5
+        labels:
+          severity: warning
+        annotations:
+          summary: Over a quarter of YouTube requests are failing
+          description: >-
+            {{ $value | humanizePercentage }} of YouTube requests from
+            {{ $labels.instance }} failed in 15 minutes. YouTube may be
+            unreachable, or may have changed in a way ytdl-core needs an update
+            for: player_solve_failed or no_format outcomes point to the latter.
+
+      - alert: SaturnTracksFailing
+        expr: >-
+          (
+            sum by (job, instance) (increase(saturn_track_failures_total{failure=~"playback|no-audio|lookup"}[30m]))
+            /
+            (
+              sum by (job, instance) (increase(saturn_tracks_started_total[30m]))
+              + sum by (job, instance) (increase(saturn_track_failures_total[30m]))
+            )
+          ) > 0.2
+          and
+          (
+            sum by (job, instance) (increase(saturn_tracks_started_total[30m]))
+            + sum by (job, instance) (increase(saturn_track_failures_total[30m]))
+          ) >= 5
+        labels:
+          severity: warning
+        annotations:
+          summary: Over a fifth of songs fail to play
+          description: >-
+            {{ $value | humanizePercentage }} of songs on {{ $labels.instance }}
+            failed in 30 minutes because of the stream, FFmpeg or a failed
+            lookup, not because YouTube refused a video. The track playback
+            failed logs name the cause.
+
+      - alert: SaturnVoiceJoinsFailing
+        expr: sum by (job, instance) (increase(saturn_voice_joins_total{outcome="failed"}[15m])) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: Saturn cannot join voice channels
+          description: >-
+            {{ $value | humanize }} voice joins on {{ $labels.instance }} did
+            not become ready in 15 minutes. Check that the host allows outbound
+            UDP to Discord.
+
+      - alert: SaturnVoiceConnectionsLost
+        expr: >-
+          sum by (job, instance) (
+            increase(saturn_playback_sessions_ended_total{reason="connection-lost"}[30m])
+          ) >= 2
+        labels:
+          severity: warning
+        annotations:
+          summary: Voice connections keep dropping
+          description: >-
+            {{ $value | humanize }} sessions on {{ $labels.instance }} ended in
+            30 minutes because voice did not recover after a disconnect.
+
+      - alert: SaturnEventLoopLagging
+        expr: nodejs_eventloop_lag_p99_seconds{job="saturn"} > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Saturn's event loop is stalling, so audio may stutter
+          description: >-
+            The slowest 1% of event loop turns on {{ $labels.instance }} take
+            {{ $value | humanizeDuration }}, over 100 ms for 5 minutes. Audio
+            goes out in 20 ms packets, so listeners may hear gaps. Check the
+            host's CPU.

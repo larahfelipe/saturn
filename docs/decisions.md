@@ -378,6 +378,11 @@ structurally:
   outcomes, failure and end reasons), never guild, user or video IDs, so the
   series count does not grow with usage. Event loop lag, CPU, memory and GC
   come from the default Node.js collectors.
+- **Alerts say whose problem it is.** The dashboard and alert rules keep
+  YouTube refusing Saturn (renew the cookie), YouTube or the stream failing
+  (update ytdl-core or check the host) and videos YouTube refuses (the
+  member's to replace) apart, and only the first two alert. Alerts on a
+  share need a minimum count, so a quiet server's single failure stays quiet.
 - **Health is the gateway.** `/healthz` reports whether the gateway connection
   is ready, since nothing works without it. It does not check YouTube or
   voice: an outage there is not fixed by restarting, and the metrics show it.

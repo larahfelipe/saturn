@@ -127,7 +127,9 @@ Define what the module reports as an interface in that module (as
 `CommandMetrics`, `VoiceMetrics` and `YouTubeMetrics` are), take it as an
 optional dependency, and implement it in `Metrics`. Give labels a small,
 fixed set of values; never use guild, user or video IDs. List the metric in
-[operations](operations.md#metrics).
+[operations](operations.md#metrics). If it is worth watching, add it to the
+dashboard or the alert rules in `docs/monitoring` and run the rule tests (see
+[monitoring](operations.md#monitoring)).
 
 ## Conventions
 

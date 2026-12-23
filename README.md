@@ -67,7 +67,7 @@
 - **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
-- **Observability**: Prometheus metrics on `:8080/metrics` (commands, playback, failures, YouTube, voice and gateway), a `/healthz` check used by the image's `HEALTHCHECK`, and structured JSON logs.
+- **Observability**: Prometheus metrics on `:8080/metrics` (commands, playback, failures, YouTube, voice and gateway), a `/healthz` check used by the image's `HEALTHCHECK`, a Grafana dashboard and alert rules, and structured JSON logs.
 - **Graceful Shutdown**: Voice connections, streams and FFmpeg processes are released on `SIGTERM`/`SIGINT`.
 - **Hardened Container**: Multi-stage Docker build running as a non-root user with production dependencies only.
 
@@ -218,7 +218,7 @@ See [YouTube sign-in](docs/operations.md#youtube-sign-in) for the other accepted
 - [Architecture](docs/architecture.md): layers, components and data flows.
 - [Decisions](docs/decisions.md): design decisions and trade-offs.
 - [Development](docs/development.md): local setup, commands, tests and conventions.
-- [Operations](docs/operations.md): deployment, logging, metrics, shutdown and troubleshooting.
+- [Operations](docs/operations.md): deployment, logging, metrics, monitoring, shutdown and troubleshooting.
 - [Migration](docs/migration.md): Go → TypeScript migration record and parity status.
 
 ---
