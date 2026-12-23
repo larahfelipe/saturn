@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { HEALTH_INTRO, healthEmbed } from '../../../../src/infrastructure/discord/healthPanel.ts';
-import type { HealthSource } from '../../../../src/infrastructure/discord/healthPanel.ts';
-import { standardEmbed } from '../../../../src/infrastructure/discord/views/standardEmbed.ts';
-import { HEALTH, VOICE_CHANNEL_ID } from '../../../fixtures/interactions.ts';
+import {
+  HEALTH_INTRO,
+  healthEmbed,
+} from '../../../../../src/infrastructure/discord/views/healthEmbed.ts';
+import type { HealthSource } from '../../../../../src/infrastructure/discord/views/healthEmbed.ts';
+import { standardEmbed } from '../../../../../src/infrastructure/discord/views/standardEmbed.ts';
+import { HEALTH, VOICE_CHANNEL_ID } from '../../../../fixtures/interactions.ts';
 
 const BOT = { avatarUrl: undefined, username: 'Saturn' };
 const NOW = new Date('2026-12-02T12:00:00Z');

@@ -54,9 +54,10 @@ import { parseSuggestionGuild } from './customIds/suggestionCustomId.ts';
 import type { CardClaim, CardMessage, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { privately } from './Reply.ts';
 import type { Reply } from './Reply.ts';
-import { alternativeOption, requestRows, trackOption } from './requestPanel.ts';
-import { suggestionRows } from './suggestionPanel.ts';
 import { queueReply } from './views/queueView.ts';
+import { requestRows } from './views/requestRows.ts';
+import { alternativeOption, trackOption } from './views/selectOptions.ts';
+import { suggestionRows } from './views/suggestionRows.ts';
 import { nowPlayingEmbed, queuedEmbed, withdrawnEmbed } from './views/trackEmbeds.ts';
 
 export interface CommandMetrics {

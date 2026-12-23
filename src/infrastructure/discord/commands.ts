@@ -1,5 +1,3 @@
-import type { APIEmbed } from 'discord.js';
-
 import type { NowPlaying, Withdrawal } from '../../application/music/GuildPlayer.ts';
 import type { PlaybackService } from '../../application/music/PlaybackService.ts';
 import type { SearchCompletions } from '../../application/music/SearchCompletions.ts';
@@ -33,13 +31,15 @@ import { movedMessage, removedMessage, skippedToMessage } from './copy/trackMess
 import type { SessionAction } from './customIds/playerCustomId.ts';
 import { truncate } from './format/text.ts';
 import { formatDuration, parsePosition } from './format/time.ts';
-import { healthEmbed } from './healthPanel.ts';
-import type { HealthSource } from './healthPanel.ts';
 import type { EndedSession, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { privately } from './Reply.ts';
 import type { Reply } from './Reply.ts';
-import { alternativeOption, requestRows } from './requestPanel.ts';
+import { healthEmbed } from './views/healthEmbed.ts';
+import type { HealthSource } from './views/healthEmbed.ts';
+import { helpEmbed } from './views/helpEmbed.ts';
 import { queueReply } from './views/queueView.ts';
+import { requestRows } from './views/requestRows.ts';
+import { alternativeOption } from './views/selectOptions.ts';
 import { standardEmbed } from './views/standardEmbed.ts';
 import {
   nowPlayingEmbed,
@@ -124,31 +124,6 @@ export type MessageCommandHandler = CommandRunner<MessageCommandContext>;
 /** Discord's limits on autocomplete choices. */
 const MAX_CHOICES = 25;
 const MAX_CHOICE_LENGTH = 100;
-
-interface HelpSection {
-  readonly commands: readonly CommandName[];
-  readonly title: string;
-}
-
-const HELP_SECTIONS: readonly HelpSection[] = [
-  { commands: ['play', 'playnext'], title: 'Start music' },
-  {
-    commands: ['pause', 'resume', 'skip', 'previous', 'skipto', 'seek', 'stop'],
-    title: 'Control playback',
-  },
-  {
-    commands: ['nowplaying', 'queue', 'remove', 'move', 'shuffle', 'loop', 'autoplay', 'clear'],
-    title: 'Queue',
-  },
-  { commands: ['help', 'ping', 'health'], title: 'Saturn' },
-];
-
-const HELP_ALIASES: Readonly<Partial<Record<CommandName, CommandName>>> = { resume: 'unpause' };
-
-const HELP_INTRO =
-  'Start with `/play` and a song name or a YouTube link, or pick ' +
-  `**Apps → ${PLAY_MESSAGE_COMMAND}** on a message with a YouTube link. Only members in my ` +
-  "voice channel can control playback, with these commands or the player card's buttons.";
 
 /** The chapters whose title or time contains what the member typed, as times to jump to. */
 export function chapterChoices(
@@ -338,34 +313,6 @@ export function createMessageCommandHandlers(
         refuseOutsideVoice(context) ??
         (links.findLink(context.text) === undefined ? privately(NO_LINK_MESSAGE) : undefined),
     },
-  };
-}
-
-export function helpEmbed(bot: BotProfile, definitions: readonly CommandDefinition[]): APIEmbed {
-  const byName = new Map(definitions.map((definition) => [definition.name, definition]));
-  const listed = new Set<CommandName>();
-  const line = (name: CommandName): string[] => {
-    const definition = byName.get(name);
-    if (definition === undefined) return [];
-    listed.add(name);
-    const alias = HELP_ALIASES[name];
-    if (alias === undefined || !byName.has(alias)) {
-      return [`\`/${name}\` · ${definition.description}`];
-    }
-    listed.add(alias);
-    return [`\`/${name}\` or \`/${alias}\` · ${definition.description}`];
-  };
-  const fields = HELP_SECTIONS.map(({ commands, title }) => ({
-    name: title,
-    value: commands.flatMap((name) => line(name)).join('\n'),
-  }));
-  const rest = definitions
-    .filter(({ name }) => !listed.has(name))
-    .flatMap(({ name }) => line(name));
-  if (rest.length > 0) fields.push({ name: 'More', value: rest.join('\n') });
-  return {
-    ...standardEmbed(bot, HELP_INTRO),
-    fields: fields.filter(({ value }) => value.length > 0),
   };
 }
 

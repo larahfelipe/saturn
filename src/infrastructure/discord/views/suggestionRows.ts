@@ -5,7 +5,7 @@ import type {
   APIStringSelectComponent,
 } from 'discord.js';
 
-import { suggestionCustomId } from './customIds/suggestionCustomId.ts';
+import { suggestionCustomId } from '../customIds/suggestionCustomId.ts';
 
 /** A picker that queues one of `options`; no row without options, as Discord requires one. */
 export function suggestionRows(

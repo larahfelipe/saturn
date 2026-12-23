@@ -6,11 +6,8 @@ import type {
   APIStringSelectComponent,
 } from 'discord.js';
 
-import type { TrackAlternative } from '../../application/ports/TrackResolver.ts';
-import type { Track } from '../../domain/music/Track.ts';
-import { requestCustomId } from './customIds/requestCustomId.ts';
-import { truncate } from './format/text.ts';
-import { formatDuration } from './format/time.ts';
+import { requestCustomId } from '../customIds/requestCustomId.ts';
+import { MAX_OPTION_TEXT } from './selectOptions.ts';
 
 /** What the member who asked for a song can do with it from the reply. */
 export interface RequestPanel {
@@ -24,14 +21,8 @@ export interface RequestPanel {
 export type RequestRow =
   APIActionRowComponent<APIButtonComponent> | APIActionRowComponent<APIStringSelectComponent>;
 
-/** Discord allows up to 25 options of at most 100 characters each. */
+/** Discord allows up to 25 options in a picker. */
 const MAX_OPTIONS = 25;
-const MAX_OPTION_TEXT = 100;
-
-export function alternativeOption(alternative: TrackAlternative): APISelectMenuOption {
-  const { artist, durationMs, title, url } = alternative;
-  return selectOption(title, url, artist, durationMs);
-}
 
 /** The “Wrong song?” picker, when there are videos to offer, and the Undo button. */
 export function requestRows({ guildId, options, requestId, undo }: RequestPanel): RequestRow[] {
@@ -71,22 +62,4 @@ export function requestRows({ guildId, options, requestId, undo }: RequestPanel)
     });
   }
   return rows;
-}
-
-export function trackOption(track: Track): APISelectMenuOption {
-  return selectOption(track.title, track.url, track.artist?.name, track.durationMs);
-}
-
-function selectOption(
-  title: string,
-  url: string,
-  artist: string | undefined,
-  durationMs: number,
-): APISelectMenuOption {
-  const length = durationMs > 0 ? formatDuration(durationMs) : 'Live';
-  return {
-    description: truncate(artist === undefined ? length : `${artist} · ${length}`, MAX_OPTION_TEXT),
-    label: truncate(title, MAX_OPTION_TEXT),
-    value: url,
-  };
 }

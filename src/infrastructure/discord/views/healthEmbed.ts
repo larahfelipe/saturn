@@ -1,9 +1,9 @@
 import type { APIEmbed, APIEmbedField } from 'discord.js';
 
-import type { BotProfile } from './BotProfile.ts';
-import { plural } from './format/text.ts';
-import { standardEmbed } from './views/standardEmbed.ts';
-import type { StatusChannel } from './VoiceStatusPresenter.ts';
+import type { BotProfile } from '../BotProfile.ts';
+import { plural } from '../format/text.ts';
+import type { StatusChannel } from '../VoiceStatusPresenter.ts';
+import { standardEmbed } from './standardEmbed.ts';
 
 export interface HealthSource {
   readonly activePlayers: () => number;
