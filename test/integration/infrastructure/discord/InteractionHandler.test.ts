@@ -55,6 +55,7 @@ import {
   FakeOtherInteraction,
   FakeSelectInteraction,
   GUILD_ID,
+  HEALTH,
   OTHER_GUILD_ID,
   TEXT_CHANNEL_ID,
   USER_ID,
@@ -157,7 +158,7 @@ describe(InteractionHandler, () => {
         cards,
         completions: new SearchCompletions({ completer: resolver, logger }),
         definitions: COMMAND_DEFINITIONS,
-        heartbeatLatency: () => 37,
+        health: HEALTH,
         playback,
       }),
     };

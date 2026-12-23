@@ -26,6 +26,7 @@ import {
   withdrawRequest,
 } from '../../../../src/infrastructure/discord/commands.ts';
 import type { CommandContext, Reply } from '../../../../src/infrastructure/discord/commands.ts';
+import { HEALTH_INTRO } from '../../../../src/infrastructure/discord/healthPanel.ts';
 import { PlayerCardPresenter } from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
 import {
   FakeResolver,
@@ -35,7 +36,7 @@ import {
   RecordingLogger,
   trackUrl,
 } from '../../../fixtures/fakes.ts';
-import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions.ts';
+import { FakeCardChannel, FakeCardMessage, HEALTH } from '../../../fixtures/interactions.ts';
 
 const GUILD_ID = '123456789012345678';
 const PLAYLIST_URL = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
@@ -121,7 +122,7 @@ describe('command handlers', () => {
       cards,
       completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
-      heartbeatLatency: () => 37,
+      health: HEALTH,
       playback,
     });
   });
@@ -807,31 +808,43 @@ describe('command handlers', () => {
     expect(await handlers.ping.execute(context())).toEqual({ content: 'Pong! 🏓' });
   });
 
-  it('reports the heartbeat latency', async () => {
-    const reply = await handlers.health.execute(context());
+  it('reports how Saturn is running', async () => {
+    const reply = await handlers.health.execute(context({ voiceChannelId: undefined }));
+    const [embed] = reply.embeds ?? [];
 
-    expect(reply.embeds).toEqual([
-      expect.objectContaining({ description: 'Heartbeat latency: 37ms' }),
-    ]);
+    expect(embed?.description).toBe(HEALTH_INTRO);
+    expect(embed?.fields).toContainEqual({
+      inline: true,
+      name: 'Heartbeat latency',
+      value: '37ms',
+    });
+    expect(embed?.fields).toContainEqual({ inline: true, name: 'Playing in', value: '2 servers' });
   });
 
-  it('says the heartbeat latency is not measured before the first heartbeat', async () => {
-    const unmeasured = createCommandHandlers({
+  it("reports the song status of the member's voice channel", async () => {
+    const checked: string[] = [];
+    const withStatus = createCommandHandlers({
       bot: () => BOT,
       cards,
       completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
-      heartbeatLatency: () => -1,
+      health: {
+        ...HEALTH,
+        statusChannel: (channelId) => {
+          checked.push(channelId);
+          return { canShowStatus: true };
+        },
+      },
       playback,
     });
 
-    const reply = await unmeasured.health.execute(context());
+    const reply = await withStatus.health.execute(context());
 
-    expect(reply.embeds).toEqual([
-      expect.objectContaining({
-        description: 'Heartbeat latency: not measured yet. Please try again in a minute',
-      }),
-    ]);
+    expect(checked).toEqual(['voice-1']);
+    expect(reply.embeds?.[0]?.fields).toContainEqual({
+      name: 'Song in the channel status',
+      value: 'Shown in <#voice-1>',
+    });
   });
 
   it('groups the commands by what they are for', async () => {
@@ -879,7 +892,7 @@ describe('command handlers', () => {
         value: [
           '`/help` · Show what Saturn can do and how to start',
           '`/ping` · Check that Saturn responds',
-          '`/health` · Show the latency of the connection to Discord',
+          '`/health` · Show how Saturn is running',
         ].join('\n'),
       },
     ]);
@@ -1033,7 +1046,7 @@ describe(runControl, () => {
       cards,
       completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
-      heartbeatLatency: () => 37,
+      health: HEALTH,
       playback,
     });
     card = new FakeCardMessage('card');

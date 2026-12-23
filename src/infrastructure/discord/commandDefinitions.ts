@@ -147,6 +147,6 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   ),
   define('clear', 'Remove every song from the queue, keeping the current one'),
   define('ping', 'Check that Saturn responds'),
-  define('health', 'Show the latency of the connection to Discord'),
+  define('health', 'Show how Saturn is running'),
   define('help', 'Show what Saturn can do and how to start'),
 ];

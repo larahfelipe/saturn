@@ -50,6 +50,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const startedAt = new Date();
   const { config, youtube } = setup;
   const logger = createLogger(config.environment);
   if (config.youtubeCookieFile !== undefined) logger.info({}, 'youtube cookie loaded');
@@ -104,7 +105,14 @@ async function main(): Promise<void> {
       cards,
       completions: new SearchCompletions({ completer: tracks, logger }),
       definitions: COMMAND_DEFINITIONS,
-      heartbeatLatency: () => discord.heartbeatLatency,
+      health: {
+        activePlayers: () => registry.activeCount(),
+        heartbeatLatency: () => discord.heartbeatLatency,
+        opusPassthrough: config.opusPassthrough,
+        startedAt,
+        statusChannel: (channelId) => discord.statusChannel(channelId),
+        youtubeSignedIn: config.youtubeCookieFile !== undefined,
+      },
       playback,
     }),
   );

@@ -102,7 +102,7 @@ Errors, and replies that change nothing, are shown only to the member who used t
 | `clear`      | None                         | Clear the queue, keeping the current track                   |
 | `help`       | None                         | List the commands by what they are for, and how to start     |
 | `ping`       | None                         | Check bot responsiveness                                     |
-| `health`     | None                         | Show the gateway heartbeat latency                           |
+| `health`     | None                         | Show how Saturn is running                                   |
 
 ---
 

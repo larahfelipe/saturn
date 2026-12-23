@@ -182,6 +182,10 @@ in my voice channel to do that`. Go accepted them from anyone.
   `skipto`, `seek`, `nowplaying`, `queue`, `remove`, `move`, `shuffle`,
   `clear` and `loop`. Go only had the eight
   commands above.
+- `health` reports, besides the heartbeat latency, when the bot started, how
+  many servers it plays in, whether YouTube sign-in and Opus passthrough are
+  on, and whether it can show the song in the member's voice channel status.
+  Go reported the latency alone.
 - The bot shows the playing song as its voice channel's status where it has
   the permissions for it. Go set no status.
 - The bot leaves its voice channel 30 s after the last listener leaves, and

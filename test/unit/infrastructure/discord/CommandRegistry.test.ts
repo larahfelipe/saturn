@@ -62,7 +62,7 @@ describe('command definitions', () => {
       ['autoplay', 'Keep playing songs like the last one once the queue ends'],
       ['clear', 'Remove every song from the queue, keeping the current one'],
       ['ping', 'Check that Saturn responds'],
-      ['health', 'Show the latency of the connection to Discord'],
+      ['health', 'Show how Saturn is running'],
       ['help', 'Show what Saturn can do and how to start'],
     ]);
   });

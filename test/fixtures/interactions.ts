@@ -5,6 +5,7 @@ import type {
   Interaction,
 } from 'discord.js';
 
+import type { HealthSource } from '../../src/infrastructure/discord/healthPanel.ts';
 import type { CardPayload } from '../../src/infrastructure/discord/playerCard.ts';
 import type {
   CardChannel,
@@ -16,6 +17,15 @@ export const OTHER_GUILD_ID = '876543210987654321';
 export const TEXT_CHANNEL_ID = '400000000000000001';
 export const USER_ID = '100000000000000001';
 export const VOICE_CHANNEL_ID = '200000000000000001';
+
+export const HEALTH: HealthSource = {
+  activePlayers: () => 2,
+  heartbeatLatency: () => 37,
+  opusPassthrough: true,
+  startedAt: new Date('2026-12-01T12:00:00Z'),
+  statusChannel: () => undefined,
+  youtubeSignedIn: false,
+};
 
 export interface AutocompleteInteractionOptions {
   readonly cached?: boolean;

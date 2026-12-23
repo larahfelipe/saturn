@@ -8,6 +8,8 @@ import type { LoopMode } from '../../domain/music/LoopMode.ts';
 import type { TrackChapter } from '../../domain/music/Track.ts';
 import { MAX_QUERY_LENGTH } from './commandDefinitions.ts';
 import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
+import { healthEmbed } from './healthPanel.ts';
+import type { HealthSource } from './healthPanel.ts';
 import type { CardClaim, PlayerCardPresenter } from './PlayerCardPresenter.ts';
 import { queuePageRows } from './queuePanel.ts';
 import {
@@ -63,7 +65,7 @@ export interface CommandDependencies extends ControlDependencies {
   readonly bot: () => BotProfile;
   readonly completions: Pick<SearchCompletions, 'complete'>;
   readonly definitions: readonly CommandDefinition[];
-  readonly heartbeatLatency: () => number;
+  readonly health: HealthSource;
 }
 
 export interface CommandHandler {
@@ -182,7 +184,7 @@ export function controlMessage(control: Control): string {
 export function createCommandHandlers(
   dependencies: CommandDependencies,
 ): Readonly<Record<CommandName, CommandHandler>> {
-  const { bot, cards, completions, definitions, heartbeatLatency, playback } = dependencies;
+  const { bot, cards, completions, definitions, health, playback } = dependencies;
 
   const control = (value: Control): CommandHandler => ({
     execute: ({ guildId, userId, voiceChannelId }) => {
@@ -275,14 +277,9 @@ export function createCommandHandlers(
           : privately(EMPTY_QUEUE_MESSAGE),
     },
     health: {
-      execute: () => {
-        const latency = heartbeatLatency();
-        const text =
-          latency < 0
-            ? 'Heartbeat latency: not measured yet. Please try again in a minute'
-            : `Heartbeat latency: ${latency}ms`;
-        return { embeds: [standardEmbed(bot(), text)] };
-      },
+      execute: ({ voiceChannelId }) => ({
+        embeds: [healthEmbed(bot(), health, voiceChannelId)],
+      }),
     },
     help: { execute: () => ({ embeds: [helpEmbed(bot(), definitions)] }) },
     loop: {
