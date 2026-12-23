@@ -1,5 +1,20 @@
+import type { NowPlaying } from '../../src/application/music/GuildPlayer.ts';
 import { createTrack } from '../../src/domain/music/Track.ts';
 import type { Track } from '../../src/domain/music/Track.ts';
+
+export function makeNowPlaying(overrides: Partial<NowPlaying> = {}): NowPlaying {
+  return {
+    autoplay: false,
+    autoplayed: false,
+    channelId: '223456789012345678',
+    elapsedMs: 0,
+    hasPrevious: false,
+    loop: 'off',
+    paused: false,
+    track: makeTrack({ id: 'aaaaaaaaaaa' }),
+    ...overrides,
+  };
+}
 
 export function makeTrack(overrides: Partial<Track> = {}): Track {
   const id = overrides.id ?? 'dQw4w9WgXcQ';

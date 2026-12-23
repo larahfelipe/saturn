@@ -2,7 +2,7 @@ import type { APIEmbed, APIEmbedField } from 'discord.js';
 
 import type { BotProfile } from '../BotProfile.ts';
 import { plural } from '../format/text.ts';
-import type { StatusChannel } from '../VoiceStatusPresenter.ts';
+import type { StatusChannel } from '../presenters/VoiceStatusPresenter.ts';
 import { standardEmbed } from './standardEmbed.ts';
 
 export interface HealthSource {

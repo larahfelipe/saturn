@@ -14,7 +14,7 @@ import { CommandRegistry } from '../../src/infrastructure/discord/commands/Comma
 import { createCommandHandlers } from '../../src/infrastructure/discord/commands/createCommandHandlers.ts';
 import { createMessageCommandHandlers } from '../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { InteractionHandler } from '../../src/infrastructure/discord/interactions/InteractionHandler.ts';
-import { PlayerCardPresenter } from '../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { PlayerCardPresenter } from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { BOT } from './commands.ts';
 import { FakeResolver, FakeVoiceConnector, RecordingLogger, trackUrl } from './fakes.ts';
 import {

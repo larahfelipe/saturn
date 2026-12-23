@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlaybackService } from '../../../../../../src/application/music/PlaybackService.ts';
 import type { PlayerRegistry } from '../../../../../../src/application/music/PlayerRegistry.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
-import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { upcomingIds } from '../../../../../fixtures/commands.ts';
 import type { FakeResolver, FakeVoiceConnector } from '../../../../../fixtures/fakes.ts';
 import { flushTimers, trackUrl } from '../../../../../fixtures/fakes.ts';

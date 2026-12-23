@@ -1,6 +1,7 @@
-import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
-import type { Logger } from '../../application/ports/Logger.ts';
-import type { PlaybackObserver } from '../../application/ports/PlaybackObserver.ts';
+import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { Logger } from '../../../application/ports/Logger.ts';
+import type { PlaybackObserver } from '../../../application/ports/PlaybackObserver.ts';
+import { voiceStatusText } from '../copy/voiceStatusText.ts';
 
 export interface StatusChannel {
   readonly canShowStatus: boolean;
@@ -93,7 +94,7 @@ export class VoiceStatusPresenter implements PlaybackObserver {
       guildId,
       current === undefined || channelId === undefined
         ? undefined
-        : { channelId, text: statusText(current) },
+        : { channelId, text: voiceStatusText(current) },
     );
   }
 
@@ -148,10 +149,6 @@ export class VoiceStatusPresenter implements PlaybackObserver {
       else if (status.desired === write) status.desired = undefined;
     }
   }
-}
-
-export function statusText({ paused, track }: NowPlaying): string {
-  return `${paused ? '⏸️' : '🎶'} ${track.title}`;
 }
 
 function nextWrite({ desired, shown }: GuildStatus): StatusWrite | undefined {

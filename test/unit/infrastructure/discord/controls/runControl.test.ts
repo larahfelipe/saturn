@@ -5,7 +5,7 @@ import { PlayerRegistry } from '../../../../../src/application/music/PlayerRegis
 import { COMMAND_DEFINITIONS } from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
 import { runControl } from '../../../../../src/infrastructure/discord/controls/runControl.ts';
-import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { BOT, COMPLETIONS, context } from '../../../../fixtures/commands.ts';
 import {
   FakeResolver,

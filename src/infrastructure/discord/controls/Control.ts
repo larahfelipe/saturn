@@ -1,6 +1,6 @@
 import type { PlaybackService } from '../../../application/music/PlaybackService.ts';
 import type { LoopMode } from '../../../domain/music/LoopMode.ts';
-import type { PlayerCardPresenter } from '../PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../presenters/PlayerCardPresenter.ts';
 
 /** A playback change a member can make with a command or a player card button. */
 export type Control =

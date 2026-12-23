@@ -1,7 +1,7 @@
 import type { Track } from '../../../domain/music/Track.ts';
 import type { CommandOrigin } from '../commands/CommandHandler.ts';
 import type { SessionAction } from '../customIds/playerCustomId.ts';
-import type { EndedSession } from '../PlayerCardPresenter.ts';
+import type { EndedSession } from '../presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../Reply.ts';
 import { nowPlayingEmbed } from '../views/trackEmbeds.ts';
 import type { ControlDependencies } from './Control.ts';

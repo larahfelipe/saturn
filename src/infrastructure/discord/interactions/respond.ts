@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 
 import type { Logger } from '../../../application/ports/Logger.ts';
-import type { CardClaim, CardMessage } from '../PlayerCardPresenter.ts';
+import type { CardClaim, CardMessage } from '../presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../Reply.ts';
 import type { RepliableInteraction } from './interactionKinds.ts';
 import { sendFollowUp } from './sendFollowUp.ts';

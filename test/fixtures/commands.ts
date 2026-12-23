@@ -8,7 +8,7 @@ import type {
   CommandDependencies,
   CommandHandlers,
 } from '../../src/infrastructure/discord/commands/CommandHandler.ts';
-import { PlayerCardPresenter } from '../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { PlayerCardPresenter } from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../../src/infrastructure/discord/Reply.ts';
 import { FakeResolver, FakeVoiceConnector, RecordingLogger, trackUrl } from './fakes.ts';
 import {

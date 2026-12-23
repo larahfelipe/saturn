@@ -15,7 +15,7 @@ import {
   MAX_QUERY_LENGTH,
 } from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
-import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { HEALTH_INTRO } from '../../../../../src/infrastructure/discord/views/healthEmbed.ts';
 import {
   anyRequestId,

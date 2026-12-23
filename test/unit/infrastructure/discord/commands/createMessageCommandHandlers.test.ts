@@ -10,7 +10,7 @@ import type {
 } from '../../../../../src/infrastructure/discord/commands/CommandHandler.ts';
 import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
 import { createMessageCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
-import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import {
   anyRequestId,
   commandWorld,

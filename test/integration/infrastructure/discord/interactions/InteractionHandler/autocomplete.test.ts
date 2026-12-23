@@ -7,7 +7,7 @@ import type { CommandName } from '../../../../../../src/infrastructure/discord/c
 import type { CommandHandler } from '../../../../../../src/infrastructure/discord/commands/CommandHandler.ts';
 import { CommandRegistry } from '../../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
-import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { BOT } from '../../../../../fixtures/commands.ts';
 import type { FakeResolver, RecordingLogger } from '../../../../../fixtures/fakes.ts';
 import { flush } from '../../../../../fixtures/fakes.ts';

@@ -8,7 +8,7 @@ import type {
 import type {
   CardChannel,
   CardMessage,
-} from '../../src/infrastructure/discord/PlayerCardPresenter.ts';
+} from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type { CardPayload } from '../../src/infrastructure/discord/views/components.ts';
 import type { HealthSource } from '../../src/infrastructure/discord/views/healthEmbed.ts';
 

@@ -20,8 +20,8 @@ import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
 import type { BotProfile } from './BotProfile.ts';
 import type { CommandRegistry } from './commands/CommandRegistry.ts';
-import type { CardChannel } from './PlayerCardPresenter.ts';
-import type { StatusChannel } from './VoiceStatusPresenter.ts';
+import type { CardChannel } from './presenters/PlayerCardPresenter.ts';
+import type { StatusChannel } from './presenters/VoiceStatusPresenter.ts';
 
 export interface DiscordClientOptions {
   readonly activityStatus: string | undefined;

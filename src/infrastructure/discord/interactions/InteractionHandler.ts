@@ -18,7 +18,7 @@ import { parsePlayerAction } from '../customIds/playerCustomId.ts';
 import { parseQueuePage } from '../customIds/queuePageCustomId.ts';
 import { parseRequestAction } from '../customIds/requestCustomId.ts';
 import { parseSuggestionGuild } from '../customIds/suggestionCustomId.ts';
-import type { PlayerCardPresenter } from '../PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../presenters/PlayerCardPresenter.ts';
 import { privately } from '../Reply.ts';
 import { answerAutocomplete } from './answerAutocomplete.ts';
 import type { CommandMetrics } from './CommandMetrics.ts';

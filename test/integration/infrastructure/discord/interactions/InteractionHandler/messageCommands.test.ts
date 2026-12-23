@@ -5,7 +5,7 @@ import type { PlaybackService } from '../../../../../../src/application/music/Pl
 import type { PlayerRegistry } from '../../../../../../src/application/music/PlayerRegistry.ts';
 import { PLAY_MESSAGE_COMMAND } from '../../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
-import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import { upcomingIds } from '../../../../../fixtures/commands.ts';
 import type {
   FakeResolver,

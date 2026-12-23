@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../../../src/application/music/GuildPlayer.ts';
 import {
   STATUS_UPDATE_DELAY_MS,
-  statusText,
   VoiceStatusPresenter,
-} from '../../../../src/infrastructure/discord/VoiceStatusPresenter.ts';
-import type { StatusChannel } from '../../../../src/infrastructure/discord/VoiceStatusPresenter.ts';
-import { RecordingLogger } from '../../../fixtures/fakes.ts';
-import { makeTrack } from '../../../fixtures/tracks.ts';
+} from '../../../../../src/infrastructure/discord/presenters/VoiceStatusPresenter.ts';
+import type { StatusChannel } from '../../../../../src/infrastructure/discord/presenters/VoiceStatusPresenter.ts';
+import { RecordingLogger } from '../../../../fixtures/fakes.ts';
+import { makeNowPlaying, makeTrack } from '../../../../fixtures/tracks.ts';
 
 const GUILD = '123456789012345678';
 const OTHER_GUILD = '123456789012345679';
@@ -39,17 +38,7 @@ class FakeStatusChannel implements StatusChannel {
 }
 
 function playing(overrides: Partial<NowPlaying> = {}): NowPlaying {
-  return {
-    autoplay: false,
-    autoplayed: false,
-    channelId: VOICE_CHANNEL,
-    elapsedMs: 0,
-    hasPrevious: false,
-    loop: 'off',
-    paused: false,
-    track: makeTrack({ id: 'aaaaaaaaaaa' }),
-    ...overrides,
-  };
+  return makeNowPlaying({ channelId: VOICE_CHANNEL, ...overrides });
 }
 
 async function settle(): Promise<void> {
@@ -245,14 +234,5 @@ describe(VoiceStatusPresenter, () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(voice.statuses).toEqual(['🎶 Track aaaaaaaaaaa', null]);
     expect(channels.get(OTHER_VOICE_CHANNEL)?.statuses).toEqual(['🎶 Track aaaaaaaaaaa', null]);
-  });
-});
-
-describe(statusText, () => {
-  it.each([
-    [false, '🎶 Track aaaaaaaaaaa'],
-    [true, '⏸️ Track aaaaaaaaaaa'],
-  ])('marks a paused song (%s)', (paused, text) => {
-    expect(statusText(playing({ paused }))).toBe(text);
   });
 });

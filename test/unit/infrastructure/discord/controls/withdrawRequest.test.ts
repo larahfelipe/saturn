@@ -4,7 +4,7 @@ import { NotRequesterError } from '../../../../../src/application/errors.ts';
 import { PlaybackService } from '../../../../../src/application/music/PlaybackService.ts';
 import { PlayerRegistry } from '../../../../../src/application/music/PlayerRegistry.ts';
 import { withdrawRequest } from '../../../../../src/infrastructure/discord/controls/withdrawRequest.ts';
-import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,

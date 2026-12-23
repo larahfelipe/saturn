@@ -1,6 +1,6 @@
 import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
 
-import type { CardClaim } from './PlayerCardPresenter.ts';
+import type { CardClaim } from './presenters/PlayerCardPresenter.ts';
 
 export interface Reply {
   /**

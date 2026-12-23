@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MAX_QUEUE_LENGTH } from '../../../../src/application/music/GuildPlayer.ts';
-import type { NowPlaying } from '../../../../src/application/music/GuildPlayer.ts';
-import type { Track, TrackChapter } from '../../../../src/domain/music/Track.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../../src/application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../../../src/application/music/GuildPlayer.ts';
+import type { Track, TrackChapter } from '../../../../../src/domain/music/Track.ts';
 import {
   CARD_UPDATE_DELAY_MS,
   PlayerCardPresenter,
-} from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
+} from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type {
   CardClaim,
   PlaybackView,
-} from '../../../../src/infrastructure/discord/PlayerCardPresenter.ts';
-import type { CardPayload } from '../../../../src/infrastructure/discord/views/components.ts';
-import { RecordingLogger } from '../../../fixtures/fakes.ts';
-import { FakeCardChannel, FakeCardMessage } from '../../../fixtures/interactions.ts';
-import { makeTrack } from '../../../fixtures/tracks.ts';
+} from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
+import type { CardPayload } from '../../../../../src/infrastructure/discord/views/components.ts';
+import { RecordingLogger } from '../../../../fixtures/fakes.ts';
+import { FakeCardChannel, FakeCardMessage } from '../../../../fixtures/interactions.ts';
+import { makeTrack } from '../../../../fixtures/tracks.ts';
 
 const GUILD = '123456789012345678';
 const TEXT_CHANNEL = '323456789012345678';

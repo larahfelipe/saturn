@@ -1,18 +1,18 @@
-import type { TrackFailure } from '../../application/errors.ts';
-import { MAX_QUEUE_LENGTH } from '../../application/music/GuildPlayer.ts';
-import type { NowPlaying } from '../../application/music/GuildPlayer.ts';
-import type { Logger } from '../../application/ports/Logger.ts';
+import type { TrackFailure } from '../../../application/errors.ts';
+import { MAX_QUEUE_LENGTH } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { Logger } from '../../../application/ports/Logger.ts';
 import type {
   PlaybackEndReason,
   PlaybackObserver,
-} from '../../application/ports/PlaybackObserver.ts';
-import { chapterAt } from '../../domain/music/Track.ts';
-import type { Track } from '../../domain/music/Track.ts';
-import type { CardNote } from './views/cardNote.ts';
-import type { CardPayload } from './views/components.ts';
-import { endedCard } from './views/endedCard.ts';
-import type { EndedCardView } from './views/endedCard.ts';
-import { playerCard } from './views/playerCard.ts';
+} from '../../../application/ports/PlaybackObserver.ts';
+import { chapterAt } from '../../../domain/music/Track.ts';
+import type { Track } from '../../../domain/music/Track.ts';
+import type { CardNote } from '../views/cardNote.ts';
+import type { CardPayload } from '../views/components.ts';
+import { endedCard } from '../views/endedCard.ts';
+import type { EndedCardView } from '../views/endedCard.ts';
+import { playerCard } from '../views/playerCard.ts';
 
 export interface CardChannel {
   send(payload: CardPayload): Promise<CardMessage>;
