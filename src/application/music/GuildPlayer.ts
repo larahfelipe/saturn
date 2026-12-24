@@ -32,13 +32,13 @@ import type {
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
-  HISTORY_LENGTH,
   MAX_QUEUE_LENGTH,
   MIN_SHUFFLE_LENGTH,
   PRELOAD_LEAD_MS,
 } from './limits.ts';
 import { millisecondsSince } from './millisecondsSince.ts';
 import type { NowPlaying } from './NowPlaying.ts';
+import { PlayHistory } from './PlayHistory.ts';
 import type { QueueEntry } from './QueueEntry.ts';
 import type {
   PlayRequest,
@@ -94,7 +94,7 @@ export class GuildPlayer {
       autoplayed: this.#current?.autoplay === true,
       channelId: this.channelId,
       elapsedMs: this.#session?.elapsedMs ?? 0,
-      hasPrevious: this.#history.length > 0,
+      hasPrevious: !this.#history.isEmpty,
       loop: this.#loop,
       paused: state.status === 'paused',
       track: state.current,
@@ -122,7 +122,7 @@ export class GuildPlayer {
   readonly #emptyChannelTimeoutMs: number;
   #emptyChannelTimer: ReturnType<typeof setTimeout> | undefined;
   #epoch = new AbortController();
-  #history: readonly QueueEntry[] = [];
+  readonly #history = new PlayHistory();
   readonly #logger: Logger;
   readonly #lookups = new WeakMap<QueueEntry, Promise<AudioSource>>();
   #loop: LoopMode = 'off';
@@ -227,9 +227,8 @@ export class GuildPlayer {
    */
   previous(): boolean {
     if (!this.#hasTrack()) return false;
-    const entry = this.#history.at(-1);
+    const entry = this.#history.takeLast();
     if (entry === undefined) throw new NoPreviousTrackError();
-    this.#history = this.#history.slice(0, -1);
     const looped = this.#queue.snapshot().indexOf(entry);
     if (looped !== -1) this.#queue.remove(looped + 1);
     const current = this.#playing();
@@ -408,7 +407,7 @@ export class GuildPlayer {
     const found = this.#find(requestId, userId);
     const replacement: QueueEntry = { requestId, source: resolved.source, track: resolved.track };
     const previous = found.entry.track;
-    this.#forget(found.entry);
+    this.#history.forget(found.entry);
     if (found.position === undefined) {
       this.#queue.enqueueNext(replacement);
       this.#drop(found.entry);
@@ -441,7 +440,7 @@ export class GuildPlayer {
   /** Removes a request from the queue or, while it plays, skips it without looping it back. */
   withdraw(requestId: string, userId: string): Withdrawal {
     const { entry, position } = this.#find(requestId, userId);
-    this.#forget(entry);
+    this.#history.forget(entry);
     if (position === undefined) {
       this.#drop(entry);
       return { playing: true, track: entry.track };
@@ -568,7 +567,7 @@ export class GuildPlayer {
     this.#autoplaySeed = undefined;
     this.#pick = undefined;
     this.#loop = 'off';
-    this.#history = [];
+    this.#history.clear();
     clearTimeout(this.#emptyChannelTimer);
     this.#emptyChannelTimer = undefined;
     this.#endPreloadWindow();
@@ -654,10 +653,6 @@ export class GuildPlayer {
     this.#setState({ type: 'finish' });
     this.#ended('finished');
     this.#notifyIfIdle();
-  }
-
-  #forget(entry: QueueEntry): void {
-    this.#history = this.#history.filter((played) => played !== entry);
   }
 
   #halt(reason: Error, end: PlaybackEndReason): void {
@@ -755,7 +750,7 @@ export class GuildPlayer {
     const startedAt = performance.now();
     const suggestions = await untilAborted(this.#suggester.suggest(seed.track), epoch);
     const taken = new Set(
-      [seed, this.#current, ...this.#history, ...this.#queue.snapshot()].map(
+      [seed, this.#current, ...this.#history.snapshot(), ...this.#queue.snapshot()].map(
         (entry) => entry?.track.url,
       ),
     );
@@ -932,16 +927,14 @@ export class GuildPlayer {
     if (epoch.aborted || entry === this.#dropped) return;
     if (this.#loop === 'queue') this.#queue.enqueue(entry);
     else if (!skipped && this.#loop === 'track') this.#queue.enqueueNext(entry);
-    if (this.#queue.peek() !== entry) {
-      this.#history = [...this.#history, entry].slice(-HISTORY_LENGTH);
-    }
+    if (this.#queue.peek() !== entry) this.#history.add(entry);
   }
 
   async #runQueue(session: AudioSession, epoch: AbortSignal): Promise<void> {
     while (!epoch.aborted) {
       const entry = this.#queue.dequeue();
       if (entry === undefined) {
-        if (this.#pending === 0) this.#autoplayAfter(this.#history.at(-1));
+        if (this.#pending === 0) this.#autoplayAfter(this.#history.last);
         if (this.#pending > 0) this.#wait();
         else this.#finish();
         return;
@@ -986,7 +979,7 @@ export class GuildPlayer {
    */
   #settle(): void {
     if (this.#state.status === 'waiting') {
-      this.#autoplayAfter(this.#history.at(-1));
+      this.#autoplayAfter(this.#history.last);
       if (this.#pending === 0) this.#finish();
     } else if (this.#state.status === 'connecting') {
       this.#halt(new PlaybackCancelledError(), 'stopped');
