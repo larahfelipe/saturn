@@ -2221,6 +2221,19 @@ describe(GuildPlayer, () => {
       expect(player.nowPlaying?.autoplay).toBe(false);
     });
 
+    it('keeps a pick that already played when going back past it', async () => {
+      suggest('sssssssssss');
+      await playAll('aaaaaaaaaaa');
+      player.setAutoplay(true, 'fan');
+      await finish();
+      await goBack();
+
+      await playAll('bbbbbbbbbbb');
+
+      expect(playingId()).toBe('aaaaaaaaaaa');
+      expect(upcomingIds()).toEqual(['sssssssssss', 'bbbbbbbbbbb']);
+    });
+
     describe('near the end of a song', () => {
       beforeEach(() => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -2281,6 +2294,24 @@ describe(GuildPlayer, () => {
         await finish();
         expect(resolver.suggested.map(({ id }) => id)).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
         expect(playingId()).toBe('sssssssssss');
+      });
+
+      it('queues no pick behind a song a member queued during the search', async () => {
+        suggest('sssssssssss');
+        await playAll('aaaaaaaaaaa');
+        player.setAutoplay(true, 'fan');
+        resolver.manual = true;
+        const requested = player.play(request('bbbbbbbbbbb'));
+        await flush();
+        reachPreloadWindow();
+        await flush();
+
+        for (const { deferred, result } of resolver.calls.slice(1)) deferred.resolve(result);
+        await requested;
+        await flush();
+
+        expect(lookedUp()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'sssssssssss']);
+        expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
       });
 
       it('takes its pick out of the queue when turned off', async () => {
