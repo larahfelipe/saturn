@@ -1,6 +1,18 @@
+import { PassThrough } from 'node:stream';
+
 import type { NowPlaying } from '../../src/application/music/NowPlaying.ts';
+import type { QueueEntry } from '../../src/application/music/QueueEntry.ts';
 import { createTrack } from '../../src/domain/music/Track.ts';
 import type { Track } from '../../src/domain/music/Track.ts';
+
+export function makeEntry(overrides: Partial<QueueEntry> = {}): QueueEntry {
+  return {
+    requestId: 'request',
+    source: { open: () => new PassThrough() },
+    track: makeTrack(),
+    ...overrides,
+  };
+}
 
 export function makeNowPlaying(overrides: Partial<NowPlaying> = {}): NowPlaying {
   return {
