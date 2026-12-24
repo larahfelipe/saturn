@@ -11,7 +11,7 @@ Discord, YouTube or FFmpeg.
 src/
 ├── domain/music/        Track, TrackQueue, PlaybackState transitions, domain errors
 ├── application/
-│   ├── music/           GuildPlayer, PlayerRegistry, PlaybackService
+│   ├── music/           GuildPlayer and its parts, PlayerRegistry, PlaybackService
 │   ├── ports/           TrackResolver, TrackSuggester, LinkFinder, Voice (VoiceConnector, AudioSession), PlaybackObserver, Logger
 │   └── errors.ts        Errors the application reports to adapters
 ├── infrastructure/
@@ -53,6 +53,11 @@ module-level mutable state. The ports are where the tests substitute fakes.
   It tells its `PlaybackObserver`s (the player card, the voice channel status
   and the metrics) when a track starts or could not be played, when what the
   player shows changes, and when playback ends and why.
+  It keeps the order of requests, the voice session and the playback loop, and
+  leaves the rest to its parts: **`Autoplay`** picks songs, **`Preloader`** opens
+  the next one early, **`AudioSourceLoader`** looks up a playlist's videos,
+  **`PlayHistory`** remembers what played, and **`PlaybackAnnouncer`** tells the
+  observers.
 - **`PlayerRegistry`** creates a player on first use, drops it once it is idle,
   counts active players for the metrics gauge, and disposes all of them on
   shutdown.
@@ -155,7 +160,7 @@ A `youtube.com/playlist?list=…` link lists the playlist's videos in one reques
 (`getPlaylist`, at most as many as the queue holds, without premieres that have
 not started). Each video is queued as the playlist describes it, with its title,
 channel, duration and artwork and its own request ID, but without an audio
-source or chapters. `GuildPlayer` looks it up through the video path
+source or chapters. `AudioSourceLoader` looks it up through the video path
 (`TrackResolver.resolve` with its watch link) when it is preloaded or its turn
 comes, whichever is first, and looks up the first video while it joins the voice
 channel. The entry then holds the full track, and the card is refreshed, for
@@ -182,7 +187,7 @@ the `failure` (`private`, `region-blocked`, …, `lookup`, `no-audio` or
 `playback`) and reports it with `trackFailed`, so the next card, or the ended
 one, says which song was skipped and why.
 
-Once the current track is within 15 s of its end, `GuildPlayer` calls
+Once the current track is within 15 s of its end, the player's `Preloader` calls
 `AudioSession.preload` with the head of the queue, and again with the new head
 after any queue edit. The session opens that pipeline right away and, when
 `play` asks for the same source, plays it without buffering; any other `play`,

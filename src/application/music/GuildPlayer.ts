@@ -29,6 +29,8 @@ import type {
 } from '../ports/TrackResolver.ts';
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
 import { AudioSourceLoader } from './AudioSourceLoader.ts';
+import { Autoplay } from './Autoplay.ts';
+import { firstNewSong } from './firstNewSong.ts';
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   MAX_QUEUE_LENGTH,
@@ -91,7 +93,7 @@ export class GuildPlayer {
     const state = this.#state;
     if (state.status !== 'playing' && state.status !== 'paused') return undefined;
     return {
-      autoplay: this.#autoplay !== undefined,
+      autoplay: this.#autoplay.isOn,
       autoplayed: this.#current?.autoplay === true,
       channelId: this.channelId,
       elapsedMs: this.#session?.elapsedMs ?? 0,
@@ -110,10 +112,7 @@ export class GuildPlayer {
   }
 
   readonly #announcer: PlaybackAnnouncer;
-  /** The member who turned autoplay on, while it is on. */
-  #autoplay: string | undefined;
-  /** The song autoplay last picked a song after; it picks once per song. */
-  #autoplaySeed: QueueEntry | undefined;
+  readonly #autoplay: Autoplay;
   #connection: Promise<AudioSession> | undefined;
   #current: QueueEntry | undefined;
   #disposed = false;
@@ -129,10 +128,6 @@ export class GuildPlayer {
   readonly #maxQueueLength: number;
   readonly #onIdle: (() => void) | undefined;
   #pending = 0;
-  /** The song autoplay queued, until it starts. */
-  #pick: QueueEntry | undefined;
-  /** Whether autoplay is looking for a song, which it does for one song at a time. */
-  #picking = false;
   readonly #preloader: Preloader;
   readonly #queue = new TrackQueue<QueueEntry>();
   readonly #requestIds: () => string;
@@ -150,6 +145,7 @@ export class GuildPlayer {
 
   constructor(options: GuildPlayerOptions) {
     this.guildId = options.guildId;
+    this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
     this.#resolver = options.resolver;
     this.#suggester = options.suggester;
     this.#voice = options.voice;
@@ -162,6 +158,21 @@ export class GuildPlayer {
       observers: options.observers ?? [],
     });
     this.#onIdle = options.onIdle;
+    this.#autoplay = new Autoplay({
+      host: {
+        needsSongAfter: (seed) => this.#needsSongAfter(seed),
+        pickQueued: () => {
+          this.#playPick();
+        },
+        recentTracks: () => this.#recentTracks(),
+        serialize: (operation) => this.#serialize(operation),
+      },
+      logger: options.logger,
+      queue: this.#queue,
+      requestIds: this.#requestIds,
+      resolver: options.resolver,
+      suggester: options.suggester,
+    });
     this.#loader = new AudioSourceLoader(options.resolver, options.logger);
     this.#preloader = new Preloader({
       leadMs: options.preloadLeadMs ?? PRELOAD_LEAD_MS,
@@ -170,7 +181,6 @@ export class GuildPlayer {
         this.#refreshPreload();
       },
     });
-    this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
   }
 
   assertListener(voiceChannelId: string | undefined): void {
@@ -309,13 +319,8 @@ export class GuildPlayer {
    */
   setAutoplay(enabled: boolean, userId: string): boolean {
     if (!this.#hasTrack()) return false;
-    if (enabled) {
-      this.#autoplay = userId;
-    } else {
-      this.#autoplay = undefined;
-      this.#autoplaySeed = undefined;
-      this.#unqueuePick();
-    }
+    if (enabled) this.#autoplay.turnOn(userId);
+    else this.#autoplay.turnOff();
     this.#refreshPreload();
     this.#announcer.changed();
     return true;
@@ -359,10 +364,7 @@ export class GuildPlayer {
       voiceChannelId,
       async (epoch) => {
         const suggestions = await untilAborted(this.#suggester.suggest(seed), epoch);
-        const taken = new Set([seed, ...played].map(({ url }) => url));
-        const suggestion = suggestions.find(
-          ({ durationMs, url }) => durationMs > 0 && !taken.has(url),
-        );
+        const suggestion = firstNewSong(suggestions, [seed, ...played]);
         if (suggestion === undefined) throw new NoSuggestionsError();
         const resolution = this.#resolver.resolve({ query: suggestion.url, requestedBy }, epoch);
         resolution.catch(() => undefined);
@@ -377,7 +379,7 @@ export class GuildPlayer {
             track,
           };
           const { session } = await this.#admit([entry], voiceChannelId, false, epoch);
-          this.#autoplay = requestedBy;
+          this.#autoplay.turnOn(requestedBy);
           if (!this.#start(session, epoch)) this.#announcer.changed();
           return track;
         });
@@ -476,7 +478,7 @@ export class GuildPlayer {
     const session = this.#session ?? (await this.#join(voiceChannelId, epoch));
     epoch.throwIfAborted();
     this.assertListener(voiceChannelId);
-    this.#unqueuePick();
+    this.#autoplay.unqueuePick();
     const room = this.#maxQueueLength - this.#queue.size - (this.#pending - 1);
     const queued = entries.slice(0, Math.max(1, room));
     const position = this.#enqueue(queued, next);
@@ -485,35 +487,17 @@ export class GuildPlayer {
   }
 
   /**
-   * Has autoplay queue a song like `seed`, as a request of the member who
-   * turned it on, unless it already did for `seed`. The search counts as a
-   * pending request, so the player waits for it once the queue ran out.
+   * Has autoplay pick a song after `seed`, if it should. The search counts as
+   * a pending request, so the player waits for it once the queue ran out.
    */
   #autoplayAfter(seed: QueueEntry | undefined): void {
-    const requestedBy = this.#autoplay;
-    if (
-      requestedBy === undefined ||
-      seed === undefined ||
-      this.#picking ||
-      seed === this.#autoplaySeed
-    ) {
-      return;
-    }
-    this.#autoplaySeed = seed;
-    this.#picking = true;
+    const search = this.#autoplay.pickAfter(seed, this.#epoch.signal);
+    if (search === undefined) return;
     this.#pending++;
-    const epoch = this.#epoch.signal;
-    this.#pickAfter(seed, requestedBy, epoch)
-      .catch((error: unknown) => {
-        if (!epoch.aborted) {
-          this.#logger.warn({ err: error, trackId: seed.track.id }, 'autoplay failed');
-        }
-      })
-      .finally(() => {
-        this.#picking = false;
-        this.#pending--;
-        if (this.#pending === 0) this.#settle();
-      });
+    void search.then(() => {
+      this.#pending--;
+      if (this.#pending === 0) this.#settle();
+    });
   }
 
   async #connect(channelId: string, epoch: AbortSignal): Promise<AudioSession> {
@@ -564,9 +548,7 @@ export class GuildPlayer {
   }
 
   #disconnect(): void {
-    this.#autoplay = undefined;
-    this.#autoplaySeed = undefined;
-    this.#pick = undefined;
+    this.#autoplay.turnOff();
     this.#loop = 'off';
     this.#history.clear();
     clearTimeout(this.#emptyChannelTimer);
@@ -672,49 +654,16 @@ export class GuildPlayer {
     this.#halt(new PlaybackCancelledError(), 'channel-empty');
   }
 
-  #notifyIfIdle(): void {
-    if (!this.#disposed && this.isIdle) this.#onIdle?.();
+  #needsSongAfter(seed: QueueEntry): boolean {
+    return (
+      this.#session !== undefined &&
+      this.#queue.isEmpty &&
+      (this.#state.status === 'waiting' || this.#current === seed)
+    );
   }
 
-  /**
-   * Queues the first song YouTube suggests after `seed` that is no live stream
-   * and has not played lately, nor is queued, if it is still wanted once it
-   * has been looked up.
-   */
-  async #pickAfter(seed: QueueEntry, requestedBy: string, epoch: AbortSignal): Promise<void> {
-    const startedAt = performance.now();
-    const suggestions = await untilAborted(this.#suggester.suggest(seed.track), epoch);
-    const taken = new Set(
-      [seed, this.#current, ...this.#history.snapshot(), ...this.#queue.snapshot()].map(
-        (entry) => entry?.track.url,
-      ),
-    );
-    const suggestion = suggestions.find(({ durationMs, url }) => durationMs > 0 && !taken.has(url));
-    if (suggestion === undefined) {
-      this.#logger.info(
-        { suggestions: suggestions.length, trackId: seed.track.id },
-        'autoplay found nothing',
-      );
-      return;
-    }
-    const resolution = this.#resolver.resolve({ query: suggestion.url, requestedBy }, epoch);
-    resolution.catch(() => undefined);
-    await this.#serialize(async () => {
-      const { source, track } = await resolution;
-      epoch.throwIfAborted();
-      const session = this.#session;
-      if (session === undefined || !this.#wantsPick(seed)) return;
-      const entry: QueueEntry = { autoplay: true, requestId: this.#requestIds(), source, track };
-      this.#queue.enqueue(entry);
-      this.#pick = entry;
-      this.#logger.info(
-        { lookupMs: millisecondsSince(startedAt), seedId: seed.track.id, trackId: track.id },
-        'autoplay picked',
-      );
-      if (this.#start(session, epoch)) return;
-      this.#refreshPreload();
-      this.#announcer.changed();
-    });
+  #notifyIfIdle(): void {
+    if (!this.#disposed && this.isIdle) this.#onIdle?.();
   }
 
   async #play(
@@ -798,6 +747,18 @@ export class GuildPlayer {
     return this.#track?.signal.aborted === false ? this.#current : undefined;
   }
 
+  #playPick(): void {
+    if (this.#session === undefined || this.#start(this.#session, this.#epoch.signal)) return;
+    this.#refreshPreload();
+    this.#announcer.changed();
+  }
+
+  #recentTracks(): readonly Track[] {
+    const played = [...this.#history.snapshot(), ...this.#queue.snapshot()];
+    if (this.#current !== undefined) played.push(this.#current);
+    return played.map(({ track }) => track);
+  }
+
   /** Preloads whatever plays next, once the current track is about to end. */
   #refreshPreload(): void {
     const session = this.#session;
@@ -851,8 +812,7 @@ export class GuildPlayer {
         else this.#finish();
         return;
       }
-      if (entry === this.#pick) this.#pick = undefined;
-
+      this.#autoplay.started(entry);
       this.#setState({ track: entry.track, type: 'start' });
       this.#dropped = undefined;
       this.#announcer.trackStarted(entry.track);
@@ -931,17 +891,6 @@ export class GuildPlayer {
     return totalMs - Math.min(this.#session?.elapsedMs ?? 0, current.durationMs);
   }
 
-  /** Takes autoplay's pick out of the queue, so a member's songs play first, and lets it pick again. */
-  #unqueuePick(): void {
-    const pick = this.#pick;
-    if (pick === undefined) return;
-    this.#pick = undefined;
-    const position = this.#queue.snapshot().indexOf(pick) + 1;
-    if (position === 0) return;
-    this.#queue.remove(position);
-    this.#autoplaySeed = undefined;
-  }
-
   /** The track that plays after the current one, counting the one the loop puts back. */
   #upNext(): QueueEntry | undefined {
     const current = this.#current === this.#dropped ? undefined : this.#current;
@@ -953,17 +902,5 @@ export class GuildPlayer {
     this.#current = undefined;
     this.#track = undefined;
     this.#setState({ type: 'wait' });
-  }
-
-  /**
-   * Whether autoplay's pick after `seed` should still be queued: autoplay is
-   * on, nothing is queued, and `seed` plays or the player waits after it.
-   */
-  #wantsPick(seed: QueueEntry): boolean {
-    return (
-      this.#autoplay !== undefined &&
-      this.#queue.isEmpty &&
-      (this.#state.status === 'waiting' || this.#current === seed)
-    );
   }
 }
