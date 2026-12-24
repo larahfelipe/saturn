@@ -63,6 +63,7 @@
 - **Wrong Song? Pick Another**: A search's reply lists the other videos it found. The member who asked can swap one in, in the song's place in the queue, or at once if it is playing.
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Play From a Message**: Right-click a message with a YouTube link, then pick **Apps → Play in Saturn** to queue it, no typing needed. It finds the link in the message, its embeds or cards, or a message it forwards.
+- **Welcome Message**: When Saturn joins a server, it posts how to start in the server's system channel, if it may post there.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
 - **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue, picking songs by name as you type.
 - **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.

@@ -190,6 +190,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   many servers it plays in, whether YouTube sign-in and Opus passthrough are
   on, and whether it can show the song in the member's voice channel status.
   Go reported the latency alone.
+- When it joins a server, the bot posts how to start in the system channel, if
+  it may post there. Go posted nothing.
 - The bot shows the playing song as its voice channel's status where it has
   the permissions for it. Go set no status.
 - The bot leaves its voice channel 30 s after the last listener leaves, and

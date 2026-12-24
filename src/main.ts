@@ -18,6 +18,7 @@ import { createMessageCommandHandlers } from './infrastructure/discord/commands/
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
 import { InteractionHandler } from './infrastructure/discord/interactions/InteractionHandler.ts';
 import { PlayerCardPresenter } from './infrastructure/discord/presenters/PlayerCardPresenter.ts';
+import { postWelcome } from './infrastructure/discord/presenters/postWelcome.ts';
 import { VoiceStatusPresenter } from './infrastructure/discord/presenters/VoiceStatusPresenter.ts';
 import { createLogger, flushLogger } from './infrastructure/logging/logger.ts';
 import { Metrics } from './infrastructure/metrics/Metrics.ts';
@@ -135,6 +136,7 @@ async function main(): Promise<void> {
     playback,
   });
   discord.onInteraction((interaction) => interactions.handle(interaction));
+  discord.onGuildJoin((joined) => postWelcome(joined, logger));
   discord.onListenersChange((update) => {
     playback.updateListeners(update);
   });

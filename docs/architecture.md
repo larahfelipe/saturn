@@ -19,7 +19,7 @@ src/
 │   │                    description chapters, cookie sign-in, request metrics
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding, VoiceMetrics
 │   ├── discord/         DiscordClient; interactions/ (InteractionHandler and one file per flow),
-│   │                    presenters/ (PlayerCardPresenter, VoiceStatusPresenter), commands/,
+│   │                    presenters/ (player card, voice status, welcome), commands/,
 │   │                    controls/, views/ (cards, pickers, fallback embeds), copy/ (what Saturn says),
 │   │                    customIds/, format/
 │   ├── logging/         pino logger factory

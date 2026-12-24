@@ -20,6 +20,7 @@ import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
 import type { CommandRegistry } from './commands/CommandRegistry.ts';
 import type { CardChannel } from './presenters/PlayerCardPresenter.ts';
+import type { JoinedGuild, WelcomeChannel } from './presenters/postWelcome.ts';
 import type { StatusChannel } from './presenters/VoiceStatusPresenter.ts';
 
 export interface DiscordClientOptions {
@@ -33,6 +34,8 @@ const STATUS_PERMISSIONS = [
   PermissionFlagsBits.SetVoiceChannelStatus,
   PermissionFlagsBits.ManageChannels,
 ];
+
+const POST_PERMISSIONS = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages];
 
 export class DiscordClient {
   get guildCount(): number {
@@ -89,6 +92,12 @@ export class DiscordClient {
 
   onGatewayReconnecting(handler: () => void): void {
     this.#onGatewayReconnecting = handler;
+  }
+
+  onGuildJoin(handler: (joined: JoinedGuild) => Promise<void>): void {
+    this.#client.on(Events.GuildCreate, (guild) => {
+      void handler({ guildId: guild.id, systemChannel: postableSystemChannel(guild) });
+    });
   }
 
   onInteraction(handler: (interaction: Interaction) => Promise<void>): void {
@@ -171,6 +180,17 @@ function countListeners(guild: Guild, channelId: string, botId: string): number 
     (state) =>
       state.channelId === channelId && state.id !== botId && state.member?.user.bot !== true,
   ).size;
+}
+
+function postableSystemChannel(guild: Guild): WelcomeChannel | undefined {
+  const { members, systemChannel } = guild;
+  if (
+    systemChannel === null ||
+    members.me === null ||
+    !systemChannel.permissionsFor(members.me).has(POST_PERMISSIONS)
+  )
+    return undefined;
+  return { send: (payload) => systemChannel.send(payload) };
 }
 
 function voiceChannelProblem(

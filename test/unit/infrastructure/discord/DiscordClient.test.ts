@@ -16,6 +16,8 @@ import type { CommandName } from '../../../../src/infrastructure/discord/command
 import type { CommandHandler } from '../../../../src/infrastructure/discord/commands/CommandHandler.ts';
 import { CommandRegistry } from '../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { DiscordClient } from '../../../../src/infrastructure/discord/DiscordClient.ts';
+import type { JoinedGuild } from '../../../../src/infrastructure/discord/presenters/postWelcome.ts';
+import { noticeCard } from '../../../../src/infrastructure/discord/views/noticeCard.ts';
 import { RecordingLogger } from '../../../fixtures/fakes.ts';
 import { GUILD_ID, VOICE_CHANNEL_ID } from '../../../fixtures/interactions.ts';
 
@@ -198,6 +200,58 @@ describe(DiscordClient, () => {
       expect(put).toHaveBeenCalledExactlyOnceWith(`/channels/${VOICE_CHANNEL_ID}/voice-status`, {
         body: { status },
       });
+    });
+  });
+
+  describe('guild joins', () => {
+    interface JoinSetup {
+      readonly granted?: readonly bigint[];
+      readonly memberCached?: boolean;
+      readonly systemChannel?: boolean;
+    }
+
+    function join({
+      granted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages],
+      memberCached = true,
+      systemChannel = true,
+    }: JoinSetup = {}) {
+      const joined: JoinedGuild[] = [];
+      create().onGuildJoin((guild) => {
+        joined.push(guild);
+        return Promise.resolve();
+      });
+      const me = {};
+      const send = vi.fn().mockResolvedValue(undefined);
+      const channel = {
+        permissionsFor: (member: unknown) => new PermissionsBitField(member === me ? granted : []),
+        send,
+      };
+      const guild = {
+        id: GUILD_ID,
+        members: { me: memberCached ? me : null },
+        systemChannel: systemChannel ? channel : null,
+      };
+      client.emit(Events.GuildCreate, guild as unknown as Guild);
+      return { joined, send };
+    }
+
+    it('offers the system channel of a guild it joins', async () => {
+      const { joined, send } = join();
+      const payload = noticeCard('Hello');
+
+      await joined[0]?.systemChannel?.send(payload);
+
+      expect(joined).toEqual([expect.objectContaining({ guildId: GUILD_ID })]);
+      expect(send).toHaveBeenCalledExactlyOnceWith(payload);
+    });
+
+    it.each<[string, JoinSetup]>([
+      ['there is none', { systemChannel: false }],
+      ['it may not see it', { granted: [PermissionFlagsBits.SendMessages] }],
+      ['it may not post there', { granted: [PermissionFlagsBits.ViewChannel] }],
+      ['its own member is not cached', { memberCached: false }],
+    ])('offers no system channel when %s', (_, setup) => {
+      expect(join(setup).joined).toEqual([{ guildId: GUILD_ID, systemChannel: undefined }]);
     });
   });
 

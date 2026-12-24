@@ -186,6 +186,8 @@ Messages worth alerting or searching on:
 | `player card reply failed`                          | warn         | Discord rejected the card as a reply; a plain reply was sent       |
 | `old player card not deleted`                       | debug        | The previous card could not be deleted, e.g. already deleted       |
 | `voice channel status not permitted`                | info         | Once per channel: the status permissions are missing there         |
+| `no channel for the welcome message`                | info         | Joined a server without a system channel the bot may post in       |
+| `failed to post the welcome message`                | warn         | Discord refused the post in the new server's system channel        |
 | `voice channel status update failed`                | warn         | Discord rejected the status change; playback goes on               |
 | `playback observer failed`                          | error        | The card, status or metrics threw on a playback event              |
 | `voice connection rejoining`                        | warn         | Voice disconnected; retrying (`attempt` 1–5)                       |
