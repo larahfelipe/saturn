@@ -145,19 +145,30 @@ describe('command definitions', () => {
   });
 
   it.each([
-    ['remove', ['position']],
-    ['skipto', ['position']],
-    ['move', ['from', 'to']],
-  ] as const)('requires %s queue positions within the queue limit', (command, names) => {
-    expect(optionsOf(command)).toMatchObject(
-      names.map((name) => ({
-        max_value: 100,
-        min_value: 1,
+    ['remove', 'position'],
+    ['skipto', 'position'],
+    ['move', 'from'],
+  ] as const)(
+    'takes the queued song to %s by name or position, with suggestions',
+    (command, name) => {
+      expect(optionsOf(command)?.[0]).toMatchObject({
+        autocomplete: true,
+        max_length: 100,
         name,
         required: true,
-        type: ApplicationCommandOptionType.Integer,
-      })),
-    );
+        type: ApplicationCommandOptionType.String,
+      });
+    },
+  );
+
+  it('requires a new position within the queue limit to move a song to', () => {
+    expect(optionsOf('move')?.[1]).toMatchObject({
+      max_value: 100,
+      min_value: 1,
+      name: 'to',
+      required: true,
+      type: ApplicationCommandOptionType.Integer,
+    });
   });
 
   it('offers playing a message from its Apps menu, in servers only', () => {

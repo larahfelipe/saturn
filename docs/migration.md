@@ -184,6 +184,8 @@ in my voice channel to do that`. Go accepted them from anyone.
   `skipto`, `seek`, `nowplaying`, `queue`, `remove`, `move`, `shuffle`,
   `clear` and `loop`. Go only had the eight
   commands above.
+- `remove`, `skipto` and `move` suggest the queued songs while a member types,
+  and also take a position or part of a title.
 - `health` reports, besides the heartbeat latency, when the bot started, how
   many servers it plays in, whether YouTube sign-in and Opus passthrough are
   on, and whether it can show the song in the member's voice channel status.

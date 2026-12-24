@@ -64,7 +64,7 @@
 - **Queued Replies**: A queued song's reply says roughly when it starts and has an Undo button for the member who added it.
 - **Play From a Message**: Right-click a message with a YouTube link, then pick **Apps → Play in Saturn** to queue it, no typing needed. It finds the link in the message, its embeds or cards, or a message it forwards.
 - **Playback Controls**: Slash commands for everything the card's buttons do, and more.
-- **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue.
+- **Queue Management**: Page through the queue with buttons, see the current song's progress, and reorder, shuffle or trim the queue, picking songs by name as you type.
 - **Seeking**: Jump to a time in the current song, or to one of its chapters, offered as you type.
 - **Looping**: Repeat the current song or the whole queue.
 - **Leaves Empty Channels**: Playback stops 30 seconds after the last listener leaves the voice channel.
@@ -90,13 +90,13 @@ Errors, and replies that change nothing, are shown only to the member who used t
 | `unpause`    | None                         | Same as `resume`                                             |
 | `previous`   | None                         | Play the previous song again, then the current one           |
 | `skip`       | None                         | Skip the current track                                       |
-| `skipto`     | `position:<n>`               | Skip to a queued track, dropping the ones before it          |
+| `skipto`     | `position:<song-or-n>`       | Skip to a queued track, dropping the ones before it          |
 | `seek`       | `position:<time-or-chapter>` | Jump to a time (`1:23`, `83`) or chapter of the current song |
 | `stop`       | None                         | Stop playback and clear the queue                            |
 | `nowplaying` | None                         | Show the player card with the song's progress                |
 | `queue`      | `page:<n>` (optional)        | Show the queue, 10 tracks per page                           |
-| `remove`     | `position:<n>`               | Remove a track from the queue                                |
-| `move`       | `from:<n>` `to:<n>`          | Move a track to another queue position                       |
+| `remove`     | `position:<song-or-n>`       | Remove a track from the queue                                |
+| `move`       | `from:<song-or-n>` `to:<n>`  | Move a track to another queue position                       |
 | `shuffle`    | None                         | Shuffle the queue                                            |
 | `loop`       | `mode:<off/track/queue>`     | Repeat the current song or the whole queue                   |
 | `autoplay`   | `mode:<on/off>`              | Keep playing songs like the last one once the queue ends     |

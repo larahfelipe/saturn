@@ -41,6 +41,7 @@ export interface CommandWorld {
 export interface ContextOverrides extends Partial<CommandContext> {
   readonly integers?: Readonly<Record<string, number>>;
   readonly query?: string;
+  readonly strings?: Readonly<Record<string, string>>;
 }
 
 export function anyRequestId(action: 'swap' | 'undo'): string {
@@ -84,12 +85,12 @@ export function contents(reply: Reply): string {
 }
 
 export function context(overrides: ContextOverrides = {}): CommandContext {
-  const { integers = {}, query = trackUrl('aaaaaaaaaaa'), ...rest } = overrides;
+  const { integers = {}, query = trackUrl('aaaaaaaaaaa'), strings = {}, ...rest } = overrides;
   return {
     channelId: TEXT_CHANNEL_ID,
     guildId: GUILD_ID,
     integerOption: (name) => integers[name],
-    option: (name) => (name === 'query' ? query : undefined),
+    option: (name) => (name === 'query' ? query : strings[name]),
     userId: '42',
     voiceChannelId: 'voice-1',
     ...rest,

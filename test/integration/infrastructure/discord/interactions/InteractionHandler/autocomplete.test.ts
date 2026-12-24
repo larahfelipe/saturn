@@ -9,7 +9,7 @@ import { CommandRegistry } from '../../../../../../src/infrastructure/discord/co
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type { FakeResolver, RecordingLogger } from '../../../../../fixtures/fakes.ts';
-import { flush } from '../../../../../fixtures/fakes.ts';
+import { flush, trackUrl } from '../../../../../fixtures/fakes.ts';
 import { handlerWorld, playInteraction } from '../../../../../fixtures/handlerWorld.ts';
 import { FakeAutocompleteInteraction, GUILD_ID } from '../../../../../fixtures/interactions.ts';
 
@@ -69,6 +69,28 @@ describe(InteractionHandler, () => {
       await handler.handle(interaction.asInteraction());
 
       expect(interaction.responses).toEqual([[{ name: '0:40 · Harbor Lights', value: '0:40' }]]);
+    });
+
+    it.each([
+      ['remove', 'position'],
+      ['skipto', 'position'],
+      ['move', 'from'],
+    ])('offers the queued songs for /%s', async (command, name) => {
+      for (const id of ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']) {
+        await handler.handle(playInteraction(id).asInteraction());
+      }
+      const interaction = new FakeAutocompleteInteraction(command, { name, value: 'CCC' });
+
+      await handler.handle(interaction.asInteraction());
+
+      expect(interaction.responses).toEqual([
+        [
+          {
+            name: '2. Track ccccccccccc · Rick Astley',
+            value: `2 ${trackUrl('ccccccccccc')}`,
+          },
+        ],
+      ]);
     });
 
     it('offers no choices for a command without suggestions', async () => {

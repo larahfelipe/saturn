@@ -28,6 +28,7 @@ export const NO_SUGGESTIONS_MESSAGE = 'YouTube Music has no new songs like this 
 export const SUGGESTIONS_FAILED_MESSAGE =
   'Something went wrong while looking for similar songs. Please try again later';
 export const POSITION_HINT = 'Use a time like 1:23 or 83, or pick one of the chapters';
+export const QUEUED_SONG_HINT = 'Pick a song from the list, or use its position in the queue';
 export const SWAP_PROMPT = 'Not the song you wanted? Pick another result.';
 export const PONG_MESSAGE = 'Pong! 🏓';
 export const SERVER_ONLY_MESSAGE = 'This command can only be used in a server';

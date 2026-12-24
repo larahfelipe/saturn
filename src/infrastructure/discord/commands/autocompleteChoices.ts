@@ -1,8 +1,9 @@
-import type { TrackChapter } from '../../../domain/music/Track.ts';
+import type { Track, TrackChapter } from '../../../domain/music/Track.ts';
 import { truncate } from '../format/text.ts';
 import { formatDuration } from '../format/time.ts';
 import { chaptersMatching } from './chaptersMatching.ts';
 import type { AutocompleteChoice } from './CommandHandler.ts';
+import { queuedSongsMatching, queuedSongValue } from './queuedSongs.ts';
 
 /** Discord's limits on autocomplete choices. */
 const MAX_CHOICES = 25;
@@ -36,4 +37,16 @@ export function queryChoices(typed: string, completions: readonly string[]): Aut
     if (choices.length === MAX_CHOICES) break;
   }
   return choices;
+}
+
+export function queuedSongChoices(upcoming: readonly Track[], typed: string): AutocompleteChoice[] {
+  return queuedSongsMatching(upcoming, typed)
+    .map((song) => {
+      const { position, track } = song;
+      const artist = track.artist === undefined ? '' : ` · ${track.artist.name}`;
+      const name = `${position}. ${track.title}${artist}`;
+      return { name: truncate(name, MAX_CHOICE_LENGTH), value: queuedSongValue(song) };
+    })
+    .filter(({ value }) => value.length <= MAX_CHOICE_LENGTH)
+    .slice(0, MAX_CHOICES);
 }

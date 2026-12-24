@@ -445,12 +445,12 @@ describe(InteractionHandler, () => {
       expect(logger.contextOf('error', 'command failed')?.err).toBe(boom);
     });
 
-    it('passes integer options and reports positions outside the queue', async () => {
+    it('passes options and reports positions outside the queue', async () => {
       await handler.handle(playInteraction().asInteraction());
       await handler.handle(playInteraction('bbbbbbbbbbb').asInteraction());
       await flush();
-      const outside = new FakeCommandInteraction('remove', { options: { position: 2 } });
-      const inside = new FakeCommandInteraction('remove', { options: { position: 1 } });
+      const outside = new FakeCommandInteraction('remove', { options: { position: '2' } });
+      const inside = new FakeCommandInteraction('remove', { options: { position: '1' } });
 
       await handler.handle(outside.asInteraction());
       await handler.handle(inside.asInteraction());

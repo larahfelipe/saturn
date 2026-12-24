@@ -1,11 +1,24 @@
-import { EMPTY_QUEUE_MESSAGE, IDLE_MESSAGE, QUEUE_CLEARED_MESSAGE } from '../copy/messages.ts';
+import {
+  EMPTY_QUEUE_MESSAGE,
+  IDLE_MESSAGE,
+  QUEUE_CLEARED_MESSAGE,
+  QUEUED_SONG_HINT,
+} from '../copy/messages.ts';
 import { movedMessage, removedMessage, skippedToMessage } from '../copy/trackMessages.ts';
 import { privately } from '../Reply.ts';
+import type { Reply } from '../Reply.ts';
 import { noticeCard } from '../views/noticeCard.ts';
 import { nowPlayingProgressEmbed } from '../views/nowPlayingEmbeds.ts';
 import { queueCard } from '../views/queueCard.ts';
-import type { CommandDependencies, CommandHandlers } from './CommandHandler.ts';
+import { queuedSongChoices } from './autocompleteChoices.ts';
+import type {
+  CommandContext,
+  CommandDependencies,
+  CommandHandler,
+  CommandHandlers,
+} from './CommandHandler.ts';
 import { missingOption } from './missingOption.ts';
+import { findQueuedPosition } from './queuedSongs.ts';
 
 export function queueCommands({
   cards,
@@ -14,6 +27,22 @@ export function queueCommands({
   CommandHandlers,
   'clear' | 'move' | 'nowplaying' | 'queue' | 'remove' | 'skipto'
 > {
+  const editSong = (
+    option: string,
+    edit: (context: CommandContext, position: number) => Reply,
+  ): CommandHandler => ({
+    autocomplete: ({ guildId, option: { value } }) =>
+      queuedSongChoices(playback.upcoming(guildId), value),
+    execute: (context) => {
+      const text = context.option(option);
+      if (text === undefined) return missingOption('position');
+      const upcoming = playback.upcoming(context.guildId);
+      const position = findQueuedPosition(upcoming, text);
+      if (position !== undefined) return edit(context, position);
+      return privately(upcoming.length === 0 ? EMPTY_QUEUE_MESSAGE : QUEUED_SONG_HINT);
+    },
+  });
+
   return {
     clear: {
       execute: ({ guildId, voiceChannelId }) =>
@@ -21,15 +50,12 @@ export function queueCommands({
           ? { content: QUEUE_CLEARED_MESSAGE }
           : privately(EMPTY_QUEUE_MESSAGE),
     },
-    move: {
-      execute: ({ guildId, integerOption, voiceChannelId }) => {
-        const from = integerOption('from');
-        const to = integerOption('to');
-        if (from === undefined || to === undefined) return missingOption('position');
-        const track = playback.move(guildId, voiceChannelId, from, to);
-        return { view: noticeCard(movedMessage(track, to)) };
-      },
-    },
+    move: editSong('from', ({ guildId, integerOption, voiceChannelId }, from) => {
+      const to = integerOption('to');
+      if (to === undefined) return missingOption('position');
+      const track = playback.move(guildId, voiceChannelId, from, to);
+      return { view: noticeCard(movedMessage(track, to)) };
+    }),
     nowplaying: {
       execute: ({ guildId }) => {
         const current = playback.nowPlaying(guildId);
@@ -45,21 +71,11 @@ export function queueCommands({
           ? privately(EMPTY_QUEUE_MESSAGE)
           : { view: queueCard(playback, guildId, integerOption('page')) },
     },
-    remove: {
-      execute: ({ guildId, integerOption, voiceChannelId }) => {
-        const position = integerOption('position');
-        if (position === undefined) return missingOption('position');
-        const track = playback.remove(guildId, voiceChannelId, position);
-        return { view: noticeCard(removedMessage(track)) };
-      },
-    },
-    skipto: {
-      execute: ({ guildId, integerOption, voiceChannelId }) => {
-        const position = integerOption('position');
-        if (position === undefined) return missingOption('position');
-        const track = playback.skipTo(guildId, voiceChannelId, position);
-        return { view: noticeCard(skippedToMessage(track)) };
-      },
-    },
+    remove: editSong('position', ({ guildId, voiceChannelId }, position) => ({
+      view: noticeCard(removedMessage(playback.remove(guildId, voiceChannelId, position))),
+    })),
+    skipto: editSong('position', ({ guildId, voiceChannelId }, position) => ({
+      view: noticeCard(skippedToMessage(playback.skipTo(guildId, voiceChannelId, position))),
+    })),
   };
 }

@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   chapterChoices,
   queryChoices,
+  queuedSongChoices,
 } from '../../../../../src/infrastructure/discord/commands/autocompleteChoices.ts';
+import { makeTrack } from '../../../../fixtures/tracks.ts';
 
 function choice(value: string): { name: string; value: string } {
   return { name: value, value };
@@ -76,5 +78,32 @@ describe(chapterChoices, () => {
 
     expect(choice?.name).toBe(`0:00 · ${'x'.repeat(91)}…`);
     expect(choice?.name.isWellFormed()).toBe(true);
+  });
+});
+
+describe(queuedSongChoices, () => {
+  it('names each song with its position and artist', () => {
+    const upcoming = [
+      makeTrack({ title: 'Neon Harbor', url: 'https://youtu.be/a' }),
+      makeTrack({ artist: undefined, title: 'Glass Tides', url: 'https://youtu.be/b' }),
+    ];
+
+    expect(queuedSongChoices(upcoming, '')).toEqual([
+      { name: '1. Neon Harbor · Rick Astley', value: '1 https://youtu.be/a' },
+      { name: '2. Glass Tides', value: '2 https://youtu.be/b' },
+    ]);
+  });
+
+  it('stays within the choices Discord accepts', () => {
+    const upcoming = [
+      makeTrack({ url: `https://youtu.be/${'x'.repeat(100)}` }),
+      ...Array.from({ length: 30 }, () => makeTrack({ title: 'x'.repeat(120) })),
+    ];
+
+    const choices = queuedSongChoices(upcoming, '');
+
+    expect(choices).toHaveLength(25);
+    expect(choices[0]?.value).toMatch(/^2 /);
+    expect(choices[0]?.name).toHaveLength(100);
   });
 });

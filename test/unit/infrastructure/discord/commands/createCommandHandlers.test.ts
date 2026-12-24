@@ -6,6 +6,7 @@ import {
   NotInVoiceChannelError,
   NotListeningError,
   QueuePositionError,
+  RequestNotFoundError,
   SeekPositionError,
 } from '../../../../../src/application/errors.ts';
 import type { PlaybackService } from '../../../../../src/application/music/PlaybackService.ts';
@@ -410,7 +411,7 @@ describe('command handlers', () => {
     });
 
     it('removes a song', async () => {
-      const reply = await handlers.remove.execute(context({ integers: { position: 2 } }));
+      const reply = await handlers.remove.execute(context({ strings: { position: '2' } }));
 
       expect(viewText(reply)).toBe(
         'Removed [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) from the queue',
@@ -419,7 +420,9 @@ describe('command handlers', () => {
     });
 
     it('moves a song', async () => {
-      const reply = await handlers.move.execute(context({ integers: { from: 3, to: 1 } }));
+      const reply = await handlers.move.execute(
+        context({ integers: { to: 1 }, strings: { from: '3' } }),
+      );
 
       expect(viewText(reply)).toBe(
         'Moved [Track ddddddddddd](https://www.youtube.com/watch?v=ddddddddddd) to position 1',
@@ -427,8 +430,52 @@ describe('command handlers', () => {
       expect(upcomingIds(playback)).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
     });
 
+    it('edits the song a member names', async () => {
+      const reply = await handlers.remove.execute(context({ strings: { position: 'track CCC' } }));
+
+      expect(viewText(reply)).toContain('Removed [Track ccccccccccc]');
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
+    });
+
+    it('edits the suggested song wherever the queue has moved it', async () => {
+      const choices = await handlers.remove.autocomplete?.({
+        guildId: GUILD_ID,
+        option: { name: 'position', value: 'ccc' },
+        userId: '42',
+      });
+      const [{ value } = { value: '' }] = choices ?? [];
+      playback.move(GUILD_ID, 'voice-1', 2, 1);
+
+      await handlers.remove.execute(context({ strings: { position: value } }));
+
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
+      expect(() => handlers.remove.execute(context({ strings: { position: value } }))).toThrow(
+        RequestNotFoundError,
+      );
+      expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
+    });
+
+    it('asks which song an unclear name means, changing nothing', async () => {
+      for (const name of ['track', 'polka']) {
+        expect(await handlers.skipto.execute(context({ strings: { position: name } }))).toEqual({
+          content: 'Pick a song from the list, or use its position in the queue',
+          ephemeral: true,
+        });
+      }
+      expect(upcomingIds(playback)).toHaveLength(3);
+    });
+
+    it('says the queue is empty when there is no song to name', async () => {
+      playback.clear(GUILD_ID, 'voice-1');
+
+      expect(await handlers.remove.execute(context({ strings: { position: 'ccc' } }))).toEqual({
+        content: 'The queue is empty',
+        ephemeral: true,
+      });
+    });
+
     it('skips to a song', async () => {
-      const reply = await handlers.skipto.execute(context({ integers: { position: 2 } }));
+      const reply = await handlers.skipto.execute(context({ strings: { position: '2' } }));
       await flush();
 
       expect(viewText(reply)).toBe(
@@ -514,20 +561,20 @@ describe('command handlers', () => {
     );
 
     it.each([
-      ['remove', { position: 1 }],
-      ['move', { from: 1, to: 2 }],
-      ['skipto', { position: 1 }],
+      ['remove', { strings: { position: '1' } }],
+      ['move', { integers: { to: 2 }, strings: { from: '1' } }],
+      ['skipto', { strings: { position: '1' } }],
       ['shuffle', {}],
       ['clear', {}],
-    ] as const)("refuses %s from members outside the bot's voice channel", (name, integers) => {
+    ] as const)("refuses %s from members outside the bot's voice channel", (name, options) => {
       expect(() =>
-        handlers[name].execute(context({ integers, voiceChannelId: 'voice-other' })),
+        handlers[name].execute(context({ ...options, voiceChannelId: 'voice-other' })),
       ).toThrow(NotListeningError);
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd']);
     });
 
     it('propagates positions outside the queue to the interaction handler', () => {
-      expect(() => handlers.remove.execute(context({ integers: { position: 4 } }))).toThrow(
+      expect(() => handlers.remove.execute(context({ strings: { position: '4' } }))).toThrow(
         QueuePositionError,
       );
     });

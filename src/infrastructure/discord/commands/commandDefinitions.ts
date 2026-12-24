@@ -7,7 +7,7 @@ import {
 import type {
   RESTPostAPIChatInputApplicationCommandsJSONBody,
   RESTPostAPIContextMenuApplicationCommandsJSONBody,
-  SlashCommandIntegerOption,
+  SlashCommandStringOption,
 } from 'discord.js';
 
 import { MAX_QUEUE_LENGTH } from '../../../application/music/GuildPlayer.ts';
@@ -74,23 +74,22 @@ function defineMessageCommand(name: MessageCommandName): MessageCommandDefinitio
   return { ...builder.toJSON(), name };
 }
 
-function positionOption(
+function queuedSongOption(
   name: string,
-  description: string,
-): (option: SlashCommandIntegerOption) => SlashCommandIntegerOption {
+): (option: SlashCommandStringOption) => SlashCommandStringOption {
   return (option) =>
     option
       .setName(name)
-      .setDescription(description)
+      .setDescription('The song, by its name or queue position')
       .setRequired(true)
-      .setMinValue(1)
-      .setMaxValue(MAX_QUEUE_LENGTH);
+      .setMaxLength(MAX_POSITION_LENGTH)
+      .setAutocomplete(true);
 }
 
 /** Room for a YouTube link with its playlist and tracking parameters. */
 export const MAX_QUERY_LENGTH = 300;
 
-/** Room for a chapter's title, which a member can type instead of a time. */
+/** Room for a title, which a member can type instead of a time or queue position. */
 const MAX_POSITION_LENGTH = 100;
 
 const AUTOPLAY_CHOICES = [
@@ -123,7 +122,7 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   define('previous', 'Play the previous song again'),
   define('skip', 'Skip the currently playing song'),
   define('skipto', 'Skip to a song in the queue', (builder) =>
-    builder.addIntegerOption(positionOption('position', 'The queue position of the song')),
+    builder.addStringOption(queuedSongOption('position')),
   ),
   define('seek', 'Jump to a time or chapter of the current song', (builder) =>
     builder.addStringOption((option) =>
@@ -143,12 +142,19 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     ),
   ),
   define('remove', 'Remove a song from the queue', (builder) =>
-    builder.addIntegerOption(positionOption('position', 'The queue position of the song')),
+    builder.addStringOption(queuedSongOption('position')),
   ),
   define('move', 'Move a song to another queue position', (builder) =>
     builder
-      .addIntegerOption(positionOption('from', 'The queue position of the song'))
-      .addIntegerOption(positionOption('to', 'The new queue position of the song')),
+      .addStringOption(queuedSongOption('from'))
+      .addIntegerOption((option) =>
+        option
+          .setName('to')
+          .setDescription('The new queue position of the song')
+          .setRequired(true)
+          .setMinValue(1)
+          .setMaxValue(MAX_QUEUE_LENGTH),
+      ),
   ),
   define('shuffle', 'Shuffle the queue'),
   define('loop', 'Repeat the current song or the whole queue', (builder) =>
