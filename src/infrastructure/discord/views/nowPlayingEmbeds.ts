@@ -1,6 +1,6 @@
 import type { APIEmbed } from 'discord.js';
 
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { withLoopLabel } from '../copy/loopText.ts';
 import { formatDuration, formatProgress } from '../format/time.ts';

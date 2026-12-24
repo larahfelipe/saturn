@@ -5,7 +5,7 @@ import {
   TrackResolutionError,
   TrackUnavailableError,
 } from '../../../../../../src/application/errors.ts';
-import { MAX_QUEUE_LENGTH } from '../../../../../../src/application/music/GuildPlayer.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../../../src/application/music/limits.ts';
 import type { PlaybackService } from '../../../../../../src/application/music/PlaybackService.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';

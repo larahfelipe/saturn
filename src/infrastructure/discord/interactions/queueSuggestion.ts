@@ -1,6 +1,6 @@
 import type { StringSelectMenuInteraction } from 'discord.js';
 
-import type { PlayResult } from '../../../application/music/GuildPlayer.ts';
+import type { PlayResult } from '../../../application/music/requests.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import { STALE_CONTROL_MESSAGE } from '../copy/messages.ts';
 import { pickedMessage } from '../copy/trackMessages.ts';

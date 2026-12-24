@@ -1,4 +1,4 @@
-import type { QueuedPlaylist } from '../../../application/music/GuildPlayer.ts';
+import type { QueuedPlaylist } from '../../../application/music/requests.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { markdownLink } from '../format/markdown.ts';
 import { plural } from '../format/text.ts';

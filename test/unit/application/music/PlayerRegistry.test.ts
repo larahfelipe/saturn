@@ -4,8 +4,8 @@ import {
   PlayerUnavailableError,
   TrackUnavailableError,
 } from '../../../../src/application/errors.ts';
-import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
 import { PlayerRegistry } from '../../../../src/application/music/PlayerRegistry.ts';
+import type { PlayRequest } from '../../../../src/application/music/requests.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,

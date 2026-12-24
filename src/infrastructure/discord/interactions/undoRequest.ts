@@ -1,7 +1,7 @@
 import type { ButtonInteraction } from 'discord.js';
 
 import { UserInputError } from '../../../application/errors.ts';
-import type { Withdrawal } from '../../../application/music/GuildPlayer.ts';
+import type { Withdrawal } from '../../../application/music/requests.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import { withdrawRequest } from '../controls/withdrawRequest.ts';
 import { userErrorMessage } from '../copy/errorMessages.ts';

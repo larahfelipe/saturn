@@ -10,7 +10,7 @@ import type {
   SlashCommandStringOption,
 } from 'discord.js';
 
-import { MAX_QUEUE_LENGTH } from '../../../application/music/GuildPlayer.ts';
+import { MAX_QUEUE_LENGTH } from '../../../application/music/limits.ts';
 import type { LoopMode } from '../../../domain/music/LoopMode.ts';
 
 export type ApplicationCommandDefinition = CommandDefinition | MessageCommandDefinition;

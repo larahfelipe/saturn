@@ -1,4 +1,4 @@
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import type { PlaybackObserver } from '../../../application/ports/PlaybackObserver.ts';
 import { voiceStatusText } from '../copy/voiceStatusText.ts';

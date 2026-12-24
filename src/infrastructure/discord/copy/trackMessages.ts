@@ -1,4 +1,4 @@
-import type { PlayResult, SwapResult, Withdrawal } from '../../../application/music/GuildPlayer.ts';
+import type { PlayResult, SwapResult, Withdrawal } from '../../../application/music/requests.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { boldTitle, trackLink } from '../format/markdown.ts';
 import { startText } from '../format/time.ts';

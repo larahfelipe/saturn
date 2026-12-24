@@ -1,4 +1,4 @@
-import type { NowPlaying } from '../../src/application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../src/application/music/NowPlaying.ts';
 import { createTrack } from '../../src/domain/music/Track.ts';
 import type { Track } from '../../src/domain/music/Track.ts';
 

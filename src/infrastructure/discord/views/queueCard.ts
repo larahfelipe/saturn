@@ -1,7 +1,7 @@
 import { ButtonStyle, ComponentType } from 'discord.js';
 import type { APIButtonComponent } from 'discord.js';
 
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { PlaybackService } from '../../../application/music/PlaybackService.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { withLoopLabel } from '../copy/loopText.ts';

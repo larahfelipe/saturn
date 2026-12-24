@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MAX_QUEUE_LENGTH } from '../../../../../src/application/music/GuildPlayer.ts';
-import type { NowPlaying } from '../../../../../src/application/music/GuildPlayer.ts';
+import { MAX_QUEUE_LENGTH } from '../../../../../src/application/music/limits.ts';
+import type { NowPlaying } from '../../../../../src/application/music/NowPlaying.ts';
 import type { Track, TrackChapter } from '../../../../../src/domain/music/Track.ts';
 import {
   CARD_UPDATE_DELAY_MS,

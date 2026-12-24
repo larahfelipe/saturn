@@ -1,4 +1,4 @@
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { Control } from '../controls/Control.ts';
 import { formatDuration } from '../format/time.ts';
 import { LOOP_MESSAGES } from './loopText.ts';

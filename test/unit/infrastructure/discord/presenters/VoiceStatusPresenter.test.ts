@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { NowPlaying } from '../../../../../src/application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../../../src/application/music/NowPlaying.ts';
 import {
   STATUS_UPDATE_DELAY_MS,
   VoiceStatusPresenter,

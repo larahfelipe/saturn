@@ -1,7 +1,7 @@
 import type { ButtonInteraction } from 'discord.js';
 
 import { UserInputError } from '../../../application/errors.ts';
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import { nextLoopMode } from '../../../domain/music/LoopMode.ts';
 import type { Control } from '../controls/Control.ts';

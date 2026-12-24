@@ -19,14 +19,14 @@ import {
   TrackUnavailableError,
   VoiceConnectionError,
 } from '../../../../src/application/errors.ts';
+import { GuildPlayer } from '../../../../src/application/music/GuildPlayer.ts';
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
-  GuildPlayer,
   HISTORY_LENGTH,
   MAX_QUEUE_LENGTH,
   PRELOAD_LEAD_MS,
-} from '../../../../src/application/music/GuildPlayer.ts';
-import type { PlayRequest } from '../../../../src/application/music/GuildPlayer.ts';
+} from '../../../../src/application/music/limits.ts';
+import type { PlayRequest } from '../../../../src/application/music/requests.ts';
 import type { TrackAlternative } from '../../../../src/application/ports/TrackResolver.ts';
 import {
   FakeResolver,

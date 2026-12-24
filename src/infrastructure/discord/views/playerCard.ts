@@ -1,7 +1,7 @@
 import { ButtonStyle, escapeMarkdown } from 'discord.js';
 
-import { MIN_SHUFFLE_LENGTH } from '../../../application/music/GuildPlayer.ts';
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import { MIN_SHUFFLE_LENGTH } from '../../../application/music/limits.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import { chapterAt } from '../../../domain/music/Track.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { LOOP_LABELS, LOOP_NAMES } from '../copy/loopText.ts';

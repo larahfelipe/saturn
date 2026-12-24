@@ -26,114 +26,31 @@ import type {
   AudioSource,
   ResolvedPlaylist,
   ResolvedTrack,
-  TrackAlternative,
   TrackResolver,
   TrackSuggester,
 } from '../ports/TrackResolver.ts';
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
-
-export interface NowPlaying {
-  readonly autoplay: boolean;
-  /** Whether autoplay chose the track, for the member who turned it on. */
-  readonly autoplayed: boolean;
-  readonly channelId: string | undefined;
-  readonly elapsedMs: number;
-  readonly hasPrevious: boolean;
-  readonly loop: LoopMode;
-  readonly paused: boolean;
-  readonly track: Track;
-}
-
-export interface PlayRequest {
-  readonly next?: boolean;
-  readonly query: string;
-  readonly requestedBy: string;
-  readonly voiceChannelId: string;
-}
-
-export type PlayResult =
-  | {
-      readonly alternatives: readonly TrackAlternative[];
-      readonly playlist?: QueuedPlaylist;
-      readonly position: number;
-      readonly requestId: string;
-      readonly startsInMs: number | undefined;
-      readonly status: 'queued';
-      readonly track: Track;
-    }
-  | {
-      readonly alternatives: readonly TrackAlternative[];
-      readonly playlist?: QueuedPlaylist;
-      readonly requestId: string;
-      readonly status: 'playing';
-      readonly track: Track;
-    };
-
-export interface QueuedPlaylist {
-  /** Whether every video the playlist holds was queued. */
-  readonly complete: boolean;
-  /** How many of its videos were queued, from the first on. */
-  readonly count: number;
-  readonly title: string;
-  readonly url: string;
-}
-
-export interface RadioRequest {
-  readonly played: readonly Track[];
-  readonly requestedBy: string;
-  readonly seed: Track;
-  readonly voiceChannelId: string;
-}
-
-export interface ReplayRequest {
-  readonly requestedBy: string;
-  readonly tracks: readonly Track[];
-  readonly voiceChannelId: string;
-}
-
-export interface ReplayResult {
-  readonly count: number;
-  readonly track: Track;
-}
-
-export interface SwapRequest {
-  readonly query: string;
-  readonly requestId: string;
-  readonly userId: string;
-  readonly voiceChannelId: string | undefined;
-}
-
-export type SwapResult =
-  | {
-      readonly position: number;
-      readonly previous: Track;
-      readonly startsInMs: number | undefined;
-      readonly status: 'queued';
-      readonly track: Track;
-    }
-  | { readonly previous: Track; readonly status: 'playing'; readonly track: Track };
-
-export interface Withdrawal {
-  /** Whether the track was playing, and was skipped. */
-  readonly playing: boolean;
-  readonly track: Track;
-}
-
-interface QueueEntry {
-  /** Chosen by autoplay, not requested. */
-  readonly autoplay?: true;
-  readonly requestId: string;
-  /** Unknown for a playlist's video until it is looked up, shortly before it plays. */
-  source: AudioSource | undefined;
-  track: Track;
-}
-
-export const MIN_SHUFFLE_LENGTH = 2;
-export const MAX_QUEUE_LENGTH = 100;
-export const HISTORY_LENGTH = 20;
-export const EMPTY_CHANNEL_TIMEOUT_MS = 30_000;
-/** How long before the current track ends the next one's stream is opened. */
-export const PRELOAD_LEAD_MS = 15_000;
+import {
+  EMPTY_CHANNEL_TIMEOUT_MS,
+  HISTORY_LENGTH,
+  MAX_QUEUE_LENGTH,
+  MIN_SHUFFLE_LENGTH,
+  PRELOAD_LEAD_MS,
+} from './limits.ts';
+import { millisecondsSince } from './millisecondsSince.ts';
+import type { NowPlaying } from './NowPlaying.ts';
+import type { QueueEntry } from './QueueEntry.ts';
+import type {
+  PlayRequest,
+  PlayResult,
+  RadioRequest,
+  ReplayRequest,
+  ReplayResult,
+  SwapRequest,
+  SwapResult,
+  Withdrawal,
+} from './requests.ts';
+import { untilAborted } from './untilAborted.ts';
 
 export interface GuildPlayerOptions {
   readonly emptyChannelTimeoutMs?: number;
@@ -1162,23 +1079,5 @@ export class GuildPlayer {
       this.#refreshPreload();
     };
     check();
-  }
-}
-
-function millisecondsSince(start: number): number {
-  return Math.round(performance.now() - start);
-}
-
-async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
-  const { promise: aborted, reject } = Promise.withResolvers<never>();
-  const onAbort = (): void => {
-    reject(signal.reason);
-  };
-  signal.addEventListener('abort', onAbort, { once: true });
-  try {
-    return await Promise.race([promise, aborted]);
-  } finally {
-    signal.removeEventListener('abort', onAbort);
   }
 }

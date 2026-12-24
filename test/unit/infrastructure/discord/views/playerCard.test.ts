@@ -1,7 +1,7 @@
 import { ButtonStyle, ComponentType, MessageFlags } from 'discord.js';
 import { describe, expect, it } from 'vitest';
 
-import type { NowPlaying } from '../../../../../src/application/music/GuildPlayer.ts';
+import type { NowPlaying } from '../../../../../src/application/music/NowPlaying.ts';
 import { playerCard } from '../../../../../src/infrastructure/discord/views/playerCard.ts';
 import type { PlayerCardView } from '../../../../../src/infrastructure/discord/views/playerCard.ts';
 import { buttons, labels, nodes, texts } from '../../../../fixtures/cards.ts';

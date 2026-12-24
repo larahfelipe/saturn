@@ -1,4 +1,4 @@
-import type { Withdrawal } from '../../../application/music/GuildPlayer.ts';
+import type { Withdrawal } from '../../../application/music/requests.ts';
 import type { ControlContext, ControlDependencies } from './Control.ts';
 
 /** Withdraws a request for its requester, credited on the player card when it was playing. */

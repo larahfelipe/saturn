@@ -1,6 +1,6 @@
 import type { TrackFailure } from '../../../application/errors.ts';
-import { MAX_QUEUE_LENGTH } from '../../../application/music/GuildPlayer.ts';
-import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
+import { MAX_QUEUE_LENGTH } from '../../../application/music/limits.ts';
+import type { NowPlaying } from '../../../application/music/NowPlaying.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import type {
   PlaybackEndReason,

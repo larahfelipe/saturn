@@ -8,9 +8,10 @@ import {
 } from '../errors.ts';
 import type { TrackAlternative, TrackSuggester } from '../ports/TrackResolver.ts';
 import { RateLimiter } from '../RateLimiter.ts';
+import type { GuildPlayer } from './GuildPlayer.ts';
+import type { NowPlaying } from './NowPlaying.ts';
+import type { PlayerRegistry } from './PlayerRegistry.ts';
 import type {
-  GuildPlayer,
-  NowPlaying,
   PlayResult,
   RadioRequest,
   ReplayRequest,
@@ -18,8 +19,7 @@ import type {
   SwapRequest,
   SwapResult,
   Withdrawal,
-} from './GuildPlayer.ts';
-import type { PlayerRegistry } from './PlayerRegistry.ts';
+} from './requests.ts';
 
 export interface ListenerUpdate {
   readonly channelId: string;

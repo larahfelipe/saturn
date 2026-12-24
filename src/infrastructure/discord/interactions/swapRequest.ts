@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 import type { StringSelectMenuInteraction } from 'discord.js';
 
-import type { SwapResult } from '../../../application/music/GuildPlayer.ts';
+import type { SwapResult } from '../../../application/music/requests.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
 import { swappedMessage } from '../copy/trackMessages.ts';
 import type { RequestTarget } from '../customIds/requestCustomId.ts';

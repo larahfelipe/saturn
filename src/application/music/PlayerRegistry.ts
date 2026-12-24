@@ -3,7 +3,8 @@ import type { Logger } from '../ports/Logger.ts';
 import type { PlaybackObserver } from '../ports/PlaybackObserver.ts';
 import type { TrackResolver, TrackSuggester } from '../ports/TrackResolver.ts';
 import type { VoiceConnector } from '../ports/Voice.ts';
-import { GuildPlayer, MAX_QUEUE_LENGTH } from './GuildPlayer.ts';
+import { GuildPlayer } from './GuildPlayer.ts';
+import { MAX_QUEUE_LENGTH } from './limits.ts';
 
 export interface PlayerRegistryOptions {
   readonly logger: Logger;

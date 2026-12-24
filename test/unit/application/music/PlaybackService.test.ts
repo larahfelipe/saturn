@@ -10,7 +10,7 @@ import {
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   MAX_QUEUE_LENGTH,
-} from '../../../../src/application/music/GuildPlayer.ts';
+} from '../../../../src/application/music/limits.ts';
 import {
   PlaybackService,
   SUGGESTION_LIMIT,
