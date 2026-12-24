@@ -416,7 +416,7 @@ its own errors. Replacing an expired cookie takes a restart.
 
 ## Container image
 
-`node:26.15.0-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
+`node:26.15.1-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
 and FFmpeg with its libraries accounts for roughly 420 MB of it. A static
 FFmpeg build or a distroless base would be smaller, but would replace
 security updates from the distribution with manual tracking. Revisit if image

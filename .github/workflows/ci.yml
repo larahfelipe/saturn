@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NODE_VERSION: 26.15.0
+  NODE_VERSION: 26.15.1
 
 jobs:
   checks:
