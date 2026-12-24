@@ -31,6 +31,7 @@ import {
 } from '../../application/errors.ts';
 import type { UnavailableReason } from '../../application/errors.ts';
 import type {
+  LinkFinder,
   QueryCompleter,
   QueueRequest,
   ResolvedPlaylist,
@@ -79,6 +80,11 @@ const SEARCH_LIMIT = 5;
 /** A URL with a scheme, or a YouTube link written without one. */
 const URL_PATTERN = /^(?:[a-z][\d+.a-z-]*:\/\/|(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\/)/i;
 
+/** A link in a message, up to the next space or Markdown delimiter around it. */
+const MESSAGE_LINK_PATTERN = /https:\/\/[^\s"'()*<>[\]`|]+/gi;
+
+const TRAILING_PUNCTUATION = /[!,.:;?]+$/;
+
 export interface YouTubeTrackResolverOptions {
   readonly timeoutMs?: number;
 }
@@ -93,7 +99,9 @@ const UNAVAILABLE_REASONS: ReadonlyMap<YtdlErrorCode, UnavailableReason> = new M
   [YtdlErrorCode.REGION_BLOCKED, 'region-blocked'],
 ]);
 
-export class YouTubeTrackResolver implements QueryCompleter, TrackResolver, TrackSuggester {
+export class YouTubeTrackResolver
+  implements LinkFinder, QueryCompleter, TrackResolver, TrackSuggester
+{
   readonly #client: YouTubeClient;
   readonly #timeoutMs: number;
 
@@ -115,6 +123,15 @@ export class YouTubeTrackResolver implements QueryCompleter, TrackResolver, Trac
       if (signal.aborted) throw new TrackResolutionError('timed out', { cause: error });
       throw toResolutionError(error);
     }
+  }
+
+  findLink(text: string): string | undefined {
+    return text
+      .matchAll(MESSAGE_LINK_PATTERN)
+      .map(([link]) => link.replace(TRAILING_PUNCTUATION, ''))
+      .find(
+        (link) => youTubeVideoId(link) !== undefined || parseYouTubePlaylistUrl(link) !== undefined,
+      );
   }
 
   /**
@@ -268,11 +285,7 @@ export function parseYouTubePlaylistUrl(input: string): string | undefined {
 }
 
 export function parseYouTubeVideoUrl(input: string): string {
-  const url = URL.parse(input.trim());
-  const videoId =
-    url?.protocol === 'https:' && SUPPORTED_HOSTS.has(url.hostname)
-      ? parseVideoId(url.href)
-      : undefined;
+  const videoId = youTubeVideoId(input);
   if (videoId === undefined) throw new InvalidTrackUrlError();
   return videoId;
 }
@@ -356,4 +369,11 @@ function toResolutionError(error: unknown): Error {
   if (error.code === YtdlErrorCode.NO_FORMAT) return new NoAudioFormatError({ cause: error });
   if (error.code === YtdlErrorCode.INVALID_URL) return new InvalidTrackUrlError({ cause: error });
   return new TrackResolutionError(error.code, { cause: error });
+}
+
+function youTubeVideoId(input: string): string | undefined {
+  const url = URL.parse(input.trim());
+  return url?.protocol === 'https:' && SUPPORTED_HOSTS.has(url.hostname)
+    ? parseVideoId(url.href)
+    : undefined;
 }

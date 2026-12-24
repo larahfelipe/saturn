@@ -707,6 +707,51 @@ describe(YouTubeTrackResolver, () => {
     });
   });
 
+  describe('findLink', () => {
+    it.each([
+      ['in a sentence', `try ${URL_OK} tonight`, URL_OK],
+      [
+        'followed by punctuation',
+        'https://youtu.be/dQw4w9WgXcQ?si=abc!',
+        'https://youtu.be/dQw4w9WgXcQ?si=abc',
+      ],
+      [
+        'in a Markdown link',
+        '[this one](https://youtu.be/dQw4w9WgXcQ)',
+        'https://youtu.be/dQw4w9WgXcQ',
+      ],
+      ['without its preview', `<${URL_OK}>`, URL_OK],
+      ['as a spoiler', `||${URL_OK}||`, URL_OK],
+      ['in bold', `**${URL_OK}**`, URL_OK],
+      ['to a playlist', `the whole album: ${PLAYLIST_URL}`, PLAYLIST_URL],
+    ])('finds a link %s', (_, text, link) => {
+      expect(resolver.findLink(text)).toBe(link);
+    });
+
+    it('skips links it cannot queue for the first it can', () => {
+      const text = [
+        'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT',
+        'https://music.youtube.com/watch?v=dQw4w9WgXcQ',
+        URL_CHANNEL,
+        'https://youtu.be/dQw4w9WgXcQ',
+        PLAYLIST_URL,
+      ].join(' ');
+
+      expect(resolver.findLink(text)).toBe('https://youtu.be/dQw4w9WgXcQ');
+    });
+
+    it.each([
+      ['no link', 'never gonna give you up'],
+      ['a link without a scheme', 'youtu.be/dQw4w9WgXcQ'],
+      // eslint-disable-next-line unicorn/prefer-https -- ignoring plain HTTP is the behavior under test
+      ['a plain HTTP link', 'http://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+      ['a channel', URL_CHANNEL],
+      ['a mix', 'https://www.youtube.com/playlist?list=RDdQw4w9WgXcQ'],
+    ])('finds nothing in %s', (_, text) => {
+      expect(resolver.findLink(text)).toBeUndefined();
+    });
+  });
+
   describe('complete', () => {
     it("asks YouTube's search box for the trimmed text", async () => {
       client.getSuggestionsImpl = () => Promise.resolve(['never gonna give you up']);

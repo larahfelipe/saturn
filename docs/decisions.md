@@ -31,7 +31,9 @@ accepted. Behavior differences from the Go implementation are listed in
   singletons. The object graph is small enough to read in one file.
 - **Commands are thin adapters.** Definitions (data sent to Discord) are
   separate from handlers (execution). The registry is an explicit list, not
-  file-system discovery.
+  file-system discovery. Message commands, in a message's Apps menu, share the
+  slash commands' path: refuse before deferring, defer, then reply. Reading a
+  message they target needs no Message Content intent.
 - **Playback is observed, not polled.** `GuildPlayer` reports to its
   `PlaybackObserver`s, synchronously and in turn, and logs anything one of
   them throws without skipping the rest, so neither the player card nor the
@@ -42,6 +44,13 @@ accepted. Behavior differences from the Go implementation are listed in
   (`userErrorMessage`). Anything else gets a generic reply and is logged as an
   error; a button or picker that fails before it was answered gets the generic
   reply privately, so no press ends in Discord's "This interaction failed".
+- **Errors are private plain text.** An error, or a control that changes
+  nothing, concerns only the member who asked, so it is ephemeral and carries
+  no embed. A deferred reply cannot become ephemeral, so a handler can
+  `refuse` a command first, from what the interaction carries, without I/O.
+  A private reply found after deferring deletes the public "thinking…" reply
+  and follows up privately; when Discord refuses the deletion, it edits the
+  public reply instead, so the member always gets an answer.
 
 ## Dependencies
 
@@ -217,6 +226,13 @@ structurally:
   itself. Queued songs get a compact reply with Undo but no playback controls.
   The Previous button is disabled until a song has played before the current
   one.
+- **The ended card restarts, never adds.** Play again and Keep the vibe work
+  only while nothing plays and no request is on its way, so a late press
+  cannot add a whole session to one that is running; `/play` adds songs. Only
+  the latest ended card offers them. Play again queues each song once, at most
+  a full queue, so it always fits. Keep the vibe is autoplay seeded with the
+  last song rather than a new mode, so it costs one radio request and then
+  behaves like autoplay turned on by the member.
 - **Edits are coalesced.** Changes within 1 s become one edit, with one
   request in flight per card, which stays far below Discord's rate limits
   during bursts such as several queued songs or repeated button presses.
@@ -268,6 +284,12 @@ structurally:
   and artists are escaped as markdown.
 - **The card is optional.** Failing to post or edit it is logged once and
   playback goes on. It never retries in a loop.
+- **The voice channel status needs Manage Channels too.** Saturn leaves the
+  channel before playback ends, and clearing a channel's status from outside
+  it needs Manage Channels. With Set Voice Channel Status alone, the last song
+  would stay shown after Saturn left, so the status is set only where both are
+  granted. Shown as the song's title alone, since YouTube titles usually name
+  the artist and the channel list cuts long statuses short.
 
 ## Requests
 
@@ -367,6 +389,11 @@ structurally:
   outcomes, failure and end reasons), never guild, user or video IDs, so the
   series count does not grow with usage. Event loop lag, CPU, memory and GC
   come from the default Node.js collectors.
+- **Alerts say whose problem it is.** The dashboard and alert rules keep
+  YouTube refusing Saturn (renew the cookie), YouTube or the stream failing
+  (update ytdl-core or check the host) and videos YouTube refuses (the
+  member's to replace) apart, and only the first two alert. Alerts on a
+  share need a minimum count, so a quiet server's single failure stays quiet.
 - **Health is the gateway.** `/healthz` reports whether the gateway connection
   is ready, since nothing works without it. It does not check YouTube or
   voice: an outage there is not fixed by restarting, and the metrics show it.
@@ -389,7 +416,7 @@ its own errors. Replacing an expired cookie takes a restart.
 
 ## Container image
 
-`node:26.15.0-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
+`node:26.15.1-trixie-slim` with Debian's `ffmpeg` package. The image is about 1 GB,
 and FFmpeg with its libraries accounts for roughly 420 MB of it. A static
 FFmpeg build or a distroless base would be smaller, but would replace
 security updates from the distribution with manual tracking. Revisit if image

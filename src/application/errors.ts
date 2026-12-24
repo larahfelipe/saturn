@@ -1,6 +1,5 @@
 import { SaturnError } from '../shared/errors.ts';
 
-/** Why a track could not be played, for members and metrics. */
 export type TrackFailure = 'lookup' | 'no-audio' | 'playback' | UnavailableReason;
 
 /** Why YouTube will not play a video to anyone, or not to Saturn. */
@@ -15,11 +14,17 @@ export type UnavailableReason =
 
 export type VoiceChannelProblem = 'afk' | 'full' | 'missing-permissions' | 'stage';
 
+export abstract class UserInputError extends SaturnError {}
+
+export class AlreadyPlayingError extends UserInputError {
+  constructor() {
+    super('Playback already started');
+  }
+}
+
 export abstract class ExternalServiceError extends SaturnError {}
 
 export class AudioStreamError extends ExternalServiceError {}
-
-export abstract class UserInputError extends SaturnError {}
 
 export class EmptyPlaylistError extends UserInputError {
   constructor() {
@@ -42,6 +47,12 @@ export class NoAudioFormatError extends ExternalServiceError {
 export class NoPreviousTrackError extends UserInputError {
   constructor() {
     super('No track played before the current one');
+  }
+}
+
+export class NoSuggestionsError extends UserInputError {
+  constructor() {
+    super('No new song is like the seed');
   }
 }
 
@@ -158,7 +169,6 @@ export class VoiceChannelUnusableError extends UserInputError {
 
 export class VoiceConnectionError extends ExternalServiceError {}
 
-/** What made a track fail to play. */
 export function trackFailure(error: unknown): TrackFailure {
   if (error instanceof TrackUnavailableError) return error.reason;
   if (error instanceof NoAudioFormatError) return 'no-audio';

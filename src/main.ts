@@ -8,12 +8,18 @@ import type { Config } from './config/environment.ts';
 import { prepareAudioResources } from './infrastructure/audio/DiscordAudioSession.ts';
 import { verifyFfmpeg } from './infrastructure/audio/ffmpeg.ts';
 import { VoiceConnectionManager } from './infrastructure/audio/VoiceConnectionManager.ts';
-import { COMMAND_DEFINITIONS } from './infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from './infrastructure/discord/CommandRegistry.ts';
-import { createCommandHandlers } from './infrastructure/discord/commands.ts';
+import {
+  COMMAND_DEFINITIONS,
+  MESSAGE_COMMAND_DEFINITIONS,
+} from './infrastructure/discord/commands/commandDefinitions.ts';
+import { CommandRegistry } from './infrastructure/discord/commands/CommandRegistry.ts';
+import { createCommandHandlers } from './infrastructure/discord/commands/createCommandHandlers.ts';
+import { createMessageCommandHandlers } from './infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { DiscordClient } from './infrastructure/discord/DiscordClient.ts';
-import { InteractionHandler } from './infrastructure/discord/InteractionHandler.ts';
-import { PlayerCardPresenter } from './infrastructure/discord/PlayerCardPresenter.ts';
+import { InteractionHandler } from './infrastructure/discord/interactions/InteractionHandler.ts';
+import { PlayerCardPresenter } from './infrastructure/discord/presenters/PlayerCardPresenter.ts';
+import { postWelcome } from './infrastructure/discord/presenters/postWelcome.ts';
+import { VoiceStatusPresenter } from './infrastructure/discord/presenters/VoiceStatusPresenter.ts';
 import { createLogger, flushLogger } from './infrastructure/logging/logger.ts';
 import { Metrics } from './infrastructure/metrics/Metrics.ts';
 import { MetricsServer } from './infrastructure/metrics/MetricsServer.ts';
@@ -49,6 +55,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const startedAt = new Date();
   const { config, youtube } = setup;
   const logger = createLogger(config.environment);
   if (config.youtubeCookieFile !== undefined) logger.info({}, 'youtube cookie loaded');
@@ -60,7 +67,7 @@ async function main(): Promise<void> {
   });
   const metrics = new Metrics({
     activePlayers: (): number => registry.activeCount(),
-    commands: COMMAND_DEFINITIONS.map(({ name }) => name),
+    commands: [...COMMAND_DEFINITIONS, ...MESSAGE_COMMAND_DEFINITIONS].map(({ name }) => name),
     gateway: discord,
   });
   discord.onGatewayReconnecting(() => {
@@ -74,10 +81,15 @@ async function main(): Promise<void> {
       upcoming: (guildId) => playback.upcoming(guildId),
     },
   });
+  const statuses = new VoiceStatusPresenter({
+    channels: (channelId) => discord.statusChannel(channelId),
+    logger,
+    nowPlaying: (guildId) => playback.nowPlaying(guildId),
+  });
   const tracks = new YouTubeTrackResolver(measureYouTubeClient(youtube, metrics));
   const registry = new PlayerRegistry({
     logger,
-    observers: [cards, metrics],
+    observers: [cards, metrics, statuses],
     resolver: tracks,
     suggester: tracks,
     voice: new VoiceConnectionManager({
@@ -88,19 +100,28 @@ async function main(): Promise<void> {
       passthrough: config.opusPassthrough,
     }),
   });
-  // Annotated to break a type inference cycle with the card presenter's closures above.
+  // Annotated to break a type inference cycle with the presenters' closures above.
   const playback: PlaybackService = new PlaybackService(registry, tracks);
-  const bot = () => discord.botProfile;
   const commands = new CommandRegistry(
     COMMAND_DEFINITIONS,
     createCommandHandlers({
-      bot,
       cards,
       completions: new SearchCompletions({ completer: tracks, logger }),
       definitions: COMMAND_DEFINITIONS,
-      heartbeatLatency: () => discord.heartbeatLatency,
+      health: {
+        activePlayers: () => registry.activeCount(),
+        heartbeatLatency: () => discord.heartbeatLatency,
+        opusPassthrough: config.opusPassthrough,
+        startedAt,
+        statusChannel: (channelId) => discord.statusChannel(channelId),
+        youtubeSignedIn: config.youtubeCookieFile !== undefined,
+      },
       playback,
     }),
+    {
+      definitions: MESSAGE_COMMAND_DEFINITIONS,
+      handlers: createMessageCommandHandlers({ cards, links: tracks, playback }),
+    },
   );
   const metricsServer = new MetricsServer({
     healthy: () => discord.isConnected,
@@ -108,7 +129,6 @@ async function main(): Promise<void> {
     source: metrics,
   });
   const interactions = new InteractionHandler({
-    bot,
     cards,
     commands,
     logger,
@@ -116,6 +136,7 @@ async function main(): Promise<void> {
     playback,
   });
   discord.onInteraction((interaction) => interactions.handle(interaction));
+  discord.onGuildJoin((joined) => postWelcome(joined, logger));
   discord.onListenersChange((update) => {
     playback.updateListeners(update);
   });
@@ -132,6 +153,7 @@ async function main(): Promise<void> {
           cards.dispose();
         },
       },
+      { name: 'voice channel statuses', run: () => statuses.close() },
       { name: 'discord gateway', run: () => discord.stop() },
       { name: 'metrics server', run: () => metricsServer.close() },
     ],

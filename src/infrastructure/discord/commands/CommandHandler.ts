@@ -1,0 +1,58 @@
+import type { SearchCompletions } from '../../../application/music/SearchCompletions.ts';
+import type { LinkFinder } from '../../../application/ports/TrackResolver.ts';
+import type { ControlContext, ControlDependencies } from '../controls/Control.ts';
+import type { Reply } from '../Reply.ts';
+import type { HealthSource } from '../views/healthCard.ts';
+import type { CommandDefinition, CommandName } from './commandDefinitions.ts';
+
+export interface AutocompleteChoice {
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface AutocompleteContext {
+  readonly guildId: string;
+  readonly option: { readonly name: string; readonly value: string };
+  readonly userId: string;
+}
+
+export interface CommandContext extends CommandOrigin {
+  readonly integerOption: (name: string) => number | undefined;
+  readonly option: (name: string) => string | undefined;
+}
+
+export interface CommandDependencies extends ControlDependencies {
+  readonly completions: Pick<SearchCompletions, 'complete'>;
+  readonly definitions: readonly CommandDefinition[];
+  readonly health: HealthSource;
+}
+
+export interface CommandHandler extends CommandRunner<CommandContext> {
+  autocomplete?(
+    context: AutocompleteContext,
+  ): Promise<readonly AutocompleteChoice[]> | readonly AutocompleteChoice[];
+}
+
+export type CommandHandlers = Readonly<Record<CommandName, CommandHandler>>;
+
+export interface CommandOrigin extends ControlContext {
+  readonly channelId: string | undefined;
+}
+
+export interface CommandRunner<Context> {
+  readonly defer?: boolean;
+  execute(context: Context): Promise<Reply> | Reply;
+  /** Refuses the command before it is deferred, so the reply can be private. Must not do I/O. */
+  refuse?(context: Context): Reply | undefined;
+}
+
+export interface MessageCommandContext extends CommandOrigin {
+  /** The message's text, a message it forwards, and the text of their cards and embeds. */
+  readonly text: string;
+}
+
+export interface MessageCommandDependencies extends ControlDependencies {
+  readonly links: LinkFinder;
+}
+
+export type MessageCommandHandler = CommandRunner<MessageCommandContext>;

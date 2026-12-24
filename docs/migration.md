@@ -110,20 +110,36 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
 
 - Durations render as `m:ss` / `h:mm:ss` instead of Go's `3m33s`.
 - Logs go to stdout only; the `.logs/app.log` file sink is dropped.
-- `help` lists commands in registration order.
+- `help` groups the commands by what they are for (start music, control
+  playback, queue, Saturn) and says how to start. Go listed them in random
+  order.
 - An unrecognized `APP_ENVIRONMENT` value is rejected at startup.
 - The Opus bitrate is the channel bitrate clamped to 8–128 kbit/s. Go fell back to
   64 kbit/s on channels above 128 kbit/s when the source was below 128 kbit/s.
-- `play` defers before validating the URL, so an invalid URL edits the deferred
-  reply instead of replying directly.
+- `play` defers before validating the URL, so an invalid URL replaces the
+  deferred reply with a private one instead of replying directly. A member in
+  no voice channel is refused before the deferral.
+- A member in no voice channel gets
+  `Join a voice channel first, then try again`, and a voice connection that
+  fails `I could not join your voice channel. Please try again later`. Go
+  answered both with `Something went wrong while trying to join the party`.
+- Replies that show songs, the queue, help or health are cards in the player
+  card's style. Go sent embeds with a `From space` footer. A plain embed is
+  left only for when Discord rejects the player card.
+- Errors are plain text instead of the red error embed. Errors, idle and
+  empty-queue replies, and controls that change nothing are shown only to the
+  member who used the command. Go sent all of them publicly.
+- Pausing a paused song and resuming a playing one say so privately, from
+  commands and buttons. Go reported success for both.
 - Concurrent `play` requests of a guild are enqueued in the order they
   arrived. Go enqueued each one when its lookup finished.
 - A YouTube lookup is abandoned after 20 s with the search failure reply. Go's
   lookups had no deadline.
 - `play` and `playnext` take a `query` option instead of `url`: a YouTube
   link, as before, or search terms, which play the first video found. A search
-  that finds nothing replies `No YouTube video matches your search. Please,
-try other words`. Go accepted links only.
+  that finds nothing replies
+  `No YouTube video matches your search. Try other words, or paste a link`.
+  Go accepted links only.
 - The next song's stream and FFmpeg start 15 s before the current song ends,
   so it plays without waiting for YouTube. Go opened it when the song started.
 - YouTube lookups can use a signed-in session from `YOUTUBE_COOKIE_FILE`, for
@@ -134,20 +150,20 @@ try other words`. Go accepted links only.
   logged and the queue advances, so the `…while retrieving your song…` reply is
   gone.
 - New replies: `Playback was stopped before your song could be added` (stop
-  during resolution), `Saturn is shutting down. Please, try again later`, and
-  `Something went wrong. Please, try again later` for unexpected errors.
+  during resolution), `Saturn is shutting down. Please try again later`, and
+  `Something went wrong. Please try again later` for unexpected errors.
 - `play` refuses stage channels, the AFK channel, full channels and channels
   where the bot lacks Connect or Speak before joining, each with its own reply.
   Go joined them anyway: a timeout, or silence after `Now playing`.
 - A guild's queue holds at most 100 songs; beyond that `play` replies
-  `The queue is full (100 songs). Please, try again later`. Go's queue was
-  unbounded.
+  `The queue is full (100 songs). Remove a song, or wait for one to finish`.
+  Go's queue was unbounded.
 - While the bot is in a voice channel, `play`, the control commands and the
   buttons work only for members in that channel; others get `You need to be
 in my voice channel to do that`. Go accepted them from anyone.
 - A user may send 5 `play` requests in any 10 s, counting swaps and ✨ Similar
   lists; beyond that `play` replies
-  `You are adding songs too quickly. Please, try again in N seconds`. Go had
+  `You are adding songs too quickly. Please try again in N seconds`. Go had
   no limit.
 - Each song gets one live player card with its artwork, artist, countdown,
   chapter, queue and eight buttons (previous, pause or resume, skip, stop,
@@ -162,10 +178,22 @@ in my voice channel to do that`. Go accepted them from anyone.
 - The card's ✨ Similar button privately offers songs from YouTube Music's
   radio to queue, and `queue` has page buttons. Go had neither.
 - Every button interaction is acknowledged. Malformed IDs, unsupported actions
-  and IDs naming another guild reply with the ephemeral failure text.
-- New commands: `playnext`, `previous`, `skipto`, `seek`, `nowplaying`,
-  `queue`, `remove`, `move`, `shuffle`, `clear` and `loop`. Go only had the eight
+  and IDs naming another guild reply privately
+  `This control is out of date. Use the latest player card or a slash command`.
+- New commands: `playnext`, `resume` (the same as `unpause`), `previous`,
+  `skipto`, `seek`, `nowplaying`, `queue`, `remove`, `move`, `shuffle`,
+  `clear` and `loop`. Go only had the eight
   commands above.
+- `remove`, `skipto` and `move` suggest the queued songs while a member types,
+  and also take a position or part of a title.
+- `health` reports, besides the heartbeat latency, when the bot started, how
+  many servers it plays in, whether YouTube sign-in and Opus passthrough are
+  on, and whether it can show the song in the member's voice channel status.
+  Go reported the latency alone.
+- When it joins a server, the bot posts how to start in the system channel, if
+  it may post there. Go posted nothing.
+- The bot shows the playing song as its voice channel's status where it has
+  the permissions for it. Go set no status.
 - The bot leaves its voice channel 30 s after the last listener leaves, and
   playback stops. Go stayed until the queue ran out.
 - `saturn_commands_processed_total` exports every command at zero from startup,

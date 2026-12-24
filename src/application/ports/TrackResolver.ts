@@ -13,12 +13,16 @@ export interface AudioSource {
   readonly opus?: boolean;
 }
 
+export interface LinkFinder {
+  /** The first link in `text` that the resolver can queue, as written there. */
+  findLink(text: string): string | undefined;
+}
+
 export interface QueryCompleter {
   /** What a member may be searching for, having typed `query`, best first. */
   complete(query: string, signal: AbortSignal): Promise<readonly string[]>;
 }
 
-/** A request for what to queue: a video, a search, or a playlist's videos. */
 export interface QueueRequest extends TrackRequest {
   /** Most videos to list when the query is a playlist link. */
   readonly playlistLimit: number;
@@ -32,7 +36,6 @@ export interface ResolvedPlaylist {
    * the playlist describes them: without chapters.
    */
   readonly tracks: readonly Track[];
-  /** Whether the playlist holds more videos than were listed. */
   readonly truncated: boolean;
   readonly url: string;
 }

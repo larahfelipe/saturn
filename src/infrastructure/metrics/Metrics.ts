@@ -7,7 +7,7 @@ import type {
 } from '../../application/ports/PlaybackObserver.ts';
 import type { Track } from '../../domain/music/Track.ts';
 import type { VoiceMetrics } from '../audio/VoiceMetrics.ts';
-import type { CommandMetrics } from '../discord/InteractionHandler.ts';
+import type { CommandMetrics } from '../discord/interactions/CommandMetrics.ts';
 import type { YouTubeMetrics, YouTubeOperation } from '../youtube/measureYouTubeClient.ts';
 
 /** The gateway connection, read at scrape time. */

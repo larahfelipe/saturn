@@ -1,14 +1,23 @@
-import { ChannelType, Client, Collection, Events } from 'discord.js';
-import type { ClientUser, Guild, VoiceState } from 'discord.js';
+import {
+  ChannelType,
+  Client,
+  Collection,
+  Events,
+  PermissionFlagsBits,
+  PermissionsBitField,
+} from 'discord.js';
+import type { Channel, ClientUser, Guild, VoiceState } from 'discord.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { VoiceChannelUnusableError } from '../../../../src/application/errors.ts';
 import type { ListenerUpdate } from '../../../../src/application/music/PlaybackService.ts';
-import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import type { CommandName } from '../../../../src/infrastructure/discord/commandDefinitions.ts';
-import { CommandRegistry } from '../../../../src/infrastructure/discord/CommandRegistry.ts';
-import type { CommandHandler } from '../../../../src/infrastructure/discord/commands.ts';
+import { COMMAND_DEFINITIONS } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandName } from '../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
+import type { CommandHandler } from '../../../../src/infrastructure/discord/commands/CommandHandler.ts';
+import { CommandRegistry } from '../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { DiscordClient } from '../../../../src/infrastructure/discord/DiscordClient.ts';
+import type { JoinedGuild } from '../../../../src/infrastructure/discord/presenters/postWelcome.ts';
+import { noticeCard } from '../../../../src/infrastructure/discord/views/noticeCard.ts';
 import { RecordingLogger } from '../../../fixtures/fakes.ts';
 import { GUILD_ID, VOICE_CHANNEL_ID } from '../../../fixtures/interactions.ts';
 
@@ -47,10 +56,6 @@ describe(DiscordClient, () => {
 
   afterEach(async () => {
     await discord.stop();
-  });
-
-  it('falls back to the default profile before connecting', () => {
-    expect(create().botProfile).toEqual({ avatarUrl: undefined, username: 'Saturn' });
   });
 
   it('never lets a message it sends mention anyone', () => {
@@ -129,6 +134,124 @@ describe(DiscordClient, () => {
         adapterCreator,
         bitrate: 96_000,
       });
+    });
+  });
+
+  describe('voice channel status', () => {
+    interface StatusChannelSetup {
+      readonly granted?: readonly bigint[];
+      readonly memberCached?: boolean;
+      readonly type?: ChannelType;
+    }
+
+    function withStatusChannel({
+      granted = [PermissionFlagsBits.SetVoiceChannelStatus, PermissionFlagsBits.ManageChannels],
+      memberCached = true,
+      type = ChannelType.GuildVoice,
+    }: StatusChannelSetup = {}): DiscordClient {
+      const discord = create();
+      const me = {};
+      const channel = {
+        guild: { members: { me: memberCached ? me : null } },
+        id: VOICE_CHANNEL_ID,
+        permissionsFor: (member: unknown) => new PermissionsBitField(member === me ? granted : []),
+        type,
+      };
+      client.channels.cache.set(VOICE_CHANNEL_ID, channel as unknown as Channel);
+      return discord;
+    }
+
+    it('may show a status with Set Voice Channel Status and Manage Channels', () => {
+      expect(withStatusChannel().statusChannel(VOICE_CHANNEL_ID)?.canShowStatus).toBe(true);
+    });
+
+    it.each([
+      ['Manage Channels', [PermissionFlagsBits.SetVoiceChannelStatus]],
+      ['Set Voice Channel Status', [PermissionFlagsBits.ManageChannels]],
+    ])('may not show a status without %s', (_, granted) => {
+      expect(withStatusChannel({ granted }).statusChannel(VOICE_CHANNEL_ID)?.canShowStatus).toBe(
+        false,
+      );
+    });
+
+    it('may not show a status while its own member is not cached', () => {
+      expect(
+        withStatusChannel({ memberCached: false }).statusChannel(VOICE_CHANNEL_ID)?.canShowStatus,
+      ).toBe(false);
+    });
+
+    it.each([
+      ['a stage channel', ChannelType.GuildStageVoice],
+      ['a text channel', ChannelType.GuildText],
+    ])('finds no status channel in %s', (_, type) => {
+      expect(withStatusChannel({ type }).statusChannel(VOICE_CHANNEL_ID)).toBeUndefined();
+    });
+
+    it('finds no status channel it has not cached', () => {
+      expect(create().statusChannel(OTHER_CHANNEL_ID)).toBeUndefined();
+    });
+
+    it.each(['🎶 Never Gonna Give You Up', null])('sets the status to %s', async (status) => {
+      const discord = withStatusChannel();
+      const put = vi.spyOn(client.rest, 'put').mockResolvedValue(undefined);
+
+      await discord.statusChannel(VOICE_CHANNEL_ID)?.setStatus(status);
+
+      expect(put).toHaveBeenCalledExactlyOnceWith(`/channels/${VOICE_CHANNEL_ID}/voice-status`, {
+        body: { status },
+      });
+    });
+  });
+
+  describe('guild joins', () => {
+    interface JoinSetup {
+      readonly granted?: readonly bigint[];
+      readonly memberCached?: boolean;
+      readonly systemChannel?: boolean;
+    }
+
+    function join({
+      granted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages],
+      memberCached = true,
+      systemChannel = true,
+    }: JoinSetup = {}) {
+      const joined: JoinedGuild[] = [];
+      create().onGuildJoin((guild) => {
+        joined.push(guild);
+        return Promise.resolve();
+      });
+      const me = {};
+      const send = vi.fn().mockResolvedValue(undefined);
+      const channel = {
+        permissionsFor: (member: unknown) => new PermissionsBitField(member === me ? granted : []),
+        send,
+      };
+      const guild = {
+        id: GUILD_ID,
+        members: { me: memberCached ? me : null },
+        systemChannel: systemChannel ? channel : null,
+      };
+      client.emit(Events.GuildCreate, guild as unknown as Guild);
+      return { joined, send };
+    }
+
+    it('offers the system channel of a guild it joins', async () => {
+      const { joined, send } = join();
+      const payload = noticeCard('Hello');
+
+      await joined[0]?.systemChannel?.send(payload);
+
+      expect(joined).toEqual([expect.objectContaining({ guildId: GUILD_ID })]);
+      expect(send).toHaveBeenCalledExactlyOnceWith(payload);
+    });
+
+    it.each<[string, JoinSetup]>([
+      ['there is none', { systemChannel: false }],
+      ['it may not see it', { granted: [PermissionFlagsBits.SendMessages] }],
+      ['it may not post there', { granted: [PermissionFlagsBits.ViewChannel] }],
+      ['its own member is not cached', { memberCached: false }],
+    ])('offers no system channel when %s', (_, setup) => {
+      expect(join(setup).joined).toEqual([{ guildId: GUILD_ID, systemChannel: undefined }]);
     });
   });
 

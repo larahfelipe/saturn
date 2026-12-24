@@ -1,6 +1,15 @@
 import { once } from 'node:events';
 
-import { ActivityType, ChannelType, Client, Events, GatewayIntentBits, Status } from 'discord.js';
+import {
+  ActivityType,
+  ChannelType,
+  Client,
+  Events,
+  GatewayIntentBits,
+  PermissionFlagsBits,
+  Routes,
+  Status,
+} from 'discord.js';
 import type { Guild, Interaction, VoiceBasedChannel } from 'discord.js';
 
 import { VoiceChannelUnusableError } from '../../application/errors.ts';
@@ -9,9 +18,10 @@ import type { ListenerUpdate } from '../../application/music/PlaybackService.ts'
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
-import type { CommandRegistry } from './CommandRegistry.ts';
-import type { CardChannel } from './PlayerCardPresenter.ts';
-import type { BotProfile } from './replies.ts';
+import type { CommandRegistry } from './commands/CommandRegistry.ts';
+import type { CardChannel } from './presenters/PlayerCardPresenter.ts';
+import type { JoinedGuild, WelcomeChannel } from './presenters/postWelcome.ts';
+import type { StatusChannel } from './presenters/VoiceStatusPresenter.ts';
 
 export interface DiscordClientOptions {
   readonly activityStatus: string | undefined;
@@ -19,21 +29,22 @@ export interface DiscordClientOptions {
   readonly token: string;
 }
 
+/** Saturn clears the status after leaving the channel, which needs Manage Channels too. */
+const STATUS_PERMISSIONS = [
+  PermissionFlagsBits.SetVoiceChannelStatus,
+  PermissionFlagsBits.ManageChannels,
+];
+
+const POST_PERMISSIONS = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages];
+
 export class DiscordClient {
-  get botProfile(): BotProfile {
-    const user = this.#client.user;
-    return {
-      avatarUrl: user?.displayAvatarURL({ size: 256 }),
-      username: user?.username ?? 'Saturn',
-    };
-  }
   get guildCount(): number {
     return this.#client.guilds.cache.size;
   }
   get heartbeatLatency(): number {
     return this.#client.ws.ping;
   }
-  /** Whether the gateway connection is up, after the client became ready. */
+
   get isConnected(): boolean {
     return this.#client.isReady() && this.#client.ws.status === Status.Ready;
   }
@@ -83,6 +94,12 @@ export class DiscordClient {
     this.#onGatewayReconnecting = handler;
   }
 
+  onGuildJoin(handler: (joined: JoinedGuild) => Promise<void>): void {
+    this.#client.on(Events.GuildCreate, (guild) => {
+      void handler({ guildId: guild.id, systemChannel: postableSystemChannel(guild) });
+    });
+  }
+
   onInteraction(handler: (interaction: Interaction) => Promise<void>): void {
     this.#client.on(Events.InteractionCreate, (interaction) => {
       void handler(interaction);
@@ -118,11 +135,23 @@ export class DiscordClient {
     this.#logger.info({ guilds: client.guilds.cache.size, user: client.user.tag }, 'discord ready');
 
     await commands.sync(client.application.commands);
-    this.#logger.info({ count: commands.definitions.length }, 'slash commands synchronized');
+    this.#logger.info({ count: commands.definitions.length }, 'commands synchronized');
 
     if (this.#activityStatus !== undefined) {
       client.user.setActivity({ name: this.#activityStatus, type: ActivityType.Custom });
     }
+  }
+
+  statusChannel(channelId: string): StatusChannel | undefined {
+    const channel = this.#client.channels.cache.get(channelId);
+    if (channel?.type !== ChannelType.GuildVoice) return undefined;
+    const me = channel.guild.members.me;
+    return {
+      canShowStatus: me !== null && channel.permissionsFor(me).has(STATUS_PERMISSIONS),
+      setStatus: async (status) => {
+        await this.#client.rest.put(Routes.channelVoiceStatus(channelId), { body: { status } });
+      },
+    };
   }
 
   async stop(): Promise<void> {
@@ -151,6 +180,17 @@ function countListeners(guild: Guild, channelId: string, botId: string): number 
     (state) =>
       state.channelId === channelId && state.id !== botId && state.member?.user.bot !== true,
   ).size;
+}
+
+function postableSystemChannel(guild: Guild): WelcomeChannel | undefined {
+  const { members, systemChannel } = guild;
+  if (
+    systemChannel === null ||
+    members.me === null ||
+    !systemChannel.permissionsFor(members.me).has(POST_PERMISSIONS)
+  )
+    return undefined;
+  return { send: (payload) => systemChannel.send(payload) };
 }
 
 function voiceChannelProblem(

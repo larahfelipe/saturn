@@ -1,0 +1,216 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Saturn is down after 5 minutes without a scrape
+    interval: 1m
+    input_series:
+      - series: up{job="saturn", instance="saturn:8080"}
+        values: 1 1 0x10
+      - series: up{job="other", instance="other:8080"}
+        values: 0x12
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: SaturnDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: SaturnDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: Saturn's metrics endpoint is unreachable
+              description: >-
+                Prometheus has not reached saturn:8080 for 5 minutes. The
+                process may have exited, or the container may be restarting.
+
+  - name: The gateway is slow for 10 minutes
+    interval: 1m
+    input_series:
+      - series: saturn_discord_gateway_latency_seconds{job="saturn", instance="saturn:8080"}
+        values: 0.1 0.8x15
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SaturnGatewayLatencyHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SaturnGatewayLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: Discord heartbeats take over 500 ms
+              description: >-
+                saturn:8080 has taken 800ms per heartbeat for 10 minutes, so
+                commands and buttons answer slowly. Check the host's network.
+
+  - name: The gateway reconnects often, not now and then
+    interval: 1m
+    input_series:
+      - series: saturn_discord_gateway_reconnects_total{job="saturn", instance="saturn:8080"}
+        values: 0+1x20
+      - series: saturn_discord_gateway_reconnects_total{job="saturn", instance="calm:8080"}
+        values: 0 0x9 1 1x9
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SaturnGatewayReconnecting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: The Discord gateway keeps reconnecting
+              description: >-
+                saturn:8080 reconnected 15 times in 15 minutes. Check the
+                host's network and Discord's status page.
+
+  - name: YouTube refuses Saturn, not one video
+    interval: 1m
+    input_series:
+      - series: saturn_youtube_requests_total{job="saturn", instance="saturn:8080", operation="info", outcome="bot_check"}
+        values: 0+1x20
+      - series: saturn_youtube_requests_total{job="saturn", instance="other:8080", operation="info", outcome="private"}
+        values: 0+5x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SaturnYouTubeRefusing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: YouTube is refusing Saturn's requests
+              description: >-
+                15 requests from saturn:8080 in 15 minutes ended in a bot check,
+                a rate limit or a signed-out session. Renew the sign-in cookie,
+                or check whether YouTube flags the host's IP address.
+
+  - name: YouTube fails a quarter of enough requests
+    interval: 1m
+    input_series:
+      - series: saturn_youtube_requests_total{job="saturn", instance="broken:8080", operation="info", outcome="ok"}
+        values: 0+3x20
+      - series: saturn_youtube_requests_total{job="saturn", instance="broken:8080", operation="info", outcome="player_solve_failed"}
+        values: 0+2x20
+      - series: saturn_youtube_requests_total{job="saturn", instance="healthy:8080", operation="info", outcome="ok"}
+        values: 0+9x20
+      - series: saturn_youtube_requests_total{job="saturn", instance="healthy:8080", operation="info", outcome="error"}
+        values: 0+1x20
+      - series: saturn_youtube_requests_total{job="saturn", instance="quiet:8080", operation="info", outcome="timeout"}
+        values: 0 0x9 1 2 3 3x7
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SaturnYouTubeFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: broken:8080
+            exp_annotations:
+              summary: Over a quarter of YouTube requests are failing
+              description: >-
+                40% of YouTube requests from broken:8080 failed in 15 minutes.
+                YouTube may be unreachable, or may have changed in a way
+                ytdl-core needs an update for: player_solve_failed or no_format
+                outcomes point to the latter.
+
+  - name: Songs fail because of Saturn, not because YouTube refused them
+    interval: 1m
+    input_series:
+      - series: saturn_tracks_started_total{job="saturn", instance="broken:8080"}
+        values: 0+2x40
+      - series: saturn_track_failures_total{job="saturn", instance="broken:8080", failure="playback"}
+        values: 0+1x40
+      - series: saturn_tracks_started_total{job="saturn", instance="refused:8080"}
+        values: 0+2x40
+      - series: saturn_track_failures_total{job="saturn", instance="refused:8080", failure="private"}
+        values: 0+3x40
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SaturnTracksFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: broken:8080
+            exp_annotations:
+              summary: Over a fifth of songs fail to play
+              description: >-
+                33.33% of songs on broken:8080 failed in 30 minutes because of
+                the stream, FFmpeg or a failed lookup, not because YouTube
+                refused a video. The track playback failed logs name the cause.
+
+  - name: Voice joins keep failing
+    interval: 1m
+    input_series:
+      - series: saturn_voice_joins_total{job="saturn", instance="saturn:8080", outcome="failed"}
+        values: 0+1x20
+      - series: saturn_voice_joins_total{job="saturn", instance="saturn:8080", outcome="ready"}
+        values: 0+5x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: SaturnVoiceJoinsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: Saturn cannot join voice channels
+              description: >-
+                15 voice joins on saturn:8080 did not become ready in 15
+                minutes. Check that the host allows outbound UDP to Discord.
+
+  - name: Voice connections drop, not sessions that end as usual
+    interval: 1m
+    input_series:
+      - series: saturn_playback_sessions_ended_total{job="saturn", instance="saturn:8080", reason="connection-lost"}
+        values: 0+1x40
+      - series: saturn_playback_sessions_ended_total{job="saturn", instance="other:8080", reason="finished"}
+        values: 0+5x40
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SaturnVoiceConnectionsLost
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: Voice connections keep dropping
+              description: >-
+                30 sessions on saturn:8080 ended in 30 minutes because voice
+                did not recover after a disconnect.
+
+  - name: Saturn's event loop stalls, not another Node.js service's
+    interval: 1m
+    input_series:
+      - series: nodejs_eventloop_lag_p99_seconds{job="saturn", instance="saturn:8080"}
+        values: 0.01 0.25x10
+      - series: nodejs_eventloop_lag_p99_seconds{job="other", instance="other:8080"}
+        values: 0.25x11
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SaturnEventLoopLagging
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SaturnEventLoopLagging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: saturn
+              instance: saturn:8080
+            exp_annotations:
+              summary: Saturn's event loop is stalling, so audio may stutter
+              description: >-
+                The slowest 1% of event loop turns on saturn:8080 take 250ms,
+                over 100 ms for 5 minutes. Audio goes out in 20 ms packets, so
+                listeners may hear gaps. Check the host's CPU.
