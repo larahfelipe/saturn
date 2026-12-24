@@ -1,19 +1,21 @@
-import { ButtonStyle, ComponentType, escapeMarkdown, SeparatorSpacingSize } from 'discord.js';
+import { ButtonStyle, escapeMarkdown } from 'discord.js';
 
 import { MIN_SHUFFLE_LENGTH } from '../../../application/music/GuildPlayer.ts';
 import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
 import { chapterAt } from '../../../domain/music/Track.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { LOOP_LABELS, LOOP_NAMES } from '../copy/loopText.ts';
-import { excerpt, markdownLink, trackLink } from '../format/markdown.ts';
-import { plural, truncate } from '../format/text.ts';
+import { excerpt, trackLink } from '../format/markdown.ts';
+import { plural } from '../format/text.ts';
 import { formatDuration, formatProgress } from '../format/time.ts';
 import { noteText } from './cardNote.ts';
 import type { CardNote } from './cardNote.ts';
-import { card, row, text } from './components.ts';
+import { card, divider, row, text } from './components.ts';
 import type { CardPayload } from './components.ts';
 import { playerButton } from './playerButton.ts';
 import { COLORS } from './theme.ts';
+import { trackDuration, trackMeta } from './trackText.ts';
+import { withArtwork } from './withArtwork.ts';
 
 export interface PlayerCardView {
   readonly current: NowPlaying;
@@ -27,36 +29,21 @@ export interface PlayerCardView {
 
 const AUTOPLAY_SUMMARY = '📻 Autoplay on';
 const MAX_CHAPTER_TITLE = 100;
-const MAX_THUMBNAIL_DESCRIPTION = 1024;
 
 export function playerCard(view: PlayerCardView): CardPayload {
   const { current, guildId } = view;
   const { paused, track } = current;
-  const details = [
+  const summary = withArtwork(track.artworkUrl, track.title, [
     text(`-# ${paused ? '⏸️ Paused' : '▶️ Now playing'}${channelSuffix(current.channelId)}`),
     text(`### ${trackLink(track)}\n${trackMeta(track)}`),
     text(timeText(view)),
-  ];
-  const summary =
-    track.artworkUrl === undefined
-      ? details
-      : [
-          {
-            accessory: {
-              description: truncate(track.title, MAX_THUMBNAIL_DESCRIPTION),
-              media: { url: track.artworkUrl },
-              type: ComponentType.Thumbnail,
-            },
-            components: details,
-            type: ComponentType.Section,
-          } as const,
-        ];
+  ]);
   const requested = current.autoplayed
     ? `Picked by autoplay, turned on by <@${track.requestedBy}>`
     : `Requested by <@${track.requestedBy}>`;
   return card(paused ? COLORS.paused : COLORS.playing, [
     ...summary,
-    { divider: true, spacing: SeparatorSpacingSize.Small, type: ComponentType.Separator },
+    divider(),
     text(queueText(view.upcoming, current)),
     text(`-# ${view.note === undefined ? requested : `${requested} · ${noteText(view.note)}`}`),
     row([
@@ -116,10 +103,6 @@ function chapterText(track: Track, positionMs: number): string | undefined {
   return chapter.title === '' ? count : `${count} · ${excerpt(chapter.title, MAX_CHAPTER_TITLE)}`;
 }
 
-function duration(track: Track): string {
-  return track.durationMs > 0 ? formatDuration(track.durationMs) : '🔴 Live';
-}
-
 function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): string {
   const [next] = upcoming;
   const loopSummary = LOOP_LABELS[loop];
@@ -137,7 +120,7 @@ function queueText(upcoming: readonly Track[], { autoplay, loop }: NowPlaying): 
     ...(loopSummary === undefined ? [] : [loopSummary]),
     ...(autoplay ? [AUTOPLAY_SUMMARY] : []),
   ].join(' · ');
-  return `**Up next** · ${trackLink(next)}${artist} · ${duration(next)}\n-# ${summary}`;
+  return `**Up next** · ${trackLink(next)}${artist} · ${trackDuration(next)}\n-# ${summary}`;
 }
 
 function timeText({ current, now, progress = false }: PlayerCardView): string {
@@ -161,12 +144,4 @@ function timeText({ current, now, progress = false }: PlayerCardView): string {
     ...(progress ? [formatProgress(elapsedMs, track.durationMs)] : []),
   ];
   return lines.join('\n');
-}
-
-function trackMeta(track: Track): string {
-  const { artist } = track;
-  if (artist === undefined) return duration(track);
-  const name =
-    artist.url === undefined ? escapeMarkdown(artist.name) : markdownLink(artist.name, artist.url);
-  return `${name} · ${duration(track)}`;
 }

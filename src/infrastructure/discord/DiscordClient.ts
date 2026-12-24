@@ -18,7 +18,6 @@ import type { ListenerUpdate } from '../../application/music/PlaybackService.ts'
 import type { Logger } from '../../application/ports/Logger.ts';
 import type { VoiceTarget } from '../../application/ports/Voice.ts';
 import type { VoiceChannelInfo } from '../audio/VoiceConnectionManager.ts';
-import type { BotProfile } from './BotProfile.ts';
 import type { CommandRegistry } from './commands/CommandRegistry.ts';
 import type { CardChannel } from './presenters/PlayerCardPresenter.ts';
 import type { StatusChannel } from './presenters/VoiceStatusPresenter.ts';
@@ -36,13 +35,6 @@ const STATUS_PERMISSIONS = [
 ];
 
 export class DiscordClient {
-  get botProfile(): BotProfile {
-    const user = this.#client.user;
-    return {
-      avatarUrl: user?.displayAvatarURL({ size: 256 }),
-      username: user?.username ?? 'Saturn',
-    };
-  }
   get guildCount(): number {
     return this.#client.guilds.cache.size;
   }

@@ -1,3 +1,4 @@
+import { ComponentType } from 'discord.js';
 import { expect } from 'vitest';
 
 import { PlaybackService } from '../../src/application/music/PlaybackService.ts';
@@ -10,6 +11,7 @@ import type {
 } from '../../src/infrastructure/discord/commands/CommandHandler.ts';
 import { PlayerCardPresenter } from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../../src/infrastructure/discord/Reply.ts';
+import { nodes, texts } from './cards.ts';
 import { FakeResolver, FakeVoiceConnector, RecordingLogger, trackUrl } from './fakes.ts';
 import {
   FakeCardChannel,
@@ -19,7 +21,6 @@ import {
   TEXT_CHANNEL_ID,
 } from './interactions.ts';
 
-export const BOT = { avatarUrl: undefined, username: 'Saturn' };
 export const COMPLETIONS = {
   complete: (query: string): Promise<readonly string[]> =>
     Promise.resolve([`${query} lyrics`, query.toUpperCase(), `${query} live`]),
@@ -69,7 +70,6 @@ export function commandWorld(): CommandWorld {
   });
   const playback: PlaybackService = new PlaybackService(registry, resolver);
   const dependencies = {
-    bot: () => BOT,
     cards,
     completions: COMPLETIONS,
     definitions: COMMAND_DEFINITIONS,
@@ -107,4 +107,15 @@ export async function playAndReply(
 
 export function upcomingIds(playback: PlaybackService): string[] {
   return playback.upcoming(GUILD_ID).map(({ id }) => id);
+}
+
+/** The buttons and menus of the reply's card. */
+export function viewControls(reply: Reply): ReturnType<typeof nodes> {
+  return nodes(reply.view ?? { components: [] }).filter(
+    ({ type }) => type === ComponentType.Button || type === ComponentType.StringSelect,
+  );
+}
+
+export function viewText(reply: Omit<Reply, 'card' | 'followUp'> | undefined): string {
+  return reply?.view === undefined ? '' : texts(reply.view).join('\n');
 }

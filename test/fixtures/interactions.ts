@@ -1,8 +1,9 @@
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, MessageFlagsBitField } from 'discord.js';
 import type {
   APISelectMenuOption,
   ApplicationCommandOptionChoiceData,
   Interaction,
+  MessageFlagsResolvable,
 } from 'discord.js';
 
 import type {
@@ -10,7 +11,7 @@ import type {
   CardMessage,
 } from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
 import type { CardPayload } from '../../src/infrastructure/discord/views/components.ts';
-import type { HealthSource } from '../../src/infrastructure/discord/views/healthEmbed.ts';
+import type { HealthSource } from '../../src/infrastructure/discord/views/healthCard.ts';
 
 export const GUILD_ID = '123456789012345678';
 export const OTHER_GUILD_ID = '876543210987654321';
@@ -39,6 +40,8 @@ export interface AutocompleteInteractionOptions {
 }
 
 export interface ButtonInteractionOptions {
+  /** Whether the message the component belongs to is a card, as every current one is. */
+  readonly card?: boolean;
   /** Whether the message the component belongs to is private. */
   readonly ephemeral?: boolean;
   readonly guildId?: string | null;
@@ -57,6 +60,7 @@ export interface FakeEmbed {
 }
 
 export interface FakeMessageContent {
+  readonly components?: readonly unknown[];
   readonly content: string;
   readonly embeds?: readonly FakeEmbed[];
 }
@@ -139,7 +143,7 @@ abstract class FakeRepliableInteraction {
     );
     await this.acknowledgement;
     this.deferred = true;
-    this.ephemeral = isEphemeral(options);
+    this.ephemeral = hasFlag(options, MessageFlags.Ephemeral);
   }
 
   deleteReply(): Promise<void> {
@@ -195,7 +199,7 @@ abstract class FakeRepliableInteraction {
     this.#rejectComponents(options);
     this.responses.push({ method: 'reply', options });
     this.replied = true;
-    this.ephemeral = isEphemeral(options);
+    this.ephemeral = hasFlag(options, MessageFlags.Ephemeral);
     const withResponse = (options as { withResponse?: boolean }).withResponse === true;
     return Promise.resolve(withResponse ? { resource: { message: this.replyMessage } } : undefined);
   }
@@ -210,8 +214,7 @@ abstract class FakeRepliableInteraction {
   }
 
   #rejectComponents(options: unknown): void {
-    const { flags = 0 } = options as { flags?: number };
-    if (this.rejectComponents && (flags & MessageFlags.IsComponentsV2) !== 0) {
+    if (this.rejectComponents && hasFlag(options, MessageFlags.IsComponentsV2)) {
       throw new Error('Invalid Form Body');
     }
   }
@@ -255,9 +258,13 @@ abstract class FakeComponentInteraction extends FakeRepliableInteraction {
         channelId: init.voiceChannelId === undefined ? VOICE_CHANNEL_ID : init.voiceChannelId,
       },
     };
-    const ephemeral = init.ephemeral === true;
+    const { card = true, ephemeral = false } = init;
+    const flags = new MessageFlagsBitField([
+      ...(card ? [MessageFlags.IsComponentsV2 as const] : []),
+      ...(ephemeral ? [MessageFlags.Ephemeral as const] : []),
+    ]);
     this.message = {
-      flags: { has: (flag) => ephemeral && flag === MessageFlags.Ephemeral },
+      flags: { has: (flag) => flags.has(flag) },
       id: init.messageId ?? 'old-message',
     };
   }
@@ -399,9 +406,9 @@ export class FakeMessageCommandInteraction extends FakeApplicationCommandInterac
     super(commandName, init);
     const { forwarded, message = { content: '' } } = init;
     this.targetMessage = {
-      ...withEmbeds(message),
+      ...withDefaults(message),
       messageSnapshots: new Map(
-        forwarded === undefined ? [] : [['500000000000000001', withEmbeds(forwarded)]],
+        forwarded === undefined ? [] : [['500000000000000001', withDefaults(forwarded)]],
       ),
     };
   }
@@ -432,11 +439,15 @@ export class FakeSelectInteraction extends FakeComponentInteraction {
   }
 }
 
-function isEphemeral(options: unknown): boolean {
-  const { flags = 0 } = (options ?? {}) as { flags?: number };
-  return (flags & MessageFlags.Ephemeral) !== 0;
+function hasFlag(options: unknown, flag: MessageFlags): boolean {
+  const { flags = [] } = (options ?? {}) as { flags?: MessageFlagsResolvable };
+  return new MessageFlagsBitField(flags).has(flag);
 }
 
-function withEmbeds({ content, embeds = [] }: FakeMessageContent): Required<FakeMessageContent> {
-  return { content, embeds };
+function withDefaults({
+  components = [],
+  content,
+  embeds = [],
+}: FakeMessageContent): Required<FakeMessageContent> {
+  return { components, content, embeds };
 }

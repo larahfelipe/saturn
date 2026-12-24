@@ -1,9 +1,10 @@
-import { ComponentType, MessageFlags } from 'discord.js';
+import { ComponentType, MessageFlags, SeparatorSpacingSize } from 'discord.js';
 import type {
   APIActionRowComponent,
   APIButtonComponent,
   APIComponentInContainer,
   APIMessageTopLevelComponent,
+  APISeparatorComponent,
   APITextDisplayComponent,
 } from 'discord.js';
 
@@ -21,6 +22,10 @@ export function card(accent: number, components: readonly APIComponentInContaine
     ],
     flags: MessageFlags.IsComponentsV2,
   };
+}
+
+export function divider(): APISeparatorComponent {
+  return { divider: true, spacing: SeparatorSpacingSize.Small, type: ComponentType.Separator };
 }
 
 export function row(components: APIButtonComponent[]): APIActionRowComponent<APIButtonComponent> {

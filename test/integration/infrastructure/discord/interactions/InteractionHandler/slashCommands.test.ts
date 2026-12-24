@@ -15,7 +15,7 @@ import type { CommandHandler } from '../../../../../../src/infrastructure/discor
 import { CommandRegistry } from '../../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
-import { BOT } from '../../../../../fixtures/commands.ts';
+import { noticeCard } from '../../../../../../src/infrastructure/discord/views/noticeCard.ts';
 import type {
   FakeResolver,
   FakeVoiceConnector,
@@ -297,7 +297,6 @@ describe(InteractionHandler, () => {
         },
       };
       handler = new InteractionHandler({
-        bot: () => BOT,
         cards,
         commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
         logger,
@@ -321,7 +320,6 @@ describe(InteractionHandler, () => {
         },
       };
       handler = new InteractionHandler({
-        bot: () => BOT,
         cards,
         commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
         logger,
@@ -427,7 +425,6 @@ describe(InteractionHandler, () => {
         },
       };
       handler = new InteractionHandler({
-        bot: () => BOT,
         cards,
         commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers),
         logger,
@@ -471,14 +468,9 @@ describe(InteractionHandler, () => {
       expect(inside.responses).toEqual([
         {
           method: 'reply',
-          options: {
-            embeds: [
-              expect.objectContaining({
-                description:
-                  'Removed [Track bbbbbbbbbbb](https://www.youtube.com/watch?v=bbbbbbbbbbb) from the queue',
-              }),
-            ],
-          },
+          options: noticeCard(
+            'Removed [Track bbbbbbbbbbb](https://www.youtube.com/watch?v=bbbbbbbbbbb) from the queue',
+          ),
         },
       ]);
       expect(recorded).toEqual(['play', 'play', 'remove', 'remove']);

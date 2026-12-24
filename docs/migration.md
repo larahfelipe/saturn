@@ -123,6 +123,9 @@ Intentional differences from `stale-go`; see [decisions](decisions.md).
   `Join a voice channel first, then try again`, and a voice connection that
   fails `I could not join your voice channel. Please try again later`. Go
   answered both with `Something went wrong while trying to join the party`.
+- Replies that show songs, the queue, help or health are cards in the player
+  card's style. Go sent embeds with a `From space` footer. A plain embed is
+  left only for when Discord rejects the player card.
 - Errors are plain text instead of the red error embed. Errors, idle and
   empty-queue replies, and controls that change nothing are shown only to the
   member who used the command. Go sent all of them publicly.

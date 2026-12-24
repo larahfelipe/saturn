@@ -1,25 +1,19 @@
 import { EMPTY_QUEUE_MESSAGE, IDLE_MESSAGE, QUEUE_CLEARED_MESSAGE } from '../copy/messages.ts';
 import { movedMessage, removedMessage, skippedToMessage } from '../copy/trackMessages.ts';
 import { privately } from '../Reply.ts';
-import type { Reply } from '../Reply.ts';
-import { queueReply } from '../views/queueView.ts';
-import { standardEmbed } from '../views/standardEmbed.ts';
-import { nowPlayingProgressEmbed } from '../views/trackEmbeds.ts';
+import { noticeCard } from '../views/noticeCard.ts';
+import { nowPlayingProgressEmbed } from '../views/nowPlayingEmbeds.ts';
+import { queueCard } from '../views/queueCard.ts';
 import type { CommandDependencies, CommandHandlers } from './CommandHandler.ts';
 import { missingOption } from './missingOption.ts';
 
 export function queueCommands({
-  bot,
   cards,
   playback,
-}: Pick<CommandDependencies, 'bot' | 'cards' | 'playback'>): Pick<
+}: Pick<CommandDependencies, 'cards' | 'playback'>): Pick<
   CommandHandlers,
   'clear' | 'move' | 'nowplaying' | 'queue' | 'remove' | 'skipto'
 > {
-  const queueChanged = (description: string): Reply => ({
-    embeds: [standardEmbed(bot(), description)],
-  });
-
   return {
     clear: {
       execute: ({ guildId, voiceChannelId }) =>
@@ -33,7 +27,7 @@ export function queueCommands({
         const to = integerOption('to');
         if (from === undefined || to === undefined) return missingOption('position');
         const track = playback.move(guildId, voiceChannelId, from, to);
-        return queueChanged(movedMessage(track, to));
+        return { view: noticeCard(movedMessage(track, to)) };
       },
     },
     nowplaying: {
@@ -49,14 +43,14 @@ export function queueCommands({
       execute: ({ guildId, integerOption }) =>
         playback.nowPlaying(guildId) === undefined
           ? privately(EMPTY_QUEUE_MESSAGE)
-          : queueReply(bot(), playback, guildId, integerOption('page')),
+          : { view: queueCard(playback, guildId, integerOption('page')) },
     },
     remove: {
       execute: ({ guildId, integerOption, voiceChannelId }) => {
         const position = integerOption('position');
         if (position === undefined) return missingOption('position');
         const track = playback.remove(guildId, voiceChannelId, position);
-        return queueChanged(removedMessage(track));
+        return { view: noticeCard(removedMessage(track)) };
       },
     },
     skipto: {
@@ -64,7 +58,7 @@ export function queueCommands({
         const position = integerOption('position');
         if (position === undefined) return missingOption('position');
         const track = playback.skipTo(guildId, voiceChannelId, position);
-        return queueChanged(skippedToMessage(track));
+        return { view: noticeCard(skippedToMessage(track)) };
       },
     },
   };

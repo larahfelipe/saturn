@@ -6,7 +6,7 @@ import { COMMAND_DEFINITIONS } from '../../../../../src/infrastructure/discord/c
 import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
 import { runControl } from '../../../../../src/infrastructure/discord/controls/runControl.ts';
 import { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
-import { BOT, COMPLETIONS, context } from '../../../../fixtures/commands.ts';
+import { COMPLETIONS, context } from '../../../../fixtures/commands.ts';
 import {
   FakeResolver,
   FakeVoiceConnector,
@@ -47,7 +47,6 @@ describe(runControl, () => {
     });
     playback = new PlaybackService(registry, resolver);
     const handlers = createCommandHandlers({
-      bot: () => BOT,
       cards,
       completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,

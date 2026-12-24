@@ -1,6 +1,7 @@
 import type { APIActionRowComponent, APIComponentInMessageActionRow, APIEmbed } from 'discord.js';
 
 import type { CardClaim } from './presenters/PlayerCardPresenter.ts';
+import type { CardPayload } from './views/components.ts';
 
 export interface Reply {
   /**
@@ -13,6 +14,8 @@ export interface Reply {
   readonly embeds?: readonly APIEmbed[];
   readonly ephemeral?: boolean;
   readonly followUp?: Omit<Reply, 'card' | 'followUp'>;
+  /** Sent on its own: Discord takes no content or embeds beside it. */
+  readonly view?: CardPayload;
 }
 
 export function privately(content: string): Reply {

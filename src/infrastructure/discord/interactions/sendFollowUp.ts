@@ -1,8 +1,7 @@
-import { MessageFlags } from 'discord.js';
-
 import type { Logger } from '../../../application/ports/Logger.ts';
 import type { Reply } from '../Reply.ts';
 import type { RepliableInteraction } from './interactionKinds.ts';
+import { privateOptions, publicOptions } from './messageOptions.ts';
 
 export async function sendFollowUp(
   interaction: RepliableInteraction,
@@ -10,9 +9,8 @@ export async function sendFollowUp(
   logger: Logger,
 ): Promise<void> {
   const { ephemeral = false, ...message } = reply;
-  const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
   try {
-    await interaction.followUp({ ...message, ...flags });
+    await interaction.followUp(ephemeral ? privateOptions(message) : publicOptions(message));
   } catch (error) {
     logger.error({ err: error }, 'failed to respond to interaction');
   }

@@ -1,4 +1,3 @@
-import { ComponentType } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { PlaybackService } from '../../../../../src/application/music/PlaybackService.ts';
@@ -19,6 +18,8 @@ import {
   playAndReply,
   PLAYLIST_URL,
   upcomingIds,
+  viewControls,
+  viewText,
 } from '../../../../fixtures/commands.ts';
 import type { FakeResolver, FakeVoiceConnector } from '../../../../fixtures/fakes.ts';
 import { trackUrl } from '../../../../fixtures/fakes.ts';
@@ -70,7 +71,7 @@ describe(createMessageCommandHandlers, () => {
       expect(contents(reply)).toContain(`player:pause:${GUILD_ID}`);
       expect(reply.embeds).toEqual([
         expect.objectContaining({
-          author: { icon_url: expect.any(String) as string, name: 'Now playing' },
+          author: { name: 'Now playing' },
           description: 'Requested by <@42>',
           title: 'Track aaaaaaaaaaa',
         }),
@@ -86,19 +87,11 @@ describe(createMessageCommandHandlers, () => {
         messageContext({ text: trackUrl('ccccccccccc'), userId: '43' }),
       );
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description: expect.stringContaining(
-            'Added to the queue by <@43> at position 2',
-          ) as string,
-          title: 'Track ccccccccccc',
-        }),
-      ]);
-      expect(reply.components).toEqual([
-        {
-          components: [expect.objectContaining({ custom_id: anyRequestId('undo') })],
-          type: ComponentType.ActionRow,
-        },
+      expect(viewText(reply)).toContain('Added to the queue · position 2');
+      expect(viewText(reply)).toContain('[Track ccccccccccc]');
+      expect(viewText(reply)).toContain('-# Added by <@43>');
+      expect(viewControls(reply)).toEqual([
+        expect.objectContaining({ custom_id: anyRequestId('undo') }),
       ]);
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
     });
@@ -108,9 +101,7 @@ describe(createMessageCommandHandlers, () => {
 
       const reply = await playMessage.execute(messageContext({ text: PLAYLIST_URL }));
 
-      expect(reply.followUp?.embeds).toEqual([
-        expect.objectContaining({ author: { name: 'Queued playlist' } }),
-      ]);
+      expect(viewText(reply.followUp)).toContain('Playlist added to the queue');
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb']);
     });
 

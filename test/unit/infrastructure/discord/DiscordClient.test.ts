@@ -56,10 +56,6 @@ describe(DiscordClient, () => {
     await discord.stop();
   });
 
-  it('falls back to the default profile before connecting', () => {
-    expect(create().botProfile).toEqual({ avatarUrl: undefined, username: 'Saturn' });
-  });
-
   it('never lets a message it sends mention anyone', () => {
     create();
 

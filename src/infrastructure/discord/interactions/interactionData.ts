@@ -1,6 +1,7 @@
 import type { CommandInteraction, Message, StringSelectMenuInteraction } from 'discord.js';
 
 import type { CommandOrigin } from '../commands/CommandHandler.ts';
+import { componentTexts } from './componentTexts.ts';
 import type { ComponentInteraction } from './interactionKinds.ts';
 
 export function commandOrigin(interaction: CommandInteraction<'cached'>): CommandOrigin {
@@ -14,8 +15,9 @@ export function commandOrigin(interaction: CommandInteraction<'cached'>): Comman
 
 export function messageText(message: Message): string {
   return [message, ...message.messageSnapshots.values()]
-    .flatMap(({ content, embeds }) => [
+    .flatMap(({ components, content, embeds }) => [
       content,
+      ...componentTexts(components),
       ...embeds.flatMap(({ description, url }) => [url, description]),
     ])
     .filter((text) => typeof text === 'string' && text.length > 0)

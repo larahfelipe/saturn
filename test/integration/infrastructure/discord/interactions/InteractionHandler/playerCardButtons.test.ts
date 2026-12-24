@@ -179,10 +179,7 @@ describe(InteractionHandler, () => {
       expect(interaction.responses).toEqual([
         {
           method: 'reply',
-          options: {
-            embeds: [expect.objectContaining({ footer: expect.anything() as unknown })],
-            flags: EPHEMERAL,
-          },
+          options: expect.objectContaining({ flags: [COMPONENTS_V2, EPHEMERAL] }) as unknown,
         },
       ]);
       expect(optionsOf(interaction.responses[0])).toContain('Track bbbbbbbbbbb');

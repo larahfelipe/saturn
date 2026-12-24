@@ -6,6 +6,7 @@ import type { PlayerRegistry } from '../../../../../../src/application/music/Pla
 import { PLAY_MESSAGE_COMMAND } from '../../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
+import { queuedCard } from '../../../../../../src/infrastructure/discord/views/queuedCard.ts';
 import { upcomingIds } from '../../../../../fixtures/commands.ts';
 import type {
   FakeResolver,
@@ -26,6 +27,14 @@ import {
   VOICE_CHANNEL_ID,
 } from '../../../../../fixtures/interactions.ts';
 import type { MessageCommandInteractionOptions } from '../../../../../fixtures/interactions.ts';
+import { makeTrack } from '../../../../../fixtures/tracks.ts';
+
+const QUEUED = {
+  position: 1,
+  rows: [],
+  startsInMs: undefined,
+  track: makeTrack({ id: 'bbbbbbbbbbb' }),
+};
 
 function playMessage(init: MessageCommandInteractionOptions = {}): FakeMessageCommandInteraction {
   return new FakeMessageCommandInteraction(PLAY_MESSAGE_COMMAND, {
@@ -91,6 +100,17 @@ describe(InteractionHandler, () => {
             content: '',
             embeds: [{ description: `Now playing ${trackUrl('bbbbbbbbbbb')}`, url: null }],
           },
+        },
+      ],
+      [
+        'a card Saturn sent',
+        { message: { components: queuedCard(QUEUED).components, content: '' } },
+      ],
+      [
+        'a forwarded card',
+        {
+          forwarded: { components: queuedCard(QUEUED).components, content: '' },
+          message: { content: '' },
         },
       ],
       [

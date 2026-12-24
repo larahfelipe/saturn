@@ -101,11 +101,9 @@ async function main(): Promise<void> {
   });
   // Annotated to break a type inference cycle with the presenters' closures above.
   const playback: PlaybackService = new PlaybackService(registry, tracks);
-  const bot = () => discord.botProfile;
   const commands = new CommandRegistry(
     COMMAND_DEFINITIONS,
     createCommandHandlers({
-      bot,
       cards,
       completions: new SearchCompletions({ completer: tracks, logger }),
       definitions: COMMAND_DEFINITIONS,
@@ -130,7 +128,6 @@ async function main(): Promise<void> {
     source: metrics,
   });
   const interactions = new InteractionHandler({
-    bot,
     cards,
     commands,
     logger,

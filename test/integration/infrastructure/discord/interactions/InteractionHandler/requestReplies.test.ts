@@ -6,12 +6,14 @@ import type { PlaybackService } from '../../../../../../src/application/music/Pl
 import type { PlayerRegistry } from '../../../../../../src/application/music/PlayerRegistry.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
+import { noticeCard } from '../../../../../../src/infrastructure/discord/views/noticeCard.ts';
 import { upcomingIds } from '../../../../../fixtures/commands.ts';
 import type { FakeResolver, RecordingLogger } from '../../../../../fixtures/fakes.ts';
 import { flush, flushTimers, trackUrl } from '../../../../../fixtures/fakes.ts';
 import {
   ALTERNATIVES,
   componentOf,
+  COMPONENTS_V2,
   EPHEMERAL,
   handlerWorld,
   optionsOf,
@@ -70,14 +72,9 @@ describe(InteractionHandler, () => {
       expect(interaction.responses).toEqual([
         {
           method: 'update',
-          options: {
-            components: [],
-            embeds: [
-              expect.objectContaining({
-                description: `<@${USER_ID}> removed [Track unknown](${trackUrl('unknown')}) from the queue`,
-              }),
-            ],
-          },
+          options: noticeCard(
+            `<@${USER_ID}> removed [Track unknown](${trackUrl('unknown')}) from the queue`,
+          ),
         },
       ]);
       expect(upcomingIds(playback)).toEqual([]);
@@ -118,22 +115,13 @@ describe(InteractionHandler, () => {
         { method: 'deferUpdate' },
         {
           method: 'editReply',
-          options: {
-            components: [
-              expect.objectContaining({ type: ComponentType.ActionRow }),
-              expect.objectContaining({ type: ComponentType.ActionRow }),
-            ],
-            embeds: [
-              expect.objectContaining({
-                author: { name: 'Queued' },
-                description:
-                  'Added to the queue by <@100000000000000001> at position 1\nStarts in about 4 minutes',
-                title: 'Track zzzzzzzzzzz',
-              }),
-            ],
-          },
+          options: expect.objectContaining({ flags: COMPONENTS_V2 }) as unknown,
         },
       ]);
+      const swapped = optionsOf(interaction.responses[1]);
+      expect(swapped).toContain('Added to the queue · position 1');
+      expect(swapped).toContain('[Track zzzzzzzzzzz]');
+      expect(swapped).toContain(String.raw`Starts in about 4 minutes\n-# Added by <@${USER_ID}>`);
       const offered = componentOf(interaction.responses[1], ComponentType.StringSelect).options;
       expect(offered?.map(({ value }) => value)).toEqual([
         trackUrl('unknown'),
@@ -147,6 +135,21 @@ describe(InteractionHandler, () => {
         query: trackUrl('zzzzzzzzzzz'),
         requestedBy: USER_ID,
       });
+    });
+
+    it('shows the song that plays when the swapped song had started', async () => {
+      const interaction = pick(queued.responses[1], trackUrl('zzzzzzzzzzz'));
+      registry.get(GUILD_ID)?.skip();
+      await flushTimers();
+
+      await handler.handle(interaction.asInteraction());
+      await flushTimers();
+
+      expect(registry.get(GUILD_ID)?.nowPlaying?.track.id).toBe('zzzzzzzzzzz');
+      const swapped = optionsOf(interaction.responses[1]);
+      expect(swapped).toContain('▶️ Now playing');
+      expect(swapped).toContain('[Track zzzzzzzzzzz]');
+      expect(swapped).toContain(`-# Requested by <@${USER_ID}>`);
     });
 
     it('reports privately a swap it could not make', async () => {

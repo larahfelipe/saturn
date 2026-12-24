@@ -1,9 +1,11 @@
 import type { ControlDependencies } from '../controls/Control.ts';
 import { SWAP_PROMPT } from '../copy/messages.ts';
 import type { Reply } from '../Reply.ts';
+import { nowPlayingEmbed } from '../views/nowPlayingEmbeds.ts';
+import { playlistCard } from '../views/playlistCard.ts';
+import { queuedCard } from '../views/queuedCard.ts';
 import { requestRows } from '../views/requestRows.ts';
 import { alternativeOption } from '../views/selectOptions.ts';
-import { nowPlayingEmbed, playlistEmbed, queuedEmbed } from '../views/trackEmbeds.ts';
 import type { CommandOrigin } from './CommandHandler.ts';
 
 export async function queueRequest(
@@ -16,22 +18,20 @@ export async function queueRequest(
   if (channelId !== undefined) cards.useChannel(guildId, channelId);
   if (result.playlist !== undefined) {
     if (result.status === 'queued') {
-      return { embeds: [playlistEmbed(result.track, result.playlist, result)] };
+      return { view: playlistCard(result.track, result.playlist, result) };
     }
     const card = cards.claim(guildId);
     return {
       ...(card !== undefined && { card }),
       embeds: [nowPlayingEmbed(result.track)],
-      followUp: { embeds: [playlistEmbed(result.track, result.playlist)] },
+      followUp: { view: playlistCard(result.track, result.playlist) },
     };
   }
   const { alternatives, requestId } = result;
   const options = alternatives.map((alternative) => alternativeOption(alternative));
   if (result.status === 'queued') {
-    return {
-      components: requestRows({ guildId, options, requestId, undo: true }),
-      embeds: [queuedEmbed(result.track, result.position, result.startsInMs)],
-    };
+    const rows = requestRows({ guildId, options, requestId, undo: true });
+    return { view: queuedCard({ ...result, rows }) };
   }
   const card = cards.claim(guildId);
   const followUp: Reply = {

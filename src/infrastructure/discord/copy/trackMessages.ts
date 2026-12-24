@@ -1,4 +1,4 @@
-import type { PlayResult, SwapResult } from '../../../application/music/GuildPlayer.ts';
+import type { PlayResult, SwapResult, Withdrawal } from '../../../application/music/GuildPlayer.ts';
 import type { Track } from '../../../domain/music/Track.ts';
 import { boldTitle, trackLink } from '../format/markdown.ts';
 import { startText } from '../format/time.ts';
@@ -28,4 +28,11 @@ export function suggestionsMessage(track: Track): string {
 export function swappedMessage(result: SwapResult): string {
   const swapped = `Swapped for ${trackLink(result.track)}`;
   return result.status === 'queued' ? `${swapped} at position ${result.position}` : swapped;
+}
+
+export function withdrawnMessage({ playing, track }: Withdrawal): string {
+  const requester = `<@${track.requestedBy}>`;
+  return playing
+    ? `${requester} skipped ${trackLink(track)} and removed it from the queue`
+    : `${requester} removed ${trackLink(track)} from the queue`;
 }

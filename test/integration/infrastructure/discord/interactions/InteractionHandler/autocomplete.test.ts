@@ -8,7 +8,6 @@ import type { CommandHandler } from '../../../../../../src/infrastructure/discor
 import { CommandRegistry } from '../../../../../../src/infrastructure/discord/commands/CommandRegistry.ts';
 import { InteractionHandler } from '../../../../../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import type { PlayerCardPresenter } from '../../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
-import { BOT } from '../../../../../fixtures/commands.ts';
 import type { FakeResolver, RecordingLogger } from '../../../../../fixtures/fakes.ts';
 import { flush } from '../../../../../fixtures/fakes.ts';
 import { handlerWorld, playInteraction } from '../../../../../fixtures/handlerWorld.ts';
@@ -96,7 +95,6 @@ describe(InteractionHandler, () => {
     it('offers no choices when finding them fails', async () => {
       const cause = new Error('boom');
       handler = new InteractionHandler({
-        bot: () => BOT,
         cards,
         commands: new CommandRegistry(COMMAND_DEFINITIONS, {
           ...handlers,

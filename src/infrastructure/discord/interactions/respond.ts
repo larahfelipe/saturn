@@ -1,9 +1,8 @@
-import { MessageFlags } from 'discord.js';
-
 import type { Logger } from '../../../application/ports/Logger.ts';
 import type { CardClaim, CardMessage } from '../presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../Reply.ts';
 import type { RepliableInteraction } from './interactionKinds.ts';
+import { privateOptions, publicOptions } from './messageOptions.ts';
 import { sendFollowUp } from './sendFollowUp.ts';
 
 export async function respond(
@@ -29,10 +28,10 @@ async function replacePublicReply(
     await interaction.deleteReply();
   } catch (error) {
     logger.warn({ err: error }, 'failed to delete the public reply');
-    await interaction.editReply(message);
+    await interaction.editReply(publicOptions(message));
     return;
   }
-  await interaction.followUp({ ...message, flags: MessageFlags.Ephemeral });
+  await interaction.followUp(privateOptions(message));
 }
 
 async function respondOnce(
@@ -45,12 +44,12 @@ async function respondOnce(
     const sent = await sendCard(interaction, card, logger);
     if (sent || (message.content === undefined && message.embeds === undefined)) return sent;
   }
-  const flags = ephemeral ? { flags: MessageFlags.Ephemeral as const } : {};
   try {
-    if (!interaction.deferred) await interaction.reply({ ...message, ...flags });
+    if (!interaction.deferred)
+      await interaction.reply(ephemeral ? privateOptions(message) : publicOptions(message));
     else if (ephemeral && interaction.ephemeral !== true)
       await replacePublicReply(interaction, message, logger);
-    else await interaction.editReply(message);
+    else await interaction.editReply(publicOptions(message));
     return true;
   } catch (error) {
     logger.error({ err: error }, 'failed to respond to interaction');

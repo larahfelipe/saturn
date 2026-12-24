@@ -15,7 +15,8 @@ import { createCommandHandlers } from '../../src/infrastructure/discord/commands
 import { createMessageCommandHandlers } from '../../src/infrastructure/discord/commands/createMessageCommandHandlers.ts';
 import { InteractionHandler } from '../../src/infrastructure/discord/interactions/InteractionHandler.ts';
 import { PlayerCardPresenter } from '../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
-import { BOT } from './commands.ts';
+import type { CardPayload } from '../../src/infrastructure/discord/views/components.ts';
+import { nodes } from './cards.ts';
 import { FakeResolver, FakeVoiceConnector, RecordingLogger, trackUrl } from './fakes.ts';
 import {
   FakeCardChannel,
@@ -66,11 +67,11 @@ export function componentOf(
 ): SentComponent {
   const { components = [] } =
     response !== undefined && 'options' in response
-      ? (response.options as { components?: readonly { components: SentComponent[] }[] })
+      ? (response.options as Partial<CardPayload>)
       : {};
-  const found = components.flatMap((row) => row.components).find((item) => item.type === type);
+  const found = nodes({ components }).find((item) => item.type === type);
   if (found === undefined) throw new Error(`no component of type ${type}`);
-  return found;
+  return found as SentComponent;
 }
 
 export function handlerWorld(): HandlerWorld {
@@ -98,7 +99,6 @@ export function handlerWorld(): HandlerWorld {
   const recorded: string[] = [];
   const handlers: Record<CommandName, CommandHandler> = {
     ...createCommandHandlers({
-      bot: () => BOT,
       cards,
       completions: new SearchCompletions({ completer: resolver, logger }),
       definitions: COMMAND_DEFINITIONS,
@@ -107,7 +107,6 @@ export function handlerWorld(): HandlerWorld {
     }),
   };
   const handler: InteractionHandler = new InteractionHandler({
-    bot: () => BOT,
     cards,
     commands: new CommandRegistry(COMMAND_DEFINITIONS, handlers, {
       definitions: MESSAGE_COMMAND_DEFINITIONS,

@@ -16,10 +16,8 @@ import {
 } from '../../../../../src/infrastructure/discord/commands/commandDefinitions.ts';
 import { createCommandHandlers } from '../../../../../src/infrastructure/discord/commands/createCommandHandlers.ts';
 import type { PlayerCardPresenter } from '../../../../../src/infrastructure/discord/presenters/PlayerCardPresenter.ts';
-import { HEALTH_INTRO } from '../../../../../src/infrastructure/discord/views/healthEmbed.ts';
 import {
   anyRequestId,
-  BOT,
   commandWorld,
   COMPLETIONS,
   contents,
@@ -27,6 +25,8 @@ import {
   playAndReply,
   PLAYLIST_URL,
   upcomingIds,
+  viewControls,
+  viewText,
 } from '../../../../fixtures/commands.ts';
 import type { ContextOverrides } from '../../../../fixtures/commands.ts';
 import type { FakeResolver, FakeVoiceConnector } from '../../../../fixtures/fakes.ts';
@@ -95,7 +95,7 @@ describe('command handlers', () => {
       expect(contents(reply)).toContain(`player:pause:${GUILD_ID}`);
       expect(reply.embeds).toEqual([
         expect.objectContaining({
-          author: { icon_url: expect.any(String) as string, name: 'Now playing' },
+          author: { name: 'Now playing' },
           description: 'Requested by <@42>',
           title: 'Track aaaaaaaaaaa',
         }),
@@ -127,24 +127,15 @@ describe('command handlers', () => {
 
       expect(reply.card).toBeUndefined();
       expect(reply.followUp).toBeUndefined();
-      expect(reply.embeds).toEqual([
+      expect(viewText(reply)).toContain('Added to the queue · position 1');
+      expect(viewText(reply)).toContain(`[Track bbbbbbbbbbb](${trackUrl('bbbbbbbbbbb')})`);
+      expect(viewText(reply)).toContain('Starts in about 4 minutes\n-# Added by <@42>');
+      expect(viewControls(reply)).toEqual([
         expect.objectContaining({
-          author: { name: 'Queued' },
-          description: 'Added to the queue by <@42> at position 1\nStarts in about 4 minutes',
-          title: 'Track bbbbbbbbbbb',
+          custom_id: anyRequestId('undo'),
+          label: 'Undo',
+          style: ButtonStyle.Secondary,
         }),
-      ]);
-      expect(reply.components).toEqual([
-        {
-          components: [
-            expect.objectContaining({
-              custom_id: anyRequestId('undo'),
-              label: 'Undo',
-              style: ButtonStyle.Secondary,
-            }),
-          ],
-          type: ComponentType.ActionRow,
-        },
       ]);
     });
 
@@ -154,8 +145,7 @@ describe('command handlers', () => {
 
       const reply = await handlers.play.execute(context({ query: 'never gonna' }));
 
-      const [picker, undo] = reply.components ?? [];
-      expect(picker?.components).toEqual([
+      expect(viewControls(reply)).toEqual([
         expect.objectContaining({
           custom_id: anyRequestId('swap'),
           options: [
@@ -164,8 +154,8 @@ describe('command handlers', () => {
           ],
           type: ComponentType.StringSelect,
         }),
+        expect.objectContaining({ label: 'Undo' }),
       ]);
-      expect(undo?.components).toEqual([expect.objectContaining({ label: 'Undo' })]);
     });
 
     it('offers the other results privately after the card of a search that started', async () => {
@@ -194,14 +184,9 @@ describe('command handlers', () => {
       expect(reply.card).toBeDefined();
       expect(reply.components).toBeUndefined();
       expect(reply.embeds).toEqual([expect.objectContaining({ title: 'Track aaaaaaaaaaa' })]);
-      expect(reply.followUp).toEqual({
-        embeds: [
-          expect.objectContaining({
-            author: { name: 'Queued playlist' },
-            description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})`,
-          }),
-        ],
-      });
+      expect(viewText(reply.followUp)).toBe(
+        `-# 🎶 Playlist added to the queue\n### [Road trip](${PLAYLIST_URL})\n2 songs\n-# Added by <@42>`,
+      );
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb']);
     });
 
@@ -212,14 +197,11 @@ describe('command handlers', () => {
       const reply = await handlers.play.execute(context({ query: PLAYLIST_URL }));
 
       expect(reply.card).toBeUndefined();
-      expect(reply.components).toBeUndefined();
+      expect(viewControls(reply)).toEqual([]);
       expect(reply.followUp).toBeUndefined();
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          author: { name: 'Queued playlist' },
-          description: `<@42> added 2 songs from [Road trip](${PLAYLIST_URL})\nThe first one is at position 1\nStarts in about 4 minutes`,
-        }),
-      ]);
+      expect(viewText(reply)).toBe(
+        `-# 🎶 Playlist added to the queue · from position 1\n### [Road trip](${PLAYLIST_URL})\n2 songs\nStarts in about 4 minutes\n-# Added by <@42>`,
+      );
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
     });
 
@@ -306,14 +288,9 @@ describe('command handlers', () => {
 
       const reply = await handlers.playnext.execute(context({ query: trackUrl('ccccccccccc') }));
 
-      expect(reply).toEqual({
-        components: [expect.objectContaining({ type: ComponentType.ActionRow })],
-        embeds: [
-          expect.objectContaining({
-            description: 'Added to the queue by <@42> at position 1\nStarts in about 4 minutes',
-          }),
-        ],
-      });
+      expect(viewText(reply)).toContain('Added to the queue · position 1');
+      expect(viewText(reply)).toContain('Starts in about 4 minutes');
+      expect(viewControls(reply)).toEqual([expect.objectContaining({ label: 'Undo' })]);
       expect(upcomingIds(playback)).toEqual(['ccccccccccc', 'bbbbbbbbbbb']);
     });
 
@@ -324,11 +301,7 @@ describe('command handlers', () => {
 
       const reply = await handlers.playnext.execute(context({ query: PLAYLIST_URL }));
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description: expect.stringContaining('The first one is at position 1') as string,
-        }),
-      ]);
+      expect(viewText(reply)).toContain('Playlist added to the queue · from position 1');
       expect(upcomingIds(playback)).toEqual(['ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']);
     });
 
@@ -401,11 +374,11 @@ describe('command handlers', () => {
         context({ integers: { page: 2 }, voiceChannelId: undefined }),
       );
 
-      expect(reply.embeds?.[0]?.description).toContain(
+      expect(viewText(reply)).toContain(
         '`11.` [Track track000011](https://www.youtube.com/watch?v=track000011)',
       );
-      expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 2/2 · 11 songs · 39:03 total' });
-      expect(JSON.stringify(reply.components)).toContain(`"custom_id":"queue:1:${GUILD_ID}"`);
+      expect(viewText(reply)).toContain('Page 2/2 · 11 songs · 39:03 total');
+      expect(JSON.stringify(reply.view)).toContain(`"custom_id":"queue:1:${GUILD_ID}"`);
     });
 
     it('clamps the page to the queue', async () => {
@@ -414,7 +387,7 @@ describe('command handlers', () => {
 
       const reply = await handlers.queue.execute(context({ integers: { page: 9 } }));
 
-      expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 1/1 · 1 song · 3:33 total' });
+      expect(viewText(reply)).toContain('Page 1/1 · 1 song · 3:33 total');
     });
 
     it('starts at the first page', async () => {
@@ -423,8 +396,8 @@ describe('command handlers', () => {
 
       const reply = await handlers.queue.execute(context());
 
-      expect(reply.embeds?.[0]?.footer).toEqual({ text: 'Page 1/1 · 1 song · 3:33 total' });
-      expect(reply.components).toBeUndefined();
+      expect(viewText(reply)).toContain('Page 1/1 · 1 song · 3:33 total');
+      expect(viewControls(reply)).toEqual([]);
     });
   });
 
@@ -439,24 +412,18 @@ describe('command handlers', () => {
     it('removes a song', async () => {
       const reply = await handlers.remove.execute(context({ integers: { position: 2 } }));
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description:
-            'Removed [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) from the queue',
-        }),
-      ]);
+      expect(viewText(reply)).toBe(
+        'Removed [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) from the queue',
+      );
       expect(upcomingIds(playback)).toEqual(['bbbbbbbbbbb', 'ddddddddddd']);
     });
 
     it('moves a song', async () => {
       const reply = await handlers.move.execute(context({ integers: { from: 3, to: 1 } }));
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description:
-            'Moved [Track ddddddddddd](https://www.youtube.com/watch?v=ddddddddddd) to position 1',
-        }),
-      ]);
+      expect(viewText(reply)).toBe(
+        'Moved [Track ddddddddddd](https://www.youtube.com/watch?v=ddddddddddd) to position 1',
+      );
       expect(upcomingIds(playback)).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
     });
 
@@ -464,12 +431,9 @@ describe('command handlers', () => {
       const reply = await handlers.skipto.execute(context({ integers: { position: 2 } }));
       await flush();
 
-      expect(reply.embeds).toEqual([
-        expect.objectContaining({
-          description:
-            'Skipped to [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) ⏭️',
-        }),
-      ]);
+      expect(viewText(reply)).toBe(
+        'Skipped to [Track ccccccccccc](https://www.youtube.com/watch?v=ccccccccccc) ⏭️',
+      );
       expect(registry.get(GUILD_ID)?.state).toMatchObject({ current: { id: 'ccccccccccc' } });
     });
 
@@ -734,21 +698,14 @@ describe('command handlers', () => {
 
   it('reports how Saturn is running', async () => {
     const reply = await handlers.health.execute(context({ voiceChannelId: undefined }));
-    const [embed] = reply.embeds ?? [];
 
-    expect(embed?.description).toBe(HEALTH_INTRO);
-    expect(embed?.fields).toContainEqual({
-      inline: true,
-      name: 'Heartbeat latency',
-      value: '37ms',
-    });
-    expect(embed?.fields).toContainEqual({ inline: true, name: 'Playing in', value: '2 servers' });
+    expect(viewText(reply)).toContain('**Heartbeat latency** · 37ms');
+    expect(viewText(reply)).toContain('**Playing in** · 2 servers');
   });
 
   it("reports the song status of the member's voice channel", async () => {
     const checked: string[] = [];
     const withStatus = createCommandHandlers({
-      bot: () => BOT,
       cards,
       completions: COMPLETIONS,
       definitions: COMMAND_DEFINITIONS,
@@ -765,61 +722,52 @@ describe('command handlers', () => {
     const reply = await withStatus.health.execute(context());
 
     expect(checked).toEqual(['voice-1']);
-    expect(reply.embeds?.[0]?.fields).toContainEqual({
-      name: 'Song in the channel status',
-      value: 'Shown in <#voice-1>',
-    });
+    expect(viewText(reply)).toContain('**Song in the channel status** · Shown in <#voice-1>');
   });
 
   it('groups the commands by what they are for', async () => {
     const reply = await handlers.help.execute(context());
 
-    expect(reply.embeds?.[0]?.description).toBe(
-      'Start with `/play` and a song name or a YouTube link, or pick **Apps → Play in Saturn** ' +
+    const [intro, ...sections] = viewText(reply).split(/\n(?=\*\*)/);
+
+    expect(intro).toBe(
+      '### 🪐 Saturn\nStart with `/play` and a song name or a YouTube link, or pick **Apps → Play in Saturn** ' +
         'on a message with a YouTube link. Only members in my voice channel can control ' +
         "playback, with these commands or the player card's buttons.",
     );
-    expect(reply.embeds?.[0]?.fields).toEqual([
-      {
-        name: 'Start music',
-        value: [
-          '`/play` · Play a YouTube video or playlist, or queue it',
-          '`/playnext` · Queue a YouTube video or playlist ahead of the others',
-        ].join('\n'),
-      },
-      {
-        name: 'Control playback',
-        value: [
-          '`/pause` · Pause the currently playing song',
-          '`/resume` or `/unpause` · Resume the paused song',
-          '`/skip` · Skip the currently playing song',
-          '`/previous` · Play the previous song again',
-          '`/skipto` · Skip to a song in the queue',
-          '`/seek` · Jump to a time or chapter of the current song',
-          '`/stop` · Stop playback and clear the queue',
-        ].join('\n'),
-      },
-      {
-        name: 'Queue',
-        value: [
-          '`/nowplaying` · Show the currently playing song and its progress',
-          '`/queue` · Show the songs in the queue',
-          '`/remove` · Remove a song from the queue',
-          '`/move` · Move a song to another queue position',
-          '`/shuffle` · Shuffle the queue',
-          '`/loop` · Repeat the current song or the whole queue',
-          '`/autoplay` · Keep playing songs like the last one once the queue ends',
-          '`/clear` · Remove every song from the queue, keeping the current one',
-        ].join('\n'),
-      },
-      {
-        name: 'Saturn',
-        value: [
-          '`/help` · Show what Saturn can do and how to start',
-          '`/ping` · Check that Saturn responds',
-          '`/health` · Show how Saturn is running',
-        ].join('\n'),
-      },
+    expect(sections).toEqual([
+      [
+        '**Start music**',
+        '`/play` · Play a YouTube video or playlist, or queue it',
+        '`/playnext` · Queue a YouTube video or playlist ahead of the others',
+      ].join('\n'),
+      [
+        '**Control playback**',
+        '`/pause` · Pause the currently playing song',
+        '`/resume` or `/unpause` · Resume the paused song',
+        '`/skip` · Skip the currently playing song',
+        '`/previous` · Play the previous song again',
+        '`/skipto` · Skip to a song in the queue',
+        '`/seek` · Jump to a time or chapter of the current song',
+        '`/stop` · Stop playback and clear the queue',
+      ].join('\n'),
+      [
+        '**Queue**',
+        '`/nowplaying` · Show the currently playing song and its progress',
+        '`/queue` · Show the songs in the queue',
+        '`/remove` · Remove a song from the queue',
+        '`/move` · Move a song to another queue position',
+        '`/shuffle` · Shuffle the queue',
+        '`/loop` · Repeat the current song or the whole queue',
+        '`/autoplay` · Keep playing songs like the last one once the queue ends',
+        '`/clear` · Remove every song from the queue, keeping the current one',
+      ].join('\n'),
+      [
+        '**Saturn**',
+        '`/help` · Show what Saturn can do and how to start',
+        '`/ping` · Check that Saturn responds',
+        '`/health` · Show how Saturn is running',
+      ].join('\n'),
     ]);
   });
 });

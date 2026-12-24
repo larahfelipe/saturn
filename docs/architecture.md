@@ -20,7 +20,7 @@ src/
 │   ├── audio/           VoiceConnectionManager, DiscordAudioSession, FFmpeg encoding, VoiceMetrics
 │   ├── discord/         DiscordClient; interactions/ (InteractionHandler and one file per flow),
 │   │                    presenters/ (PlayerCardPresenter, VoiceStatusPresenter), commands/,
-│   │                    controls/, views/ (embeds, cards, pickers), copy/ (what Saturn says),
+│   │                    controls/, views/ (cards, pickers, fallback embeds), copy/ (what Saturn says),
 │   │                    customIds/, format/
 │   ├── logging/         pino logger factory
 │   └── metrics/         Metrics (Prometheus registry), MetricsServer (HTTP, /metrics and /healthz)
@@ -141,10 +141,10 @@ Discord ─interaction→ DiscordClient ─→ InteractionHandler
       6. start the playback loop if nothing is playing
       once the last request failed, leave the channel or free the reservation
   ← the player card when the song started, and for a search a private picker of
-    its other results; or a "Queued at position n" embed with when the song
-    starts, the picker and Undo. For a playlist: the card and a "Queued
-    playlist" follow-up, or a "Queued playlist" embed with where its first song
-    is and when it starts
+    its other results; or an "Added to the queue" card with its position, when
+    the song starts, the picker and Undo. For a playlist: the player card and a
+    "Playlist added to the queue" follow-up, or that card alone with where its
+    first song is and when it starts
   ← on failure, the deferred reply is deleted and the error sent as a private
     follow-up; if Discord refuses the deletion, the error edits it instead
 ```
@@ -383,7 +383,7 @@ next render cancels.
 If the bot cannot post in the channel, it logs `player card unavailable` once
 and plays on without a card until `play` is used in another channel or
 playback starts again. If
-Discord rejects the card as a reply, the plain embed is sent instead and the
+Discord rejects the card as a reply, a plain embed is sent instead and the
 card is posted separately.
 
 ### Ended card

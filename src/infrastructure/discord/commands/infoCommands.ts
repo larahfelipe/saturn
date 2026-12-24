@@ -1,23 +1,22 @@
 import { PONG_MESSAGE } from '../copy/messages.ts';
-import { healthEmbed } from '../views/healthEmbed.ts';
-import { helpEmbed } from '../views/helpEmbed.ts';
+import { healthCard } from '../views/healthCard.ts';
+import { helpCard } from '../views/helpCard.ts';
 import type { CommandDependencies, CommandHandlers } from './CommandHandler.ts';
 
 export function infoCommands({
-  bot,
   definitions,
   health,
-}: Pick<CommandDependencies, 'bot' | 'definitions' | 'health'>): Pick<
+}: Pick<CommandDependencies, 'definitions' | 'health'>): Pick<
   CommandHandlers,
   'health' | 'help' | 'ping'
 > {
   return {
     health: {
       execute: ({ voiceChannelId }) => ({
-        embeds: [healthEmbed(bot(), health, voiceChannelId)],
+        view: healthCard(health, voiceChannelId),
       }),
     },
-    help: { execute: () => ({ embeds: [helpEmbed(bot(), definitions)] }) },
+    help: { execute: () => ({ view: helpCard(definitions) }) },
     ping: { execute: () => ({ content: PONG_MESSAGE }) },
   };
 }

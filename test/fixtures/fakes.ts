@@ -179,7 +179,7 @@ export class FakeResolver implements LinkFinder, QueryCompleter, TrackResolver, 
   }
 
   findLink(text: string): string | undefined {
-    return text.split(/\s+/).find((word) => URL.parse(word)?.protocol === 'https:');
+    return /https:\/\/[^\s()]+/.exec(text)?.[0];
   }
 
   resolve(request: QueueRequest, signal: AbortSignal): Promise<ResolvedPlaylist | ResolvedTrack>;

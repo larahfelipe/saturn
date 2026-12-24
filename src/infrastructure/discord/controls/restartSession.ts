@@ -3,7 +3,7 @@ import type { CommandOrigin } from '../commands/CommandHandler.ts';
 import type { SessionAction } from '../customIds/playerCustomId.ts';
 import type { EndedSession } from '../presenters/PlayerCardPresenter.ts';
 import type { Reply } from '../Reply.ts';
-import { nowPlayingEmbed } from '../views/trackEmbeds.ts';
+import { nowPlayingEmbed } from '../views/nowPlayingEmbeds.ts';
 import type { ControlDependencies } from './Control.ts';
 
 export async function restartSession(

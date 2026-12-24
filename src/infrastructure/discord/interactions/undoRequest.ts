@@ -6,9 +6,10 @@ import type { Logger } from '../../../application/ports/Logger.ts';
 import { withdrawRequest } from '../controls/withdrawRequest.ts';
 import { userErrorMessage } from '../copy/errorMessages.ts';
 import { CONTROL_FAILED_MESSAGE } from '../copy/messages.ts';
+import { withdrawnMessage } from '../copy/trackMessages.ts';
 import type { RequestTarget } from '../customIds/requestCustomId.ts';
 import { privately } from '../Reply.ts';
-import { withdrawnEmbed } from '../views/trackEmbeds.ts';
+import { noticeCard } from '../views/noticeCard.ts';
 import { voiceChannelOf } from './interactionData.ts';
 import type { InteractionDependencies } from './InteractionDependencies.ts';
 import { respond } from './respond.ts';
@@ -16,7 +17,7 @@ import { respond } from './respond.ts';
 export async function undoRequest(
   interaction: ButtonInteraction,
   { guildId, requestId }: RequestTarget,
-  { bot, cards, playback }: Pick<InteractionDependencies, 'bot' | 'cards' | 'playback'>,
+  { cards, playback }: Pick<InteractionDependencies, 'cards' | 'playback'>,
   logger: Logger,
 ): Promise<void> {
   let withdrawal: Withdrawal;
@@ -34,10 +35,7 @@ export async function undoRequest(
     return;
   }
   try {
-    await interaction.update({
-      components: [],
-      embeds: [withdrawnEmbed(bot(), withdrawal)],
-    });
+    await interaction.update(noticeCard(withdrawnMessage(withdrawal)));
   } catch (error) {
     logger.error({ err: error }, 'failed to respond to interaction');
   }

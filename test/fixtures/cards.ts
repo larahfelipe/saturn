@@ -20,7 +20,7 @@ export function labels(payload: CardPayload): string[] {
   return buttons(payload).map((button) => ('label' in button ? (button.label ?? '') : ''));
 }
 
-export function nodes(payload: CardPayload): Node[] {
+export function nodes(payload: Pick<CardPayload, 'components'>): Node[] {
   const all: Node[] = [];
   const visit = (node: Node): void => {
     all.push(node);

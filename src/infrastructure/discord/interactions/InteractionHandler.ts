@@ -11,7 +11,6 @@ import type {
 
 import type { PlaybackService } from '../../../application/music/PlaybackService.ts';
 import type { Logger } from '../../../application/ports/Logger.ts';
-import type { BotProfile } from '../BotProfile.ts';
 import type { CommandRegistry } from '../commands/CommandRegistry.ts';
 import { STALE_CONTROL_MESSAGE, UNEXPECTED_ERROR_MESSAGE } from '../copy/messages.ts';
 import { parsePlayerAction } from '../customIds/playerCustomId.ts';
@@ -38,7 +37,6 @@ import { turnQueuePage } from './turnQueuePage.ts';
 import { undoRequest } from './undoRequest.ts';
 
 export interface InteractionHandlerOptions {
-  readonly bot: () => BotProfile;
   readonly cards: PlayerCardPresenter;
   readonly commands: CommandRegistry;
   readonly logger: Logger;
@@ -51,9 +49,9 @@ export class InteractionHandler {
   readonly #dependencies: InteractionDependencies;
   readonly #logger: Logger;
 
-  constructor({ bot, cards, commands, logger, metrics, playback }: InteractionHandlerOptions) {
+  constructor({ cards, commands, logger, metrics, playback }: InteractionHandlerOptions) {
     this.#commands = commands;
-    this.#dependencies = { bot, cards, metrics, playback, turns: new GuildTurns() };
+    this.#dependencies = { cards, metrics, playback, turns: new GuildTurns() };
     this.#logger = logger;
   }
 
