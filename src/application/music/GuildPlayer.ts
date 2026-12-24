@@ -17,7 +17,6 @@ import {
   RequestNotFoundError,
   SeekPositionError,
   SeekUnavailableError,
-  trackFailure,
   VoiceConnectionError,
 } from '../errors.ts';
 import type { Logger } from '../ports/Logger.ts';
@@ -38,6 +37,7 @@ import {
 } from './limits.ts';
 import { millisecondsSince } from './millisecondsSince.ts';
 import type { NowPlaying } from './NowPlaying.ts';
+import { PlaybackAnnouncer } from './PlaybackAnnouncer.ts';
 import { PlayHistory } from './PlayHistory.ts';
 import type { QueueEntry } from './QueueEntry.ts';
 import type {
@@ -108,8 +108,7 @@ export class GuildPlayer {
     return this.#queue.snapshot().map(({ track }) => track);
   }
 
-  /** Whether observers heard a track start since playback last ended. */
-  #announced = false;
+  readonly #announcer: PlaybackAnnouncer;
   /** The member who turned autoplay on, while it is on. */
   #autoplay: string | undefined;
   /** The song autoplay last picked a song after; it picks once per song. */
@@ -127,7 +126,6 @@ export class GuildPlayer {
   readonly #lookups = new WeakMap<QueueEntry, Promise<AudioSource>>();
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
-  readonly #observers: readonly PlaybackObserver[];
   readonly #onIdle: (() => void) | undefined;
   #pending = 0;
   /** The song autoplay queued, until it starts. */
@@ -160,7 +158,11 @@ export class GuildPlayer {
     this.#logger = options.logger;
     this.#maxQueueLength = options.maxQueueLength ?? MAX_QUEUE_LENGTH;
     this.#emptyChannelTimeoutMs = options.emptyChannelTimeoutMs ?? EMPTY_CHANNEL_TIMEOUT_MS;
-    this.#observers = options.observers ?? [];
+    this.#announcer = new PlaybackAnnouncer({
+      guildId: options.guildId,
+      logger: options.logger,
+      observers: options.observers ?? [],
+    });
     this.#onIdle = options.onIdle;
     this.#preloadLeadMs = options.preloadLeadMs ?? PRELOAD_LEAD_MS;
     this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
@@ -174,13 +176,14 @@ export class GuildPlayer {
   clear(): number {
     const removed = this.#queue.clear().length;
     this.#refreshPreload();
-    if (removed > 0) this.#changed();
+    if (removed > 0) this.#announcer.changed();
     return removed;
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#announcer.close();
     if (!this.isIdle) this.#halt(new PlayerUnavailableError(), 'stopped');
   }
 
@@ -188,7 +191,7 @@ export class GuildPlayer {
     const entry = this.#queue.move(from, to);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return entry.track;
   }
 
@@ -243,7 +246,7 @@ export class GuildPlayer {
     const entry = this.#queue.remove(position);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return entry.track;
   }
 
@@ -266,7 +269,7 @@ export class GuildPlayer {
             false,
             epoch,
           );
-          if (!this.#start(session, epoch)) this.#changed();
+          if (!this.#start(session, epoch)) this.#announcer.changed();
           return { count: queued.length, track: first.track };
         }),
       { fresh: true },
@@ -309,7 +312,7 @@ export class GuildPlayer {
       this.#unqueuePick();
     }
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return true;
   }
 
@@ -317,7 +320,7 @@ export class GuildPlayer {
     if (!this.#hasTrack()) return false;
     this.#loop = mode;
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return true;
   }
 
@@ -325,7 +328,7 @@ export class GuildPlayer {
     if (this.#queue.size < MIN_SHUFFLE_LENGTH) return false;
     this.#queue.shuffle();
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return true;
   }
 
@@ -339,7 +342,7 @@ export class GuildPlayer {
     const entry = this.#queue.skipTo(position);
     if (entry === undefined) throw new QueuePositionError(this.#queue.size);
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     this.#endTrack();
     return entry.track;
   }
@@ -370,7 +373,7 @@ export class GuildPlayer {
           };
           const { session } = await this.#admit([entry], voiceChannelId, false, epoch);
           this.#autoplay = requestedBy;
-          if (!this.#start(session, epoch)) this.#changed();
+          if (!this.#start(session, epoch)) this.#announcer.changed();
           return track;
         });
       },
@@ -415,7 +418,7 @@ export class GuildPlayer {
     }
     this.#queue.replace(found.position, replacement);
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return {
       position: found.position,
       previous,
@@ -447,7 +450,7 @@ export class GuildPlayer {
     }
     this.#queue.remove(position);
     this.#refreshPreload();
-    this.#changed();
+    this.#announcer.changed();
     return { playing: false, track: entry.track };
   }
 
@@ -508,13 +511,6 @@ export class GuildPlayer {
       });
   }
 
-  #changed(): void {
-    if (!this.#announced) return;
-    this.#notify((observer) => {
-      observer.playbackChanged(this.guildId);
-    });
-  }
-
   async #connect(channelId: string, epoch: AbortSignal): Promise<AudioSession> {
     this.#setState({ type: 'connect' });
     this.#target = channelId;
@@ -558,7 +554,7 @@ export class GuildPlayer {
       return false;
     const previous = this.#state.status;
     this.#setState(event);
-    if (this.#state.status !== previous) this.#changed();
+    if (this.#state.status !== previous) this.#announcer.changed();
     return true;
   }
 
@@ -582,14 +578,6 @@ export class GuildPlayer {
     this.#dropped = entry;
     this.#endTrack();
     this.#refreshPreload();
-  }
-
-  #ended(reason: PlaybackEndReason): void {
-    if (!this.#announced) return;
-    this.#announced = false;
-    this.#notify((observer) => {
-      observer.playbackEnded(this.guildId, reason);
-    });
   }
 
   #endPreloadWindow(): void {
@@ -616,20 +604,6 @@ export class GuildPlayer {
   }
 
   /**
-   * Reports a track that could not be played. A video YouTube will not play
-   * or a failed lookup is a warning; a failed stream or FFmpeg is an error.
-   */
-  #fail(entry: QueueEntry, error: unknown): void {
-    const failure = trackFailure(error);
-    const context = { err: error, failure, trackId: entry.track.id };
-    if (failure === 'playback') this.#logger.error(context, 'track playback failed');
-    else this.#logger.warn(context, 'track playback failed');
-    this.#notify((observer) => {
-      observer.trackFailed(this.guildId, entry.track, failure);
-    });
-  }
-
-  /**
    * Finds a request of `userId` in the queue, or playing (no position) unless
    * it is already being skipped.
    */
@@ -651,7 +625,7 @@ export class GuildPlayer {
     this.#track = undefined;
     this.#disconnect();
     this.#setState({ type: 'finish' });
-    this.#ended('finished');
+    this.#announcer.ended('finished');
     this.#notifyIfIdle();
   }
 
@@ -667,7 +641,7 @@ export class GuildPlayer {
     if (canTransition(this.#state, { type: 'stop' })) this.#setState({ type: 'stop' });
     this.#disconnect();
     if (this.#state.status === 'stopping') this.#setState({ type: 'stopped' });
-    this.#ended(end);
+    this.#announcer.ended(end);
     this.#notifyIfIdle();
   }
 
@@ -726,17 +700,6 @@ export class GuildPlayer {
     return source;
   }
 
-  #notify(event: (observer: PlaybackObserver) => void): void {
-    if (this.#disposed) return;
-    for (const observer of this.#observers) {
-      try {
-        event(observer);
-      } catch (error) {
-        this.#logger.error({ err: error }, 'playback observer failed');
-      }
-    }
-  }
-
   #notifyIfIdle(): void {
     if (!this.#disposed && this.isIdle) this.#onIdle?.();
   }
@@ -778,7 +741,7 @@ export class GuildPlayer {
       );
       if (this.#start(session, epoch)) return;
       this.#refreshPreload();
-      this.#changed();
+      this.#announcer.changed();
     });
   }
 
@@ -818,7 +781,7 @@ export class GuildPlayer {
       }),
     };
     if (this.#start(session, epoch)) return { ...result, status: 'playing' };
-    this.#changed();
+    this.#announcer.changed();
     return { ...result, position, startsInMs: this.#startsIn(position), status: 'queued' };
   }
 
@@ -841,7 +804,7 @@ export class GuildPlayer {
         }
         this.#releasePreload(startMs === 0 ? entry : undefined);
         const playback = session.play(source, signal, startMs);
-        if (sought || lookedUp) this.#changed();
+        if (sought || lookedUp) this.#announcer.changed();
         this.#watchPreload(session, entry.track);
         await playback;
       } catch (error) {
@@ -943,16 +906,13 @@ export class GuildPlayer {
 
       this.#setState({ track: entry.track, type: 'start' });
       this.#dropped = undefined;
-      this.#announced = true;
-      this.#notify((observer) => {
-        observer.trackStarted(this.guildId, entry.track);
-      });
+      this.#announcer.trackStarted(entry.track);
       this.#current = entry;
       let skipped: boolean;
       try {
         skipped = await this.#playEntry(session, entry, epoch);
       } catch (error) {
-        this.#fail(entry, error);
+        this.#announcer.trackFailed(entry.track, error);
         continue;
       }
       this.#retire(entry, epoch, skipped);
