@@ -22,13 +22,13 @@ import {
 import type { Logger } from '../ports/Logger.ts';
 import type { PlaybackEndReason, PlaybackObserver } from '../ports/PlaybackObserver.ts';
 import type {
-  AudioSource,
   ResolvedPlaylist,
   ResolvedTrack,
   TrackResolver,
   TrackSuggester,
 } from '../ports/TrackResolver.ts';
 import type { AudioSession, VoiceConnector } from '../ports/Voice.ts';
+import { AudioSourceLoader } from './AudioSourceLoader.ts';
 import {
   EMPTY_CHANNEL_TIMEOUT_MS,
   MAX_QUEUE_LENGTH,
@@ -39,6 +39,7 @@ import { millisecondsSince } from './millisecondsSince.ts';
 import type { NowPlaying } from './NowPlaying.ts';
 import { PlaybackAnnouncer } from './PlaybackAnnouncer.ts';
 import { PlayHistory } from './PlayHistory.ts';
+import { Preloader } from './Preloader.ts';
 import type { QueueEntry } from './QueueEntry.ts';
 import type {
   PlayRequest,
@@ -122,8 +123,8 @@ export class GuildPlayer {
   #emptyChannelTimer: ReturnType<typeof setTimeout> | undefined;
   #epoch = new AbortController();
   readonly #history = new PlayHistory();
+  readonly #loader: AudioSourceLoader;
   readonly #logger: Logger;
-  readonly #lookups = new WeakMap<QueueEntry, Promise<AudioSource>>();
   #loop: LoopMode = 'off';
   readonly #maxQueueLength: number;
   readonly #onIdle: (() => void) | undefined;
@@ -132,10 +133,7 @@ export class GuildPlayer {
   #pick: QueueEntry | undefined;
   /** Whether autoplay is looking for a song, which it does for one song at a time. */
   #picking = false;
-  #preload: { readonly controller: AbortController; readonly entry: QueueEntry } | undefined;
-  #preloadDue = false;
-  readonly #preloadLeadMs: number;
-  #preloadTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly #preloader: Preloader;
   readonly #queue = new TrackQueue<QueueEntry>();
   readonly #requestIds: () => string;
   readonly #resolver: TrackResolver;
@@ -164,7 +162,14 @@ export class GuildPlayer {
       observers: options.observers ?? [],
     });
     this.#onIdle = options.onIdle;
-    this.#preloadLeadMs = options.preloadLeadMs ?? PRELOAD_LEAD_MS;
+    this.#loader = new AudioSourceLoader(options.resolver, options.logger);
+    this.#preloader = new Preloader({
+      leadMs: options.preloadLeadMs ?? PRELOAD_LEAD_MS,
+      loader: this.#loader,
+      onDue: () => {
+        this.#refreshPreload();
+      },
+    });
     this.#requestIds = options.requestIds ?? (() => crypto.randomUUID());
   }
 
@@ -467,7 +472,7 @@ export class GuildPlayer {
   }> {
     const [first] = entries;
     if (first === undefined) throw new EmptyPlaylistError();
-    if (!this.#hasTrack()) void this.#load(first);
+    if (!this.#hasTrack()) void this.#loader.load(first, epoch);
     const session = this.#session ?? (await this.#join(voiceChannelId, epoch));
     epoch.throwIfAborted();
     this.assertListener(voiceChannelId);
@@ -566,8 +571,8 @@ export class GuildPlayer {
     this.#history.clear();
     clearTimeout(this.#emptyChannelTimer);
     this.#emptyChannelTimer = undefined;
-    this.#endPreloadWindow();
-    this.#releasePreload();
+    this.#preloader.closeWindow();
+    this.#preloader.release();
     this.#session?.destroy();
     this.#session = undefined;
     this.#connection = undefined;
@@ -578,12 +583,6 @@ export class GuildPlayer {
     this.#dropped = entry;
     this.#endTrack();
     this.#refreshPreload();
-  }
-
-  #endPreloadWindow(): void {
-    clearTimeout(this.#preloadTimer);
-    this.#preloadTimer = undefined;
-    this.#preloadDue = false;
   }
 
   /** Stops the current track for good, even when it was about to play again from a position. */
@@ -671,33 +670,6 @@ export class GuildPlayer {
     if (this.#disposed || !this.isActive) return;
     this.#logger.info({ channelId: this.channelId }, 'leaving empty voice channel');
     this.#halt(new PlaybackCancelledError(), 'channel-empty');
-  }
-
-  /** The audio of `entry`, looking up a playlist's video the first time it is needed. */
-  #load(entry: QueueEntry): Promise<AudioSource> {
-    if (entry.source !== undefined) return Promise.resolve(entry.source);
-    let lookup = this.#lookups.get(entry);
-    if (lookup === undefined) {
-      lookup = this.#lookUp(entry, this.#epoch.signal);
-      lookup.catch(() => undefined);
-      this.#lookups.set(entry, lookup);
-    }
-    return lookup;
-  }
-
-  async #lookUp(entry: QueueEntry, epoch: AbortSignal): Promise<AudioSource> {
-    const startedAt = performance.now();
-    const { source, track } = await this.#resolver.resolve(
-      { query: entry.track.url, requestedBy: entry.track.requestedBy },
-      epoch,
-    );
-    this.#logger.info(
-      { lookupMs: millisecondsSince(startedAt), trackId: track.id },
-      'track resolved',
-    );
-    entry.source = source;
-    entry.track = track;
-    return source;
   }
 
   #notifyIfIdle(): void {
@@ -797,20 +769,21 @@ export class GuildPlayer {
       const signal = AbortSignal.any([epoch, track.signal]);
       try {
         const lookedUp = entry.source === undefined;
-        const source = entry.source ?? (await untilAborted(this.#load(entry), signal));
+        const source =
+          entry.source ?? (await untilAborted(this.#loader.load(entry, epoch), signal));
         if (lookedUp) {
           signal.throwIfAborted();
           this.#setState({ track: entry.track, type: 'start' });
         }
-        this.#releasePreload(startMs === 0 ? entry : undefined);
+        this.#preloader.release(startMs === 0 ? entry : undefined);
         const playback = session.play(source, signal, startMs);
         if (sought || lookedUp) this.#announcer.changed();
-        this.#watchPreload(session, entry.track);
+        this.#preloader.watch(session, entry.track);
         await playback;
       } catch (error) {
         if (!signal.aborted) throw error;
       } finally {
-        this.#endPreloadWindow();
+        this.#preloader.closeWindow();
       }
       const seek = this.#seek;
       this.#seek = undefined;
@@ -828,34 +801,10 @@ export class GuildPlayer {
   /** Preloads whatever plays next, once the current track is about to end. */
   #refreshPreload(): void {
     const session = this.#session;
-    if (session === undefined || !this.#preloadDue) return;
+    if (session === undefined || !this.#preloader.isDue) return;
     const next = this.#upNext();
     if (next === undefined && this.#current !== this.#dropped) this.#autoplayAfter(this.#current);
-    if (next === this.#preload?.entry) return;
-    this.#releasePreload();
-    if (next === undefined) return;
-    const preload = { controller: new AbortController(), entry: next };
-    this.#preload = preload;
-    const signal = AbortSignal.any([this.#epoch.signal, preload.controller.signal]);
-    if (next.source !== undefined) {
-      session.preload(next.source, signal);
-      return;
-    }
-    const lookup = this.#load(next);
-    lookup.then(
-      (source) => {
-        if (this.#preload === preload && !signal.aborted) session.preload(source, signal);
-      },
-      () => {
-        if (this.#lookups.get(next) === lookup) this.#lookups.delete(next);
-      },
-    );
-  }
-
-  /** Releases the preloaded track, unless it is `starting`, which the session takes over. */
-  #releasePreload(starting?: QueueEntry): void {
-    if (this.#preload?.entry !== starting) this.#preload?.controller.abort();
-    this.#preload = undefined;
+    this.#preloader.prepare(session, next, this.#epoch.signal);
   }
 
   /** A `fresh` request starts a session, so it is refused unless the player is idle. */
@@ -1016,21 +965,5 @@ export class GuildPlayer {
       this.#queue.isEmpty &&
       (this.#state.status === 'waiting' || this.#current === seed)
     );
-  }
-
-  /** Opens the window for preloading once `track` is within the lead time of its end. */
-  #watchPreload(session: AudioSession, track: Track): void {
-    if (track.durationMs <= 0) return;
-    const check = (): void => {
-      const untilDueMs = track.durationMs - session.elapsedMs - this.#preloadLeadMs;
-      if (untilDueMs > 0) {
-        this.#preloadTimer = setTimeout(check, untilDueMs);
-        return;
-      }
-      this.#preloadTimer = undefined;
-      this.#preloadDue = true;
-      this.#refreshPreload();
-    };
-    check();
   }
 }
