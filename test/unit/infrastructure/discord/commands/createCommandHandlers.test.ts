@@ -96,7 +96,7 @@ describe('command handlers', () => {
       expect(reply.embeds).toEqual([
         expect.objectContaining({
           author: { icon_url: expect.any(String) as string, name: 'Now playing' },
-          description: 'Requested by <@42> Enjoy!',
+          description: 'Requested by <@42>',
           title: 'Track aaaaaaaaaaa',
         }),
       ]);
@@ -509,7 +509,7 @@ describe('command handlers', () => {
     });
 
     it.each([
-      ['on', true, 'Autoplay enabled 📻 Songs like the last one will play once the queue ends'],
+      ['on', true, 'Autoplay enabled. Songs like the last one will play once the queue ends 📻'],
       ['off', false, 'Autoplay disabled'],
     ] as const)('turns autoplay %s', async (mode, enabled, content) => {
       const reply = await handlers.autoplay.execute(

@@ -5,7 +5,7 @@ export const NOTHING_TO_SHUFFLE_MESSAGE = 'Add at least two songs to the queue t
 export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const AUTOPLAY_MESSAGES = {
   off: 'Autoplay disabled',
-  on: 'Autoplay enabled 📻 Songs like the last one will play once the queue ends',
+  on: 'Autoplay enabled. Songs like the last one will play once the queue ends 📻',
 } as const;
 export const ALREADY_PAUSED_MESSAGE = 'The song is already paused. Use /resume to continue';
 export const NOT_PAUSED_MESSAGE = 'The song is already playing';

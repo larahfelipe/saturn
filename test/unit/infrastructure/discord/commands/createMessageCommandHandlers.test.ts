@@ -71,7 +71,7 @@ describe(createMessageCommandHandlers, () => {
       expect(reply.embeds).toEqual([
         expect.objectContaining({
           author: { icon_url: expect.any(String) as string, name: 'Now playing' },
-          description: 'Requested by <@42> Enjoy!',
+          description: 'Requested by <@42>',
           title: 'Track aaaaaaaaaaa',
         }),
       ]);

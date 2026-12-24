@@ -96,7 +96,7 @@ describe(InteractionHandler, () => {
         {
           method: 'editReply',
           options: {
-            embeds: [expect.objectContaining({ description: `Requested by <@${USER_ID}> Enjoy!` })],
+            embeds: [expect.objectContaining({ description: `Requested by <@${USER_ID}>` })],
           },
         },
       ]);

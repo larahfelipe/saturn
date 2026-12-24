@@ -22,7 +22,7 @@ export function nowPlayingEmbed(track: Track): APIEmbed {
     ...trackDetails(track),
     author: { icon_url: NOW_PLAYING_ICON, name: 'Now playing' },
     color: COLORS.playing,
-    description: `Requested by <@${track.requestedBy}> Enjoy!`,
+    description: `Requested by <@${track.requestedBy}>`,
   };
 }
 

@@ -30,7 +30,7 @@ describe('track embeds', () => {
         name: 'Now playing',
       },
       color: 0x1e_d7_60,
-      description: 'Requested by <@42> Enjoy!',
+      description: 'Requested by <@42>',
       footer: { text: 'Duration: 3:33' },
       thumbnail: { url: track.artworkUrl },
       title: track.title,
