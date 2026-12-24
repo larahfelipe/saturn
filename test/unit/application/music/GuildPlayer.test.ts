@@ -707,16 +707,23 @@ describe(GuildPlayer, () => {
       expect(upcomingIds()).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
     });
 
-    it('shuffles the queue and reports its size', async () => {
+    it('shuffles the queue', async () => {
       await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd');
 
-      expect(player.shuffle()).toBe(3);
+      expect(player.shuffle()).toBe(true);
       expect(upcomingIds().toSorted((a, b) => a.localeCompare(b))).toEqual([
         'bbbbbbbbbbb',
         'ccccccccccc',
         'ddddddddddd',
       ]);
       expect(playingId()).toBe('aaaaaaaaaaa');
+    });
+
+    it('does not shuffle a single song', async () => {
+      await playAll('aaaaaaaaaaa', 'bbbbbbbbbbb');
+
+      expect(player.shuffle()).toBe(false);
+      expect(upcomingIds()).toEqual(['bbbbbbbbbbb']);
     });
 
     it('clears the queue but keeps the current track playing', async () => {
@@ -764,7 +771,7 @@ describe(GuildPlayer, () => {
 
       expect(() => player.remove(1)).toThrow(expect.objectContaining({ size: 0 }));
       expect(() => player.skipTo(1)).toThrow(QueuePositionError);
-      expect(player.shuffle()).toBe(0);
+      expect(player.shuffle()).toBe(false);
       expect(player.clear()).toBe(0);
     });
   });

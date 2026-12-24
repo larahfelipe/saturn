@@ -151,8 +151,8 @@ export class PlaybackService {
     return this.#control(guildId, voiceChannelId, (player) => player.seek(positionMs)) ?? false;
   }
 
-  shuffle(guildId: string, voiceChannelId: string | undefined): number {
-    return this.#control(guildId, voiceChannelId, (player) => player.shuffle()) ?? 0;
+  shuffle(guildId: string, voiceChannelId: string | undefined): boolean {
+    return this.#control(guildId, voiceChannelId, (player) => player.shuffle()) ?? false;
   }
 
   skip(guildId: string, voiceChannelId: string | undefined): boolean {

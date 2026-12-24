@@ -533,7 +533,10 @@ describe('command handlers', () => {
 
       const empty = { content: 'The queue is empty', ephemeral: true };
       expect(await handlers.clear.execute(context())).toEqual(empty);
-      expect(await handlers.shuffle.execute(context())).toEqual(empty);
+      expect(await handlers.shuffle.execute(context())).toEqual({
+        content: 'Add at least two songs to the queue to shuffle it',
+        ephemeral: true,
+      });
     });
 
     it.each(['remove', 'move', 'skipto'] as const)(

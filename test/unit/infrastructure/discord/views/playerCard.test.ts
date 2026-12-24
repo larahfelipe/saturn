@@ -169,6 +169,19 @@ describe(playerCard, () => {
     expect(again).not.toHaveProperty('disabled');
   });
 
+  it.each([
+    [0, true],
+    [1, true],
+    [2, undefined],
+  ])('with %i songs queued, has Shuffle disabled: %s', (count, disabled) => {
+    const upcoming = Array.from({ length: count }, () => TRACK);
+    const shuffle = buttons(playerCard(view({ upcoming }))).find(
+      (button) => 'custom_id' in button && button.custom_id === `player:shuffle:${GUILD}`,
+    );
+
+    expect(shuffle?.disabled).toBe(disabled);
+  });
+
   it('says who went back a song', () => {
     const payload = playerCard(view({ note: { kind: 'previous', userId: '300000000000000003' } }));
 

@@ -1,6 +1,7 @@
 export const IDLE_MESSAGE = 'Nothing is playing right now. Use /play to start a song';
 export const EMPTY_QUEUE_MESSAGE = 'The queue is empty';
 export const QUEUE_CLEARED_MESSAGE = 'Queue cleared 🧹';
+export const NOTHING_TO_SHUFFLE_MESSAGE = 'Add at least two songs to the queue to shuffle it';
 export const QUEUE_SHUFFLED_MESSAGE = 'Queue shuffled 🔀';
 export const AUTOPLAY_MESSAGES = {
   off: 'Autoplay disabled',

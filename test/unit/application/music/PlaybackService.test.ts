@@ -221,7 +221,7 @@ describe(PlaybackService, () => {
   it('reports an empty queue on guilds without a player', () => {
     expect(service.nowPlaying('guild-1')).toBeUndefined();
     expect(service.upcoming('guild-1')).toEqual([]);
-    expect(service.shuffle('guild-1', 'voice-guild-1')).toBe(0);
+    expect(service.shuffle('guild-1', 'voice-guild-1')).toBe(false);
     expect(service.clear('guild-1', 'voice-guild-1')).toBe(0);
     expect(() => service.remove('guild-1', 'voice-guild-1', 1)).toThrow(
       expect.objectContaining({ name: QueuePositionError.name, size: 0 }),
@@ -332,7 +332,7 @@ describe(PlaybackService, () => {
     expect(service.remove('guild-1', 'voice-guild-1', 1)).toMatchObject({ id: 'eeeeeeeeeee' });
     expect(service.move('guild-1', 'voice-guild-1', 3, 1)).toMatchObject({ id: 'ddddddddddd' });
     expect(upcoming()).toEqual(['ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc']);
-    expect(service.shuffle('guild-1', 'voice-guild-1')).toBe(3);
+    expect(service.shuffle('guild-1', 'voice-guild-1')).toBe(true);
     const [, second, third] = upcoming();
     expect(service.skipTo('guild-1', 'voice-guild-1', 2)).toMatchObject({ id: second });
     await flush();

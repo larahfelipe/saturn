@@ -38,10 +38,8 @@ export function runControl(
       );
     }
     case 'shuffle': {
-      return cards.attribute(
-        guildId,
-        { kind: 'shuffle', userId },
-        () => playback.shuffle(guildId, voiceChannelId) > 0,
+      return cards.attribute(guildId, { kind: 'shuffle', userId }, () =>
+        playback.shuffle(guildId, voiceChannelId),
       );
     }
     case 'skip': {

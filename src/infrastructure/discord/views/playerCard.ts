@@ -1,5 +1,6 @@
 import { ButtonStyle, ComponentType, escapeMarkdown, SeparatorSpacingSize } from 'discord.js';
 
+import { MIN_SHUFFLE_LENGTH } from '../../../application/music/GuildPlayer.ts';
 import type { NowPlaying } from '../../../application/music/GuildPlayer.ts';
 import { chapterAt } from '../../../domain/music/Track.ts';
 import type { Track } from '../../../domain/music/Track.ts';
@@ -81,7 +82,14 @@ export function playerCard(view: PlayerCardView): CardPayload {
         `Loop: ${LOOP_NAMES[current.loop]}`,
         current.loop === 'off' ? ButtonStyle.Secondary : ButtonStyle.Success,
       ),
-      playerButton(guildId, 'shuffle', '🔀', 'Shuffle', ButtonStyle.Secondary),
+      playerButton(
+        guildId,
+        'shuffle',
+        '🔀',
+        'Shuffle',
+        ButtonStyle.Secondary,
+        view.upcoming.length < MIN_SHUFFLE_LENGTH,
+      ),
       playerButton(
         guildId,
         'autoplay',

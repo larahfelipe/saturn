@@ -209,7 +209,13 @@ describe(InteractionHandler, () => {
       await handler.handle(outsider.asInteraction());
 
       expect(shuffle.responses).toEqual([
-        { method: 'reply', options: { content: 'The queue is empty', flags: EPHEMERAL } },
+        {
+          method: 'reply',
+          options: {
+            content: 'Add at least two songs to the queue to shuffle it',
+            flags: EPHEMERAL,
+          },
+        },
       ]);
       expect(outsider.responses).toEqual([
         {

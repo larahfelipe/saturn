@@ -9,7 +9,8 @@ describe(unchangedMessage, () => {
   const playing = { paused: false } as Parameters<typeof unchangedMessage>[1];
 
   it.each([
-    [{ kind: 'shuffle' }, playing, 'The queue is empty'],
+    [{ kind: 'shuffle' }, playing, 'Add at least two songs to the queue to shuffle it'],
+    [{ kind: 'shuffle' }, undefined, 'Nothing is playing right now. Use /play to start a song'],
     [{ kind: 'skip' }, undefined, 'Nothing is playing right now. Use /play to start a song'],
     [{ kind: 'skip' }, playing, 'That cannot be done right now. Please try again in a moment'],
   ] as const)('explains why %o was refused', (control, current, message) => {

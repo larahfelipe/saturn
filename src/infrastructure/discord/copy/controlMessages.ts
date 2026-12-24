@@ -7,9 +7,9 @@ import {
   AUTOPLAY_MESSAGES,
   CONTROL_FAILED_MESSAGE,
   CONTROL_MESSAGES,
-  EMPTY_QUEUE_MESSAGE,
   IDLE_MESSAGE,
   NOT_PAUSED_MESSAGE,
+  NOTHING_TO_SHUFFLE_MESSAGE,
   QUEUE_SHUFFLED_MESSAGE,
 } from './messages.ts';
 
@@ -49,6 +49,6 @@ export function redundantMessage(
 }
 
 export function unchangedMessage(control: Control, current: NowPlaying | undefined): string {
-  if (control.kind === 'shuffle') return EMPTY_QUEUE_MESSAGE;
-  return current === undefined ? IDLE_MESSAGE : CONTROL_FAILED_MESSAGE;
+  if (current === undefined) return IDLE_MESSAGE;
+  return control.kind === 'shuffle' ? NOTHING_TO_SHUFFLE_MESSAGE : CONTROL_FAILED_MESSAGE;
 }

@@ -128,6 +128,7 @@ interface QueueEntry {
   track: Track;
 }
 
+export const MIN_SHUFFLE_LENGTH = 2;
 export const MAX_QUEUE_LENGTH = 100;
 export const HISTORY_LENGTH = 20;
 export const EMPTY_CHANNEL_TIMEOUT_MS = 30_000;
@@ -404,11 +405,12 @@ export class GuildPlayer {
     return true;
   }
 
-  shuffle(): number {
+  shuffle(): boolean {
+    if (this.#queue.size < MIN_SHUFFLE_LENGTH) return false;
     this.#queue.shuffle();
     this.#refreshPreload();
-    if (this.#queue.size > 0) this.#changed();
-    return this.#queue.size;
+    this.#changed();
+    return true;
   }
 
   skip(): boolean {
